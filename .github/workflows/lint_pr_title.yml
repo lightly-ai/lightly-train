@@ -8,7 +8,10 @@ name: Lint PR Title
 # See CONTRIBUTING.md for the convention and RELEASING.md for what it enables.
 
 on:
-  pull_request_target:
+  # `pull_request`, not `pull_request_target`: GitHub blocks `pull_request_target` in
+  # public repositories by default. This check needs no secrets, and its read-only token
+  # also works for pull requests from forks.
+  pull_request:
     types:
       - opened
       - reopened
@@ -28,8 +31,6 @@ jobs:
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     steps:
-      # Runs on `pull_request_target` so that the check also works for pull requests from
-      # forks. This is safe because the workflow never checks out the pull request code.
       - uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
