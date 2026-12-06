@@ -201,6 +201,44 @@ def test_train_image_classification_multihead(
     assert model is not None
 
 
+def test_train_object_detection__finetune_matches_classes_by_name(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_yolo_object_detection_dataset(data, split_first=True, num_files=2)
+
+    def train(names: dict[int, str], model: str) -> None:
+        lightly_train.train_object_detection(
+            out=out,
+            model=model,
+            data={
+                "path": data,
+                "train": Path("train", "images"),
+                "val": Path("val", "images"),
+                "names": names,
+            },
+            steps=1,
+            batch_size=2,
+            num_workers=0,
+            devices=1,
+            accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+            overwrite=True,
+        )
+
+    train(names={0: "car", 1: "bus"}, model="dinov2/_vittest14-ltdetrv2")
+    checkpoint = tmp_path / "car_bus.pt"
+    (out / "exported_models" / "exported_last.pt").rename(checkpoint)
+
+    # Same number of classes, but only "bus" is in the checkpoint.
+    with caplog.at_level(logging.INFO):
+        train(names={0: "bus", 1: "polyp"}, model=str(checkpoint))
+    assert (
+        "Matched classes with the checkpoint by name: reusing the classification "
+        "weights of 1 of 2 classes and re-initializing 1." in caplog.text
+    )
+
+
 @pytest.mark.parametrize(
     "num_workers",
     [

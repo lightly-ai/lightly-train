@@ -137,6 +137,16 @@ class TrainModel(Module):
         """
         return self.load_state_dict(state_dict, strict=strict, assign=assign)
 
+    def remap_checkpoint_classes(
+        self, state_dict: dict[str, Any], checkpoint_classes: dict[int, str]
+    ) -> None:
+        """Adapts class-indexed weights in a checkpoint to this model's classes.
+
+        Called with the checkpoint's train state dict before fine-tuning loads it.
+        The state dict is modified in place. Does nothing by default. Subclasses
+        whose heads are indexed by class can match classes by name here.
+        """
+
     def get_export_state_dict(self) -> dict[str, Any]:
         """Returns the state dict for exporting."""
         return self.state_dict()

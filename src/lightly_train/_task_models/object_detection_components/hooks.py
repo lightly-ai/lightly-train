@@ -15,17 +15,114 @@
 These hooks adapt a pretrained checkpoint to a module configured with a
 different number of classes by retaining the module's initialized
 classification-related weights. Matching class counts reuse the checkpoint.
+
+When the class names are known, ``remap_class_rows_by_name`` matches checkpoint
+classes to model classes by name before loading, so that a checkpoint with the
+same number of classes but different classes does not reuse unrelated rows.
 """
 
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import torch
+from torch import Tensor
 from torch.nn import Module, ModuleList
 
 logger = logging.getLogger(__name__)
+
+# State dict keys whose rows are indexed by class. The denoising embedding has one
+# extra trailing row for padding.
+_SCORE_HEAD_KEY = re.compile(
+    r"(^|\.)(enc_score_head|dec_score_head\.\d+)\.(weight|bias)$"
+)
+_DENOISING_EMBED_KEY = re.compile(r"(^|\.)denoising_class_embed\.weight$")
+
+
+def remap_class_rows_by_name(
+    state_dict: dict[str, Any],
+    target_state_dict: Mapping[str, Tensor],
+    checkpoint_classes: Sequence[str],
+    classes: Sequence[str],
+) -> None:
+    """Match the class rows of a checkpoint to the model's classes by name.
+
+    Rows of the score heads and denoising class embeddings are indexed by class.
+    Without remapping, a checkpoint with the same number of classes is loaded row by
+    row, so checkpoint class ``k`` initializes model class ``k`` even if the two
+    classes are unrelated. This function rewrites those rows in place:
+
+    - A class name present in both reuses the checkpoint row at the model's index.
+    - A class name missing from the checkpoint keeps the model's initialized row.
+
+    The rewritten tensors have the model's shape, so the shape-based
+    ``*_reuse_or_reinit_hook`` hooks leave them unchanged.
+
+    Nothing is changed if the class names are identical, if either list contains
+    duplicate names, or for tensors whose first dimension does not match the number of
+    classes (for example a class-agnostic encoder score head).
+
+    Args:
+        state_dict: The checkpoint state dict. Modified in place.
+        target_state_dict: State dict of the model the checkpoint is loaded into.
+            Provides the initialized rows and must use the same key prefixes.
+        checkpoint_classes: Class names of the checkpoint, ordered by internal class
+            index.
+        classes: Class names of the model, ordered by internal class index.
+    """
+    checkpoint_classes = list(checkpoint_classes)
+    classes = list(classes)
+    if checkpoint_classes == classes:
+        return
+    if _has_duplicates(checkpoint_classes) or _has_duplicates(classes):
+        logger.warning(
+            "Class names of the checkpoint or the dataset are not unique. Skipping "
+            "class matching by name for the classification head."
+        )
+        return
+
+    checkpoint_index = {name: i for i, name in enumerate(checkpoint_classes)}
+    # Pairs of (model row, checkpoint row) for classes present in both.
+    matches = [
+        (i, checkpoint_index[name])
+        for i, name in enumerate(classes)
+        if name in checkpoint_index
+    ]
+    any_remapped = False
+    for key, checkpoint_value in state_dict.items():
+        if _SCORE_HEAD_KEY.search(key):
+            num_extra_rows = 0
+        elif _DENOISING_EMBED_KEY.search(key):
+            num_extra_rows = 1
+        else:
+            continue
+        target_value = target_state_dict.get(key)
+        if (
+            target_value is None
+            or checkpoint_value.shape[0] != len(checkpoint_classes) + num_extra_rows
+            or target_value.shape[0] != len(classes) + num_extra_rows
+            or checkpoint_value.shape[1:] != target_value.shape[1:]
+        ):
+            continue
+
+        remapped = target_value.detach().clone().to(checkpoint_value)
+        for model_row, checkpoint_row in matches:
+            remapped[model_row] = checkpoint_value[checkpoint_row]
+        if num_extra_rows:
+            # The trailing padding row has no class meaning.
+            remapped[-num_extra_rows:] = checkpoint_value[-num_extra_rows:]
+        state_dict[key] = remapped
+        any_remapped = True
+
+    if any_remapped:
+        logger.info(
+            "Matched classes with the checkpoint by name: reusing the classification "
+            f"weights of {len(matches)} of {len(classes)} classes and re-initializing "
+            f"{len(classes) - len(matches)}."
+        )
 
 
 def denoising_class_embed_reuse_or_reinit_hook(
@@ -182,3 +279,7 @@ def _reuse_or_reinit(
     if checkpoint_bias is not None:
         state_dict[bias_key] = head_module.bias.detach().clone()
     return True
+
+
+def _has_duplicates(names: Sequence[str]) -> bool:
+    return len(set(names)) != len(names)

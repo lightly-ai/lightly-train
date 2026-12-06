@@ -59,6 +59,7 @@ from lightly_train._task_models.ltdetr_instance_segmentation.transforms import (
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
+from lightly_train._task_models.object_detection_components import hooks
 from lightly_train._task_models.object_detection_components.ema import ModelEMA
 from lightly_train._task_models.object_detection_components.flat_cosine import (
     FlatCosineLRScheduler,
@@ -343,6 +344,18 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
         self.viz_score_threshold = 0.1
         self.viz_max_images = 4
         self.viz_alpha = 0.5
+
+    @override
+    def remap_checkpoint_classes(
+        self, state_dict: dict[str, Any], checkpoint_classes: dict[int, str]
+    ) -> None:
+        """Matches the checkpoint's classification rows to this model's classes by name."""
+        hooks.remap_class_rows_by_name(
+            state_dict,
+            target_state_dict=self.state_dict(),
+            checkpoint_classes=list(checkpoint_classes.values()),
+            classes=list(self.model.classes.values()),
+        )
 
     def load_train_state_dict(
         self, state_dict: dict[str, Any], strict: bool = True, assign: bool = False

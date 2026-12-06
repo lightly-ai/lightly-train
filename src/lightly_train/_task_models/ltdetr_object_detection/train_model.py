@@ -59,6 +59,7 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransform,
 )
+from lightly_train._task_models.object_detection_components import hooks
 from lightly_train._task_models.object_detection_components.dfine_criterion import (
     DFINECriterion,
 )
@@ -565,6 +566,18 @@ class LTDETRObjectDetectionTrain(TrainModel):
 
         self.viz_score_threshold = 0.1
         self.viz_max_images = 4
+
+    @override
+    def remap_checkpoint_classes(
+        self, state_dict: dict[str, Any], checkpoint_classes: dict[int, str]
+    ) -> None:
+        """Matches the checkpoint's classification rows to this model's classes by name."""
+        hooks.remap_class_rows_by_name(
+            state_dict,
+            target_state_dict=self.state_dict(),
+            checkpoint_classes=list(checkpoint_classes.values()),
+            classes=list(self.model.classes.values()),
+        )
 
     def load_train_state_dict(
         self, state_dict: dict[str, Any], strict: bool = True, assign: bool = False
