@@ -47,6 +47,7 @@ def remap_class_rows_by_name(
     target_state_dict: Mapping[str, Tensor],
     checkpoint_classes: Sequence[str],
     classes: Sequence[str],
+    key_prefixes: Sequence[str] = (),
 ) -> None:
     """Match the class rows of a checkpoint to the model's classes by name.
 
@@ -68,10 +69,15 @@ def remap_class_rows_by_name(
     Args:
         state_dict: The checkpoint state dict. Modified in place.
         target_state_dict: State dict of the model the checkpoint is loaded into.
-            Provides the initialized rows and must use the same key prefixes.
+            Provides the initialized rows.
         checkpoint_classes: Class names of the checkpoint, ordered by internal class
             index.
         classes: Class names of the model, ordered by internal class index.
+        key_prefixes: Prefixes removed from a checkpoint key to find the matching
+            key in ``target_state_dict``. The first matching prefix is removed. For
+            example ``("ema_model.model.", "model.")`` matches both the model and the
+            EMA weights of a train checkpoint against the task model's keys, so the
+            rows are remapped whichever of the two is loaded.
     """
     checkpoint_classes = list(checkpoint_classes)
     classes = list(classes)
@@ -99,7 +105,7 @@ def remap_class_rows_by_name(
             num_extra_rows = 1
         else:
             continue
-        target_value = target_state_dict.get(key)
+        target_value = target_state_dict.get(_remove_prefix(key, key_prefixes))
         if (
             target_value is None
             or checkpoint_value.shape[0] != len(checkpoint_classes) + num_extra_rows
@@ -279,6 +285,13 @@ def _reuse_or_reinit(
     if checkpoint_bias is not None:
         state_dict[bias_key] = head_module.bias.detach().clone()
     return True
+
+
+def _remove_prefix(key: str, prefixes: Sequence[str]) -> str:
+    for prefix in prefixes:
+        if key.startswith(prefix):
+            return key[len(prefix) :]
+    return key
 
 
 def _has_duplicates(names: Sequence[str]) -> bool:

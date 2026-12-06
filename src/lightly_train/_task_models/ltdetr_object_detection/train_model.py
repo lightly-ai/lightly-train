@@ -574,9 +574,12 @@ class LTDETRObjectDetectionTrain(TrainModel):
         """Matches the checkpoint's classification rows to this model's classes by name."""
         hooks.remap_class_rows_by_name(
             state_dict,
-            target_state_dict=self.state_dict(),
+            # The task model loads the checkpoint's EMA weights if present, else its
+            # model weights, also when this model trains without EMA. Remap both.
+            target_state_dict=self.model.state_dict(),
             checkpoint_classes=list(checkpoint_classes.values()),
             classes=list(self.model.classes.values()),
+            key_prefixes=("ema_model.model.", "model."),
         )
 
     def load_train_state_dict(

@@ -260,3 +260,26 @@ def test_remap_class_rows_by_name__load_decoder(
         assert torch.all(actual[key][2] == 0)  # car
         if "denoising_class_embed" in key:
             assert torch.all(actual[key][3] == 3)  # padding row
+
+
+def test_remap_class_rows_by_name__key_prefixes() -> None:
+    # A train checkpoint holds model and EMA weights. Both are matched against the
+    # task model's keys, so the rows are remapped whichever of the two is loaded.
+    task_key = "decoder.dec_score_head.0.weight"
+    state_dict = {
+        f"model.{task_key}": _rows(3),
+        f"ema_model.model.{task_key}": _rows(3, offset=10.0),
+    }
+    target_state_dict = {task_key: _rows(3, offset=100.0)}
+    hooks.remap_class_rows_by_name(
+        state_dict,
+        target_state_dict=target_state_dict,
+        checkpoint_classes=["car", "bus", "truck"],
+        classes=["truck", "polyp", "car"],
+        key_prefixes=("ema_model.model.", "model."),
+    )
+    for prefix, offset in [("model.", 0.0), ("ema_model.model.", 10.0)]:
+        actual = state_dict[f"{prefix}{task_key}"]
+        assert torch.all(actual[0] == offset + 2)  # truck
+        torch.testing.assert_close(actual[1], target_state_dict[task_key][1])
+        assert torch.all(actual[2] == offset + 0)  # car
