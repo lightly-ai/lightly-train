@@ -33,6 +33,7 @@ dependencies = [
     "matplotlib>=3.5",
     "omegaconf>=2.3",
     "psutil>=5.0",
+    "pydantic>=2.9",  # Was previously only installed transitively through lightly<1.6.0.
     "pyarrow>=15.0.0",
     "nvidia-ml-py>=12", # For GPU monitoring
     "pytorch_lightning>=2.1",
