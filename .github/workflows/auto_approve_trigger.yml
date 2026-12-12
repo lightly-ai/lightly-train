@@ -1,0 +1,36 @@
+name: Auto Approve Trigger
+
+# Starts .github/workflows/auto_approve.yml through its `workflow_run` trigger. This
+# workflow does nothing else.
+#
+# GitHub blocks `pull_request_target` in public repositories by default. The approval
+# therefore runs in two workflows:
+# - This workflow runs on `pull_request`. It comes from the pull request branch and gets
+#   no secrets.
+# - auto_approve.yml runs on `workflow_run`. GitHub always runs it from the default
+#   branch. Only that workflow can read the App secrets.
+#
+# A pull request can change or remove this workflow. That cannot cause an approval:
+# auto_approve.yml reads all its inputs from the GitHub API, not from this run. It can
+# prevent the removal of an approval. .github/CODEOWNERS requires a review from a
+# person for such a change.
+
+on:
+  pull_request:
+    # auto_approve.yml does not get the event type. Each of these events by a person who
+    # is not in ALLOWLIST removes the approval. `synchronize` is the event for a new push.
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - synchronize
+
+permissions: {}
+
+jobs:
+  trigger:
+    name: Auto Approve Trigger
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "Starts the Auto Approve workflow."

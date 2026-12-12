@@ -6,20 +6,20 @@ name: Auto Approve
 # The approval is the only requirement that this workflow satisfies. All required checks
 # must pass before a merge.
 #
-# A push by a person who is not in ALLOWLIST removes the approval. Then a person must
-# review the pull request.
+# A push or other pull request event by a person who is not in ALLOWLIST removes the
+# approval. Then a person must review the pull request.
 #
 # A change to this workflow always needs a review from a person. See .github/CODEOWNERS.
 
 on:
-  pull_request_target:
-    # `synchronize` is the event for a new push. The workflow uses it to remove the
-    # approval after a push by a person who is not in ALLOWLIST.
+  # GitHub blocks `pull_request_target` in public repositories by default. This workflow
+  # therefore starts after .github/workflows/auto_approve_trigger.yml, which runs on
+  # `pull_request`. GitHub always runs a `workflow_run` workflow from the default branch,
+  # so a pull request cannot change this file for its own run.
+  workflow_run:
+    workflows: ["Auto Approve Trigger"]
     types:
-      - opened
-      - reopened
-      - ready_for_review
-      - synchronize
+      - completed
 
 # The default token gets no permissions. All steps use the App token from the first step.
 permissions: {}
@@ -30,8 +30,10 @@ permissions: {}
 jobs:
   auto-approve:
     name: Auto Approve
-    # This job runs on `pull_request_target` and can read the repository secrets. Do not
-    # check out the code of the pull request. Do not run the code of the pull request.
+    # This job can read the repository secrets. Do not check out the code of the pull
+    # request. Do not run the code of the pull request. Do not download artifacts of the
+    # trigger run: a pull request controls their content.
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -64,9 +66,24 @@ jobs:
             };
             const allowedIds = new Set(Object.values(ALLOWLIST));
 
-            const pr = context.payload.pull_request;
-            const sender = context.payload.sender;
+            // Use only fields that GitHub sets. Do not use the title, branch name, logs or
+            // artifacts of the trigger run: a pull request controls them.
+            const run = context.payload.workflow_run;
+            // The person whose event started the trigger run. For a push, this is the
+            // person who pushed.
+            const actor = run.actor;
             const botLogin = process.env.BOT_LOGIN;
+
+            // Empty for pull requests from forks. A fork never gets an approval.
+            const prRef = run.pull_requests?.[0];
+            if (!prRef) {
+              core.info(`No pull request in this repository for ${run.head_sha}; nothing to do.`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: prRef.number,
+            });
 
             if (!allowedIds.has(pr.user.id)) {
               core.info(`@${pr.user.login} is not in ALLOWLIST; nothing to do.`);
@@ -90,8 +107,12 @@ jobs:
               return;
             }
 
-            if (context.payload.action === "synchronize" && !allowedIds.has(sender.id)) {
-              const message = `@${sender.login} pushed to this pull request and is not in ALLOWLIST in .github/workflows/auto_approve.yml. A person must review this pull request.`;
+            // The trigger event type does not reach this workflow. As a result, any event
+            // by a person who is not in ALLOWLIST removes the approval, not only a push.
+            // This check also runs for an outdated run: a later push by a person in
+            // ALLOWLIST must not hide an earlier push by a person who is not.
+            if (!allowedIds.has(actor.id)) {
+              const message = `@${actor.login} changed this pull request and is not in ALLOWLIST in .github/workflows/auto_approve.yml. A person must review this pull request.`;
               for (const review of mine) {
                 await github.rest.pulls.dismissReview({
                   ...context.repo,
@@ -108,12 +129,17 @@ jobs:
                   body: message,
                 });
               }
-              core.info(`Withdrew the approval of #${pr.number} after a push by @${sender.login}.`);
+              core.info(`Withdrew the approval of #${pr.number} after an event by @${actor.login}.`);
               return;
             }
 
-            if (pr.draft) {
-              core.info(`#${pr.number} is a draft; nothing to do.`);
+            if (pr.state !== "open" || pr.draft) {
+              core.info(`#${pr.number} is closed or a draft; nothing to do.`);
+              return;
+            }
+            // A newer push started its own run. That run decides about the approval.
+            if (pr.head.sha !== run.head_sha) {
+              core.info(`#${pr.number} moved from ${run.head_sha} to ${pr.head.sha}; the newer run decides.`);
               return;
             }
             // An approval from an earlier run can exist.
@@ -125,13 +151,13 @@ jobs:
             await github.rest.pulls.createReview({
               ...context.repo,
               pull_number: pr.number,
-              commit_id: pr.head.sha,
+              commit_id: run.head_sha,
               event: "APPROVE",
               body: [
                 `Approved automatically: @${pr.user.login} is in ALLOWLIST in .github/workflows/auto_approve.yml`,
                 "",
                 "This satisfies the approval requirement only. All required status checks still have to pass before this pull request can merge.",
-                "A push by a person who is not in ALLOWLIST removes this approval.",
+                "A push or other pull request event by a person who is not in ALLOWLIST removes this approval.",
               ].join("\n"),
             });
-            core.info(`Approved #${pr.number} at ${pr.head.sha} as ${botLogin}.`);
+            core.info(`Approved #${pr.number} at ${run.head_sha} as ${botLogin}.`);
