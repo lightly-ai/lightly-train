@@ -11,12 +11,14 @@ name: Auto Approve Trigger
 #   branch. Only that workflow can read the App secrets.
 #
 # A pull request can change or remove this workflow. That cannot cause an approval:
-# auto_approve.yml reads all its inputs from the GitHub API, not from this run.
+# auto_approve.yml reads all its inputs from the GitHub API, not from this run. It can
+# prevent the removal of an approval. .github/CODEOWNERS requires a review from a
+# person for such a change.
 
 on:
   pull_request:
-    # `synchronize` is the event for a new push. auto_approve.yml uses it to remove the
-    # approval after a push by a person who is not in ALLOWLIST.
+    # auto_approve.yml does not get the event type. Each of these events by a person who
+    # is not in ALLOWLIST removes the approval. `synchronize` is the event for a new push.
     types:
       - opened
       - reopened

@@ -6,8 +6,8 @@ name: Auto Approve
 # The approval is the only requirement that this workflow satisfies. All required checks
 # must pass before a merge.
 #
-# A push by a person who is not in ALLOWLIST removes the approval. Then a person must
-# review the pull request.
+# A push or other pull request event by a person who is not in ALLOWLIST removes the
+# approval. Then a person must review the pull request.
 #
 # A change to this workflow always needs a review from a person. See .github/CODEOWNERS.
 
@@ -157,7 +157,7 @@ jobs:
                 `Approved automatically: @${pr.user.login} is in ALLOWLIST in .github/workflows/auto_approve.yml`,
                 "",
                 "This satisfies the approval requirement only. All required status checks still have to pass before this pull request can merge.",
-                "A push by a person who is not in ALLOWLIST removes this approval.",
+                "A push or other pull request event by a person who is not in ALLOWLIST removes this approval.",
               ].join("\n"),
             });
             core.info(`Approved #${pr.number} at ${run.head_sha} as ${botLogin}.`);
