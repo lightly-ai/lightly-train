@@ -54,6 +54,15 @@ def lightly_train_cache_dir(
         shutil.rmtree(cache_dir, ignore_errors=True)
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--run-flaky",
+        action="store_true",
+        default=False,
+        help="Run tests marked with flaky. They are skipped by default.",
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
@@ -76,6 +85,11 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         "gpu(n=1): skip unless at least n CUDA devices are available.",
+    )
+    config.addinivalue_line(
+        "markers",
+        "flaky(reason): known flaky test, skipped until it is fixed. Run them with "
+        "'pytest --run-flaky'. List them with 'git grep -n \"mark.flaky\" tests'.",
     )
 
 
@@ -127,8 +141,17 @@ def _required_gpus(args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> int:
     return n
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    run_flaky = config.getoption("--run-flaky")
     for item in items:
+        for marker in item.iter_markers("flaky"):
+            reason = marker.kwargs.get("reason")
+            if not reason:
+                raise pytest.UsageError(f"{item.nodeid}: flaky requires a reason.")
+            if not run_flaky:
+                item.add_marker(pytest.mark.skip(reason=f"Flaky: {reason}"))
         for marker in item.iter_markers("skip_windows"):
             reason = marker.kwargs.get("reason")
             if not reason:

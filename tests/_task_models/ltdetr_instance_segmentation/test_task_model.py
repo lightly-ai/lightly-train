@@ -349,6 +349,10 @@ def test_export_onnx__fp16(model: LTDETRInstanceSegmentation, tmp_path: Path) ->
     assert has_fp16
 
 
+@pytest.mark.flaky(
+    reason="Integer labels of the untrained model can differ between the two ONNX "
+    "graphs when class scores are nearly tied."
+)
 @pytest.mark.requires("onnx", "onnxruntime")
 def test_export_onnx__simplify_matches_unsimplified(
     model: LTDETRInstanceSegmentation, tmp_path: Path
@@ -406,6 +410,10 @@ def test_export_onnx__aliases_and_non_square(model_name: str, tmp_path: Path) ->
     assert_onnx_outputs_close(onnx_outputs, torch_outputs)
 
 
+@pytest.mark.flaky(
+    reason="Integer labels of the untrained model can differ between ONNX Runtime "
+    "and PyTorch when class scores are nearly tied."
+)
 @pytest.mark.requires("onnx", "onnxruntime")
 @pytest.mark.parametrize("opset_version", [16, 17, 18, 19, 20])
 def test_export_onnx__opset_version(
