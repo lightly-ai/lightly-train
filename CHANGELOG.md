@@ -5,6 +5,14 @@ All notable changes to Lightly**Train** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.2](https://github.com/lightly-ai/lightly-train/compare/v0.18.1...v0.18.2) (2026-12-14)
+
+
+### Fixed
+
+* **ltdetr:** keep a non-empty cosine phase in the auto schedule ([#1036](https://github.com/lightly-ai/lightly-train/issues/1036)) ([0ef337f](https://github.com/lightly-ai/lightly-train/commit/0ef337fea7c1cc2c7cc81c15a38940fb730c7ac2))
+* **timm:** add arch name prefixes for emo, emo2 and tinynext models ([#1038](https://github.com/lightly-ai/lightly-train/issues/1038)) ([d3ddd5d](https://github.com/lightly-ai/lightly-train/commit/d3ddd5dc51043ab07f3859e1493f3806e69a36c8))
+
 ## [0.18.1](https://github.com/lightly-ai/lightly-train/compare/v0.18.0...v0.18.1) (2026-12-06)
 
 
