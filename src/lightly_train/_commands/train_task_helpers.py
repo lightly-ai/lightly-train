@@ -1599,8 +1599,15 @@ def finetune_from_checkpoint(
 
     train_model = cast(TrainModel, state["train_model"])
 
+    train_model_state_dict = checkpoint["train_model_state_dict"]
+    checkpoint_classes = checkpoint["model_init_args"].get("classes")
+    if isinstance(checkpoint_classes, dict):
+        train_model.remap_checkpoint_classes(
+            train_model_state_dict, checkpoint_classes=checkpoint_classes
+        )
+
     incompatible = train_model.load_train_state_dict(
-        checkpoint["train_model_state_dict"], strict=False
+        train_model_state_dict, strict=False
     )
 
     if incompatible.missing_keys:
