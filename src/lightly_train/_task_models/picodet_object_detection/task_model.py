@@ -384,6 +384,22 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             ``cxcywh`` relative to the model input. ``N`` is the total number of
             anchor points over all stride levels.
         """
+        # The DFL integral directly moves box coordinates, so decode in fp32 under
+        # mixed precision too, like the ONNX export precision policy.
+        with torch.autocast(device_type=cls_scores_list[0].device.type, enabled=False):
+            return self._decode_o2o_outputs(
+                cls_scores_list=[t.float() for t in cls_scores_list],
+                bbox_preds_list=[t.float() for t in bbox_preds_list],
+                input_size=input_size,
+            )
+
+    def _decode_o2o_outputs(
+        self,
+        *,
+        cls_scores_list: list[Tensor],
+        bbox_preds_list: list[Tensor],
+        input_size: tuple[int, int],
+    ) -> ObjectDetectionBatchOutput:
         batch_size = cls_scores_list[0].shape[0]
         device = cls_scores_list[0].device
         dtype = cls_scores_list[0].dtype

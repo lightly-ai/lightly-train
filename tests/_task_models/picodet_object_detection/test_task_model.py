@@ -87,6 +87,38 @@ def test_task_model_forward_shapes() -> None:
     assert output.logits.min() < 0.0
 
 
+def test_decode_o2o_outputs__fp32_under_autocast() -> None:
+    model = PicoDetObjectDetection(
+        model_name="picodet/s-416",
+        image_size=(416, 416),
+        num_classes=2,
+        classes={0: "a", 1: "b"},
+        image_normalize=None,
+        load_weights=False,
+    )
+    sizes = [math.ceil(416 / s) for s in model.o2o_head.strides]
+    cls_scores_list = [torch.randn(1, 2, n, n).bfloat16() for n in sizes]
+    bbox_preds_list = [
+        torch.randn(1, 4 * (model.reg_max + 1), n, n).bfloat16() for n in sizes
+    ]
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        output = model.decode_o2o_outputs(
+            cls_scores_list=cls_scores_list,
+            bbox_preds_list=bbox_preds_list,
+            input_size=(416, 416),
+        )
+    expected = model.decode_o2o_outputs(
+        cls_scores_list=[t.float() for t in cls_scores_list],
+        bbox_preds_list=[t.float() for t in bbox_preds_list],
+        input_size=(416, 416),
+    )
+
+    assert output.boxes.dtype == torch.float32
+    torch.testing.assert_close(output.boxes, expected.boxes)
+    torch.testing.assert_close(output.logits, expected.logits)
+
+
 def test_postprocess__scales_normalized_boxes_to_original_size() -> None:
     model = PicoDetObjectDetection(
         model_name="picodet/s-416",
