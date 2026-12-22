@@ -21,8 +21,8 @@ from lightly_train._task_models.object_detection_components.ltdetr_schedule impo
         (100, 0, 0, 100),
         (200, 0, 100, 200),
         (300, 100, 200, 300),
-        (400, 100, 300, 300),
-        (1200, 400, 1000, 1000),
+        (400, 100, 200, 300),
+        (1200, 400, 900, 1000),
         (7200, 400, 4000, 6000),
     ],
 )
@@ -34,6 +34,50 @@ def test_resolve_ltdetr_step_schedule__resolved_windows(
 ) -> None:
     schedule = resolve_ltdetr_step_schedule(
         total_steps=total_steps,
+        train_num_batches=100,
+        gradient_accumulation_steps=1,
+    )
+    assert schedule == LTDETRStepSchedule(
+        step_start=step_start,
+        step_flat=step_flat,
+        step_stop=step_stop,
+    )
+
+
+@pytest.mark.parametrize("total_epochs", [4, 6, 9, 10, 12])
+@pytest.mark.parametrize("steps_per_epoch", [7, 25, 100])
+def test_resolve_ltdetr_step_schedule__non_empty_cosine_phase(
+    total_epochs: int,
+    steps_per_epoch: int,
+) -> None:
+    total_steps = total_epochs * steps_per_epoch
+    schedule = resolve_ltdetr_step_schedule(
+        total_steps=total_steps,
+        train_num_batches=steps_per_epoch,
+        gradient_accumulation_steps=1,
+    )
+    assert schedule.step_start <= schedule.step_flat < schedule.step_stop <= total_steps
+    # The cosine phase gets one epoch.
+    assert schedule.step_stop - schedule.step_flat == steps_per_epoch
+
+
+@pytest.mark.parametrize(
+    ("total_epochs", "step_start", "step_flat", "step_stop"),
+    [
+        (5, 100, 300, 400),
+        (25, 400, 1600, 2100),
+        (50, 400, 2900, 4200),
+        (72, 400, 4000, 6000),
+    ],
+)
+def test_resolve_ltdetr_step_schedule__unchanged_for_non_empty_cosine_phase(
+    total_epochs: int,
+    step_start: int,
+    step_flat: int,
+    step_stop: int,
+) -> None:
+    schedule = resolve_ltdetr_step_schedule(
+        total_steps=total_epochs * 100,
         train_num_batches=100,
         gradient_accumulation_steps=1,
     )

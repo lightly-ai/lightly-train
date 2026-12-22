@@ -63,6 +63,9 @@ def resolve_ltdetr_step_schedule(
          ``epoch_flat_resolved = LTDETR_REFERENCE_WARMUP_EPOCHS + floor(total_epochs / 2)``
     4. Convert each epoch boundary back to integer steps with
        ``floor(epoch * steps_per_epoch)``.
+    5. If ``step_flat >= step_stop``, the cosine phase would be empty. In that
+       case ``step_flat`` is moved back by one epoch, but not before
+       ``step_start``.
 
     The returned schedule contains three step boundaries:
     - ``step_start`` begins the scheduled LTDETR transition window.
@@ -99,8 +102,19 @@ def resolve_ltdetr_step_schedule(
             total_epochs / 2
         )
 
+    step_start = math.floor(epoch_start_resolved * steps_per_epoch)
+    step_flat = math.floor(epoch_flat_resolved * steps_per_epoch)
+    step_stop = math.floor(epoch_stop_resolved * steps_per_epoch)
+
+    # The cosine phase runs from step_flat to step_stop. For some short runs (for
+    # example 4, 6, 9, 10, or 12 epochs) the flat phase reaches the no-augmentation
+    # tail and the cosine phase is empty. Shorten the flat phase so that the cosine
+    # phase gets one epoch, or as much as fits after the warmup.
+    if step_flat >= step_stop:
+        step_flat = max(step_start, step_stop - max(1, math.floor(steps_per_epoch)))
+
     return LTDETRStepSchedule(
-        step_start=math.floor(epoch_start_resolved * steps_per_epoch),
-        step_flat=math.floor(epoch_flat_resolved * steps_per_epoch),
-        step_stop=math.floor(epoch_stop_resolved * steps_per_epoch),
+        step_start=step_start,
+        step_flat=step_flat,
+        step_stop=step_stop,
     )

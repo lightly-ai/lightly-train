@@ -16,3 +16,5 @@ repos:
    hooks:
     - id: nbdev-clean
       args: [--fname=examples]
+      # nbdev imports IPython but only got it transitively through execnb<0.4.0.
+      additional_dependencies: ["ipython"]
