@@ -7,11 +7,12 @@
 #
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import torch
 import torch.nn.functional as F
@@ -213,13 +214,7 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
 
     @property
     def onnx_export_precision_policy(self) -> ONNXExportPrecisionPolicy:
-        # The DFL "Integral" expectation (a Softmax over the reg_max + 1 bins followed
-        # by a projection onto the bin centers) is the only part of the decode whose
-        # precision directly moves box coordinates, so keep it in FP32. The grid
-        # centers fold into constants that are exact in FP16 because they are
-        # multiples of the stride, and the remaining decode is additions on values
-        # bounded by the input size. Torch exports the projection as Gemm here;
-        # MatMul is listed defensively in case a later opset emits that instead.
+        # Keep the DFL integral (Softmax + projection) in FP32 for accurate boxes.
         return ONNXExportPrecisionPolicy(
             fp32_onnx_op_types=("Softmax", "Gemm", "MatMul")
         )
@@ -232,10 +227,6 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
         self.eval()
         if self._deployed:
             return self
-        # No PicoDet submodule implements convert_to_deploy today. The sweep is kept
-        # so that re-parameterizable blocks added later are picked up automatically,
-        # and because the ONNX export pipeline and the benchmark Torch backend rely
-        # on deploy() putting the model into eval mode.
         for m in self.modules():
             if hasattr(m, "convert_to_deploy"):
                 m.convert_to_deploy()  # type: ignore[operator]
@@ -384,9 +375,8 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             ``cxcywh`` relative to the model input. ``N`` is the total number of
             anchor points over all stride levels.
         """
-        # The DFL integral directly moves box coordinates, so decode in fp32 under
-        # mixed precision too, like the ONNX export precision policy.
-        with torch.autocast(device_type=cls_scores_list[0].device.type, enabled=False):
+        # Decode in fp32 under mixed precision, like the ONNX export precision policy.
+        with _autocast_disabled(cls_scores_list[0].device.type):
             return self._decode_o2o_outputs(
                 cls_scores_list=[t.float() for t in cls_scores_list],
                 bbox_preds_list=[t.float() for t in bbox_preds_list],
@@ -503,17 +493,14 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             )
         # TODO(Lionel, 11/2026): Drop dict metadata once benchmark_object_detection
         # uses the preprocessor directly.
-        if not all(isinstance(m, ObjectDetectionMetadata) for m in metadata):
-            metadata = [
-                m
-                if isinstance(m, ObjectDetectionMetadata)
-                else ObjectDetectionMetadata(orig_h=m["orig_h"], orig_w=m["orig_w"])
-                for m in metadata
-            ]
+        typed_metadata = [
+            m
+            if isinstance(m, ObjectDetectionMetadata)
+            else ObjectDetectionMetadata(orig_h=m["orig_h"], orig_w=m["orig_w"])
+            for m in metadata
+        ]
         return self.postprocessor.postprocess(
-            raw=raw,
-            metadata=cast(Sequence[ObjectDetectionMetadata], metadata),
-            threshold=threshold,
+            raw=raw, metadata=typed_metadata, threshold=threshold
         )
 
     @torch.no_grad()
@@ -659,38 +646,33 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             raise TypeError(
                 "PicoDet ONNX verification expects ObjectDetectionBatchOutput instances."
             )
-        # The o2o peak filter keeps an anchor only if its score is exactly equal to
-        # the max-pooled score of its neighborhood. Backend rounding can therefore
-        # keep a slightly different set of anchors, and suppressed anchors carry a
-        # large negative sentinel logit, so comparing raw logits is meaningless: a
-        # single flipped anchor shifts the sum by the sentinel. Comparing sigmoid
-        # scores bounds a differing anchor's contribution by its own score instead.
-        # Summing over queries keeps the check independent of anchor ordering.
-        for output_name in ("logits", "boxes"):
-            output_model = getattr(torch_outputs, output_name)
-            output_onnx = getattr(onnx_outputs, output_name)
-            if output_onnx.is_floating_point():
-                output_onnx = output_onnx.float()
-            if output_name == "logits":
-                output_model = output_model.sigmoid()
-                output_onnx = output_onnx.sigmoid()
-            output_model = output_model.sum(dim=1)
-            output_onnx = output_onnx.sum(dim=1)
-
-            def msg(s: str, output_name: str = output_name) -> str:
-                return f'ONNX validation failed for output "{output_name}": {s}'
-
-            torch.testing.assert_close(
-                output_onnx,
-                output_model,
-                msg=msg,
-                equal_nan=True,
-                check_device=False,
-                check_dtype=False,
-                check_layout=False,
-                atol=5e-3,
-                rtol=1e-1,
-            )
+        # Rounding can flip which anchors pass the peak filter, and suppressed anchors
+        # carry a sentinel logit. Compare summed scores instead of raw logits.
+        torch.testing.assert_close(
+            onnx_outputs.logits.float().sigmoid().sum(dim=1),
+            torch_outputs.logits.sigmoid().sum(dim=1),
+            msg=lambda message: (
+                f'ONNX validation failed for output "logits": {message}'
+            ),
+            equal_nan=True,
+            check_device=False,
+            check_dtype=False,
+            check_layout=False,
+            atol=5e-3,
+            rtol=1e-1,
+        )
+        # Boxes do not depend on the peak filter, so compare them per anchor.
+        torch.testing.assert_close(
+            onnx_outputs.boxes.float(),
+            torch_outputs.boxes,
+            msg=lambda message: f'ONNX validation failed for output "boxes": {message}',
+            equal_nan=True,
+            check_device=False,
+            check_dtype=False,
+            check_layout=False,
+            atol=1e-2,
+            rtol=1e-1,
+        )
 
     @torch.no_grad()
     def export_onnx(
@@ -819,9 +801,6 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
         """
         model_dtype = next(self.parameters()).dtype
 
-        # The helper drives the ONNX export itself, so the requested precision has to
-        # be forwarded explicitly. Without this an fp16 engine would be built from an
-        # fp32 graph.
         onnx_args = dict(onnx_args) if onnx_args is not None else {}
         onnx_args.setdefault("precision", precision)
 
@@ -838,3 +817,12 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             strongly_typed=False,
             verbose=verbose,
         )
+
+
+def _autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:
+    # torch<2.5 raises for devices without autocast support (e.g. MPS) even if
+    # autocast is disabled. Autocast cannot be active on such devices.
+    try:
+        return torch.autocast(device_type=device_type, enabled=False)
+    except RuntimeError:
+        return contextlib.nullcontext()

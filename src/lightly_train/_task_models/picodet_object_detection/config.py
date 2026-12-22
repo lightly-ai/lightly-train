@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Literal
 
 import torch
-from torch.export import Dim
 
 from lightly_train._configs.config import ConfigsNamespace, PydanticConfig
 from lightly_train._configs.model_registry import (
@@ -36,6 +35,8 @@ class PicoDetObjectDetectionConfig(PydanticConfig):
         input_channels: int,
     ) -> ModelInputSpec:
         check_model_input_spec_requirements()
+        from torch.export import Dim
+
         return ModelInputSpec(
             input_specs={
                 "images": TensorSpec(

@@ -182,11 +182,7 @@ class PicoDetObjectDetectionTrain(TrainModel):
 
         self.integral = Integral(self.reg_max)
 
-        # The dense (one-to-many) head is a training-only branch: it is not part of
-        # the inference or export path, so its NMS-based decoder lives here rather
-        # than on the task model. PicoDetPostProcessor holds no persistent state, so
-        # registering it as a submodule adds no keys to state_dict() while still
-        # following the parent module's .to(device).
+        # NMS decoder for the training-only dense head. Has no state_dict keys.
         self.dense_postprocessor = PicoDetPostProcessor(
             num_classes=num_classes,
             reg_max=self.reg_max,
