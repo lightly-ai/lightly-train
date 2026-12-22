@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 import torch
 from albumentations import BboxParams
+from lightning_utilities.core.imports import RequirementCache
 from pydantic import Field
 from torch import Tensor
 from torch.utils.data import DataLoader
@@ -73,6 +74,9 @@ from lightly_train.types import (
     ObjectDetectionDatasetItem,
     PathLike,
 )
+
+# Autocast on MPS for the Torch backend with fp16-mixed precision.
+TORCH_MPS_AUTOCAST_AVAILABLE = RequirementCache("torch>=2.5.0")
 
 
 def benchmark_object_detection(
@@ -574,11 +578,18 @@ def _resolve_device(
         # fp16 on CPU is either slow or silently disabled, depending on the torch
         # version. bf16 on CPU is a real deployment target.
         if backend_args.precision == "fp16-mixed":
-            supported_types = ("cuda", "mps")
-            reason = (
-                f"Torch backend with precision '{backend_args.precision}' requires a "
-                "CUDA or MPS device."
-            )
+            if TORCH_MPS_AUTOCAST_AVAILABLE:
+                supported_types = ("cuda", "mps")
+                reason = (
+                    f"Torch backend with precision '{backend_args.precision}' "
+                    "requires a CUDA or MPS device."
+                )
+            else:
+                supported_types = ("cuda",)
+                reason = (
+                    f"Torch backend with precision '{backend_args.precision}' "
+                    "requires a CUDA device, or an MPS device with torch>=2.5."
+                )
 
     if device is not None:
         resolved = torch.device(device)

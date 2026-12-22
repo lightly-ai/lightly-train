@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import contextlib
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -107,11 +108,13 @@ class TorchBackend(ObjectDetectionBackend):
         # it so that the forward pass has actually finished.
         _synchronize(self.device)
         start_predict = time.perf_counter()
-        with torch.autocast(
-            device_type=self.device.type,
-            dtype=autocast_dtype,
-            enabled=autocast_dtype is not None,
-        ):
+        # torch<2.5 raises for unsupported device types even if autocast is disabled.
+        autocast = (
+            contextlib.nullcontext()
+            if autocast_dtype is None
+            else torch.autocast(device_type=self.device.type, dtype=autocast_dtype)
+        )
+        with autocast:
             raw_outputs = self.model.forward_backend(images)
         _synchronize(self.device)
         time_predict = time.perf_counter() - start_predict

@@ -73,3 +73,21 @@ class TestTorchBackend:
         )
 
         assert calls == ["sync", "forward", "sync"]
+
+    def test_run_batch__fp32_skips_autocast(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = TorchBackend(
+            model=_FakeModel(),
+            backend_args=TorchBackendArgs(precision="fp32"),
+            device=torch.device("cpu"),
+        )
+
+        def autocast(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("unsupported autocast device_type")
+
+        monkeypatch.setattr(torch, "autocast", autocast)
+
+        backend.run_batch(
+            {"image": torch.zeros(2, 3, 8, 8), "original_size": [(8, 8), (8, 8)]}  # type: ignore[typeddict-item]
+        )

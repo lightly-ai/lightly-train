@@ -20,7 +20,9 @@ from pytest_mock import MockerFixture
 from torch import Tensor
 
 import lightly_train
+from lightly_train._commands import benchmark_task
 from lightly_train._commands.benchmark_task import (
+    TORCH_MPS_AUTOCAST_AVAILABLE,
     _BenchmarkValTransformArgs,
     _create_val_dataloader,
     _get_model_class_to_data_internal_class,
@@ -352,7 +354,11 @@ class TestGetModelClassToDataInternalClass:
     [
         ("cpu", "fp32"),
         ("cpu", "bf16-mixed"),
-        ("mps", "fp16-mixed"),
+        pytest.param(
+            "mps",
+            "fp16-mixed",
+            marks=pytest.mark.requires(TORCH_MPS_AUTOCAST_AVAILABLE),
+        ),
         ("cuda", "fp16-mixed"),
     ],
 )
@@ -366,9 +372,20 @@ def test_resolve_device(device: str, precision: str) -> None:
 
 
 def test_resolve_device__fp16_mixed_on_cpu() -> None:
-    with pytest.raises(ValueError, match="requires a CUDA or MPS device"):
+    with pytest.raises(ValueError, match="requires a CUDA"):
         _resolve_device(
             device="cpu", backend_args=TorchBackendArgs(precision="fp16-mixed")
+        )
+
+
+def test_resolve_device__fp16_mixed_on_mps_without_autocast(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch.object(benchmark_task, "TORCH_MPS_AUTOCAST_AVAILABLE", False)
+
+    with pytest.raises(ValueError, match="MPS device with torch>=2.5"):
+        _resolve_device(
+            device="mps", backend_args=TorchBackendArgs(precision="fp16-mixed")
         )
 
 
@@ -378,6 +395,7 @@ def test_resolve_device__tensorrt_on_cpu() -> None:
 
 
 def test_resolve_device__auto_fp16_mixed(mocker: MockerFixture) -> None:
+    mocker.patch.object(benchmark_task, "TORCH_MPS_AUTOCAST_AVAILABLE", True)
     mocker.patch("torch.cuda.is_available", return_value=False)
     mocker.patch("torch.backends.mps.is_available", return_value=True)
 
@@ -391,6 +409,19 @@ def test_resolve_device__auto_fp16_mixed(mocker: MockerFixture) -> None:
 def test_resolve_device__auto_fp16_mixed_unavailable(mocker: MockerFixture) -> None:
     mocker.patch("torch.cuda.is_available", return_value=False)
     mocker.patch("torch.backends.mps.is_available", return_value=False)
+
+    with pytest.raises(ValueError, match="No supported device is available"):
+        _resolve_device(
+            device=None, backend_args=TorchBackendArgs(precision="fp16-mixed")
+        )
+
+
+def test_resolve_device__auto_fp16_mixed_without_mps_autocast(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch.object(benchmark_task, "TORCH_MPS_AUTOCAST_AVAILABLE", False)
+    mocker.patch("torch.cuda.is_available", return_value=False)
+    mocker.patch("torch.backends.mps.is_available", return_value=True)
 
     with pytest.raises(ValueError, match="No supported device is available"):
         _resolve_device(
