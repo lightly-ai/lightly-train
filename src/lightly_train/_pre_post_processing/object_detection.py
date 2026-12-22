@@ -15,7 +15,7 @@ import torch
 from PIL.Image import Image as PILImage
 from torch import Tensor
 from torch.nn import Module
-from torchvision.ops import batched_nms, box_convert, box_iou
+from torchvision.ops import box_convert, box_iou
 from torchvision.transforms.v2 import functional as transforms_functional
 from typing_extensions import NotRequired
 
@@ -242,44 +242,11 @@ def combine_object_detection_tiles(
     Returns:
         Filtered labels, boxes, scores as a tuple.
     """
-    # Get tiles and global predictions.
-    labels_global = pred_global["labels"]
-    boxes_global = pred_global["bboxes"]
-    scores_global = pred_global["scores"]
-    labels_tiles = pred_tiles["labels"]
-    boxes_tiles = pred_tiles["bboxes"]
-    scores_tiles = pred_tiles["scores"]
-
-    # NMS on tiles predictions is needed due overlapping tiles. Class-aware so a
-    # detection cannot suppress an overlapping detection of another class.
-    if boxes_tiles.numel() > 0:
-        keep = batched_nms(boxes_tiles, scores_tiles, labels_tiles, nms_iou_threshold)
-        labels_tiles = labels_tiles[keep]
-        boxes_tiles = boxes_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    # Drop tile boxes that overlap global boxes of same class
-    if boxes_global.numel() > 0 and boxes_tiles.numel() > 0:
-        # Compute overlap between tiles and global predictions.
-        ious = box_iou(boxes_tiles, boxes_global)
-
-        # Only keep tiles predictions that do not overlap above the threshold with
-        # any global prediction of the same class. The same-label check must be
-        # applied before reducing over global predictions: reducing first (e.g.
-        # via the single max-IoU global box) would miss a same-label overlap that
-        # is not the strongest one.
-        same_label = labels_tiles[:, None] == labels_global[None, :]
-        overlaps_same_label = (same_label & (ious > global_local_iou_threshold)).any(
-            dim=1
-        )
-        keep = ~overlaps_same_label
-        labels_tiles = labels_tiles[keep]
-        boxes_tiles = boxes_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    # Concatenate the global and tiles predictions
-    labels = torch.cat([labels_global, labels_tiles], dim=0)
-    boxes = torch.cat([boxes_global, boxes_tiles], dim=0)
-    scores = torch.cat([scores_global, scores_tiles], dim=0)
-
-    return labels, boxes, scores
+    return tiling.combine_tiles(
+        pred_global=pred_global,
+        pred_tiles=pred_tiles,
+        key="bboxes",
+        iou_fn=box_iou,
+        nms_iou_threshold=nms_iou_threshold,
+        global_local_iou_threshold=global_local_iou_threshold,
+    )

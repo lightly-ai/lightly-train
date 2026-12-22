@@ -256,6 +256,35 @@ def test_combine_object_detection_tiles__keeps_tile_overlap_with_different_label
     torch.testing.assert_close(scores_out, torch.tensor([0.9, 0.8]))
 
 
+def test_combine_object_detection_tiles__float16() -> None:
+    # Half precision models return float16 predictions.
+    labels_tiles = torch.tensor([1, 1])
+    boxes_tiles = torch.tensor(
+        [[0.0, 0.0, 300.0, 300.0], [10.0, 10.0, 310.0, 310.0]],
+        dtype=torch.float16,
+    )
+    scores_tiles = torch.tensor([0.9, 0.8], dtype=torch.float16)
+
+    labels_out, boxes_out, scores_out = combine_object_detection_tiles(
+        pred_global={
+            "labels": torch.empty(0, dtype=torch.long),
+            "bboxes": torch.empty(0, 4, dtype=torch.float16),
+            "scores": torch.empty(0, dtype=torch.float16),
+        },
+        pred_tiles={
+            "labels": labels_tiles,
+            "bboxes": boxes_tiles,
+            "scores": scores_tiles,
+        },
+        nms_iou_threshold=0.5,
+        global_local_iou_threshold=0.1,
+    )
+
+    torch.testing.assert_close(labels_out, torch.tensor([1]))
+    torch.testing.assert_close(boxes_out, boxes_tiles[:1])
+    torch.testing.assert_close(scores_out, scores_tiles[:1])
+
+
 def test_combine_object_detection_tiles__suppresses_same_label_global_overlap() -> None:
     labels_global = torch.tensor([1])
     boxes_global = torch.tensor([[0.0, 0.0, 10.0, 10.0]])

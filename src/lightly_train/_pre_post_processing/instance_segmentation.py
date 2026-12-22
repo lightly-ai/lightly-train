@@ -10,6 +10,8 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
+from lightly_train._pre_post_processing import tiling
+
 
 def combine_instance_segmentation_tiles(
     pred_global: dict[str, Tensor],
@@ -31,107 +33,21 @@ def combine_instance_segmentation_tiles(
     Returns:
         Filtered labels, masks, scores as a tuple.
     """
-    # Get tiles and global predictions.
-    labels_global = pred_global["labels"]
-    masks_global = pred_global["masks"]
-    scores_global = pred_global["scores"]
-    labels_tiles = pred_tiles["labels"]
-    masks_tiles = pred_tiles["masks"]
-    scores_tiles = pred_tiles["scores"]
-
-    # NMS on tiles predictions is needed due overlapping tiles.
-    if masks_tiles.numel() > 0:
-        keep = _class_aware_mask_nms(
-            labels=labels_tiles,
-            masks=masks_tiles,
-            scores=scores_tiles,
-            iou_threshold=nms_iou_threshold,
-        )
-        labels_tiles = labels_tiles[keep]
-        masks_tiles = masks_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    # Drop tile masks that overlap global masks of same class.
-    if masks_global.numel() > 0 and masks_tiles.numel() > 0:
-        # Compute overlap between tiles and global predictions.
-        ious = _mask_iou(masks_tiles, masks_global)
-
-        # Only keep tiles predictions that do not overlap above the threshold with
-        # any global prediction of the same class. The same-label check must be
-        # applied before reducing over global predictions: reducing first (e.g.
-        # via the single max-IoU global mask) would miss a same-label overlap that
-        # is not the strongest one.
-        same_label = labels_tiles[:, None] == labels_global[None, :]
-        overlaps_same_label = (same_label & (ious > global_local_iou_threshold)).any(
-            dim=1
-        )
-        keep = ~overlaps_same_label
-        labels_tiles = labels_tiles[keep]
-        masks_tiles = masks_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    # Concatenate the global and tiles predictions.
-    labels = torch.cat([labels_global, labels_tiles], dim=0)
-    masks = torch.cat([masks_global, masks_tiles], dim=0)
-    scores = torch.cat([scores_global, scores_tiles], dim=0)
-
-    return labels, masks, scores
-
-
-def _class_aware_mask_nms(
-    labels: Tensor,
-    masks: Tensor,
-    scores: Tensor,
-    iou_threshold: float,
-) -> Tensor:
-    order = scores.argsort(descending=True)
-    keep: list[Tensor] = []
-
-    # Flatten and bool-cast the masks once up front so the NMS loop below does not
-    # repeat this work (and the associated allocations) on every iteration.
-    masks_flat = masks.flatten(1).bool()
-    areas = masks_flat.sum(dim=1)
-
-    while order.numel() > 0:
-        current = order[0]
-        keep.append(current)
-
-        if order.numel() == 1:
-            break
-
-        rest = order[1:]
-        same_label = labels[rest] == labels[current]
-        ious = _mask_iou_flat(
-            masks_flat[current : current + 1],
-            areas[current : current + 1],
-            masks_flat[rest],
-            areas[rest],
-        ).squeeze(0)
-        suppress = same_label & (ious > iou_threshold)
-        order = rest[~suppress]
-
-    if len(keep) == 0:
-        return torch.empty(0, dtype=torch.long, device=scores.device)
-    return torch.stack(keep)
+    return tiling.combine_tiles(
+        pred_global=pred_global,
+        pred_tiles=pred_tiles,
+        key="masks",
+        iou_fn=_mask_iou,
+        nms_iou_threshold=nms_iou_threshold,
+        global_local_iou_threshold=global_local_iou_threshold,
+    )
 
 
 def _mask_iou(masks1: Tensor, masks2: Tensor) -> Tensor:
     masks1_flat = masks1.flatten(1).bool()
     masks2_flat = masks2.flatten(1).bool()
-    return _mask_iou_flat(
-        masks1_flat,
-        masks1_flat.sum(dim=1),
-        masks2_flat,
-        masks2_flat.sum(dim=1),
-    )
-
-
-def _mask_iou_flat(
-    masks1_flat: Tensor,
-    areas1: Tensor,
-    masks2_flat: Tensor,
-    areas2: Tensor,
-) -> Tensor:
+    areas1 = masks1_flat.sum(dim=1)
+    areas2 = masks2_flat.sum(dim=1)
     # Compute IoUs one row of masks1 at a time. Materializing the full
     # (N1, N2, H*W) intersection tensor at once can exhaust memory for many
     # full-resolution masks, so we bound peak memory to a single (N2, H*W) slice.
