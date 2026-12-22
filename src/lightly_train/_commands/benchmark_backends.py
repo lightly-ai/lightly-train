@@ -23,6 +23,7 @@ from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
     ONNXBackendArgs,
     TensorRTBackendArgs,
+    TimingMethod,
     TorchBackendArgs,
 )
 from lightly_train._pre_post_processing.object_detection import (
@@ -101,7 +102,8 @@ class ObjectDetectionBackend(ABC):
 
     Only the forward pass differs between the runtimes, and only the forward pass is
     timed. Everything around it is the shared :class:`ObjectDetectionPipeline`, which
-    every backend builds in its own ``__init__``.
+    every backend builds in its own ``__init__``. Timing is done here, not in the
+    backends, see :attr:`timing_method`.
 
     The per-image metadata needed to decode the outputs is not re-derived here. It is
     what the preprocessor recorded when the dataloader prepared the batch and travels
@@ -117,15 +119,44 @@ class ObjectDetectionBackend(ABC):
         """Device the torch-side stages run on."""
         return self.pipeline.device
 
+    @property
+    def timing_method(self) -> TimingMethod:
+        """How the forward pass is timed.
+
+        - ``cuda_event``: when the torch-side stages run on CUDA. The runtime then
+          runs on the current CUDA stream, and events on that stream measure its GPU
+          time without CPU launch overhead.
+        - ``wall_clock``: otherwise. ONNX Runtime returns host-side outputs and runs
+          on its own streams, which events on the torch stream would not see.
+        """
+        return "cuda_event" if self.device.type == "cuda" else "wall_clock"
+
     def run_batch(
         self, batch: BenchmarkObjectDetectionBatch
     ) -> tuple[list[ObjectDetectionPrediction], float]:
         """Run one batch and return its per-image predictions and the forward time."""
         images = self.pipeline.preprocess(batch["image"])
         self.setup_forward(images)
-        start_predict = time.perf_counter()
-        raw_outputs = self.forward(images)
-        time_predict = time.perf_counter() - start_predict
+        if self.timing_method == "cuda_event":
+            stream = torch.cuda.current_stream(self.device)
+            start = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
+            end = torch.cuda.Event(enable_timing=True)  # type: ignore[no-untyped-call]
+            # The events sit in the stream after the preprocessing and around the
+            # forward pass, so only the forward pass is measured.
+            start.record(stream)  # type: ignore[no-untyped-call]
+            raw_outputs = self.forward(images)
+            end.record(stream)  # type: ignore[no-untyped-call]
+            end.synchronize()
+            time_predict: float = start.elapsed_time(end) / 1000  # type: ignore[no-untyped-call]
+        else:
+            # Device work is queued asynchronously. Sync before starting the clock so
+            # that queued preprocessing is not timed, and before stopping it so that
+            # the forward pass has finished.
+            _synchronize(self.device)
+            start_predict = time.perf_counter()
+            raw_outputs = self.forward(images)
+            _synchronize(self.device)
+            time_predict = time.perf_counter() - start_predict
         predictions = self.pipeline.postprocess(raw_outputs, batch["metadata"])
         return predictions, time_predict
 
@@ -141,11 +172,12 @@ class ObjectDetectionBackend(ABC):
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
         """Run the batch through the runtime and return its raw outputs.
 
-        This call is timed, so implementations must block until the outputs are
-        actually available and do nothing beyond the inference itself. Wrapping the
-        runtime's buffers in an :class:`ObjectDetectionBatchOutput` is part of it and
-        is free: the exported graphs name their outputs after the fields of that
-        dataclass, and the buffers are adopted rather than copied.
+        This call is timed, so implementations must do nothing beyond the inference
+        itself. GPU work must be queued on the current CUDA stream; waiting for it is
+        done by :meth:`run_batch`. Wrapping the runtime's buffers in an
+        :class:`ObjectDetectionBatchOutput` is part of it and is free: the exported
+        graphs name their outputs after the fields of that dataclass, and the buffers
+        are adopted rather than copied.
         """
 
 
@@ -172,15 +204,11 @@ class TorchBackend(ObjectDetectionBackend):
         self.model = model.to(device)
         self.backend_args = backend_args
 
-        # TaskModel.deploy() defaults to a no-op that does not leave training mode,
-        # so eval() has to be explicit.
-        self.model.eval()
         self.model.deploy()
 
         if backend_args.compile:
-            # Compiles the module's __call__ in place, so forward keeps calling the
-            # model directly.
-            self.model.compile()  # type: ignore[no-untyped-call]
+            # nn.Module.compile() requires torch>=2.2.
+            self.model.forward = torch.compile(self.model.forward)  # type: ignore[method-assign]
 
         self.autocast_dtype = {
             "fp16-mixed": torch.float16,
@@ -195,10 +223,6 @@ class TorchBackend(ObjectDetectionBackend):
             enabled=self.autocast_dtype is not None,
         ):
             raw_outputs = self.model(images)
-        # CUDA kernels are queued asynchronously, so without this the timer would stop
-        # once the work is submitted rather than once it is done.
-        if self.device.type == "cuda":
-            torch.cuda.synchronize(self.device)
         return cast(ObjectDetectionBatchOutput, raw_outputs)
 
 
@@ -398,9 +422,6 @@ class TensorRTBackend(ObjectDetectionBackend):
         # Get input shape (may have dynamic batch dimension = -1).
         self.input_shape = list(self.engine.get_tensor_shape(self.input_name))
 
-        # Create CUDA stream for async execution on the target device.
-        self.stream = torch.cuda.Stream(device=self.device)  # type: ignore[no-untyped-call]
-
         # Filled in by setup_forward, which runs before every timed forward.
         self.output_buffers: dict[str, Tensor] = {}
 
@@ -428,7 +449,18 @@ class TensorRTBackend(ObjectDetectionBackend):
 
     @override
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
-        self.context.execute_async_v3(self.stream.cuda_stream)
-        self.stream.synchronize()
+        # Run on the current stream so that the engine starts only after the
+        # preprocessing that wrote its input has finished.
+        self.context.execute_async_v3(
+            torch.cuda.current_stream(self.device).cuda_stream
+        )
         # The engine names its outputs after the fields of ObjectDetectionBatchOutput.
         return ObjectDetectionBatchOutput(**self.output_buffers)
+
+
+def _synchronize(device: torch.device) -> None:
+    """Wait until all queued work on the device has finished."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()

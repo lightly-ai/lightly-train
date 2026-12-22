@@ -37,6 +37,7 @@ from lightly_train._commands.benchmark_types import (
     CudaDeviceInfo,
     DescriptiveStatistics,
     DeviceInfo,
+    MpsDeviceInfo,
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
@@ -317,6 +318,7 @@ def _benchmark_object_detection_from_config(
     tput_img = [bs / t for t in batch_times if t > 0]
     tput_batch = [1.0 / t for t in batch_times if t > 0]
     timing = BenchmarkTimingResult(
+        method=backend.timing_method,
         batch_times_s=batch_times,
         total_s=sum(batch_times),
         statistics=BenchmarkStatistics(
@@ -716,6 +718,12 @@ def _get_device_info(device: torch.device) -> DeviceInfo:
             gpu_memory_gb=gpu_memory_gb,
             cuda_version=cuda_version,
             cudnn_version=cudnn_version,
+            cpu_model=cpu_model,
+            cpu_threads=cpu_threads,
+            ram_gb=ram_gb,
+        )
+    elif device.type == "mps":
+        return MpsDeviceInfo(
             cpu_model=cpu_model,
             cpu_threads=cpu_threads,
             ram_gb=ram_gb,

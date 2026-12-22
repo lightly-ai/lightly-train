@@ -89,7 +89,21 @@ class CudaDeviceInfo(PydanticConfig):
     ram_gb: float | None = None
 
 
-DeviceInfo = Union[CpuDeviceInfo, CudaDeviceInfo]
+class MpsDeviceInfo(PydanticConfig):
+    """Information about MPS (Apple silicon GPU) device used for benchmarking."""
+
+    device_type: Literal["mps"] = "mps"
+    cpu_model: str | None = None
+    cpu_threads: int | None = None
+    ram_gb: float | None = None
+
+
+DeviceInfo = Union[CpuDeviceInfo, CudaDeviceInfo, MpsDeviceInfo]
+
+# How the forward pass is timed:
+# - cuda_event: GPU time on the current CUDA stream, without CPU launch overhead.
+# - wall_clock: host time between device syncs.
+TimingMethod = Literal["cuda_event", "wall_clock"]
 
 
 class DescriptiveStatistics(PydanticConfig):
@@ -114,6 +128,7 @@ class BenchmarkStatistics(PydanticConfig):
 class BenchmarkTimingResult(PydanticConfig):
     """Timing results from a benchmark run."""
 
+    method: TimingMethod
     batch_times_s: list[float]
     total_s: float
     statistics: BenchmarkStatistics
@@ -186,6 +201,7 @@ class BenchmarkResult(PydanticConfig):
         lines.append("## Device Info")
         lines.append("")
         di = self.device_info
+        lines.append(f"- **Device**: {di.device_type}")
         if isinstance(di, CudaDeviceInfo):
             lines.append(f"- **GPU**: {di.gpu_name}")
             if di.gpu_memory_gb is not None:
@@ -260,6 +276,8 @@ class BenchmarkResult(PydanticConfig):
         lines.append(_stats_row("Latency (ms/batch)", s.latency_batch_s, scale=1000))
         lines.append("")
         lines.append(f"**Total time**: {self.timing.total_s:.2f}s")
+        lines.append("")
+        lines.append(f"**Timing method**: {self.timing.method}")
         lines.append("")
 
         # Footer.

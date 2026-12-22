@@ -940,7 +940,8 @@ backends are supported via the `format` key:
 
 #### Torch (default)
 
-Runs inference with PyTorch. Supports `torch.compile` and mixed precision.
+Runs inference with PyTorch. Supports `torch.compile` and mixed precision. Runs on CPU,
+CUDA, and MPS devices. `"fp16-mixed"` requires a CUDA or MPS device.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -992,6 +993,18 @@ result = lightly_train.benchmark_object_detection(
 
 The ONNX and TensorRT backends require their respective optional dependencies to be
 installed (see the export sections above).
+
+### Timing
+
+Only the forward pass is timed. Preprocessing and postprocessing are not included. The
+method is stored in `result.timing.method`:
+
+- `"cuda_event"`: Torch and TensorRT backends on CUDA. Measures GPU time with CUDA
+  events. Does not include CPU overhead for launching the GPU work.
+- `"wall_clock"`: All other cases, including the ONNX backend. Measures the time between
+  two device synchronizations on the host.
+
+Only compare timings that use the same method.
 
 (object-detection-benchmark-sahi)=
 

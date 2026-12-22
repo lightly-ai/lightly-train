@@ -10,14 +10,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import pytest
 import torch
 from torch import Tensor, nn
 
+from lightly_train._commands import benchmark_backends
 from lightly_train._commands.benchmark_backends import (
     ObjectDetectionPipeline,
     TorchBackend,
 )
-from lightly_train._commands.benchmark_types import TorchBackendArgs
+from lightly_train._commands.benchmark_types import (
+    BenchmarkObjectDetectionBatch,
+    TorchBackendArgs,
+)
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
@@ -82,6 +87,60 @@ class TestObjectDetectionPipeline:
         assert raw.boxes.dtype == torch.float32
 
 
+def _torch_backend(
+    model: TaskModel, device: str = "cpu", compile: bool = False
+) -> TorchBackend:
+    return TorchBackend(
+        model=model,
+        backend_args=TorchBackendArgs(compile=compile),
+        device=torch.device(device),
+        preprocessor=_preprocessor(),
+        postprocessor=_RecordingPostprocessor(),
+    )
+
+
+def _batch() -> BenchmarkObjectDetectionBatch:
+    return {  # type: ignore[typeddict-item]
+        "image": torch.zeros(1, 3, 8, 8),
+        "metadata": [ObjectDetectionMetadata(orig_h=8, orig_w=8)],
+    }
+
+
+class TestObjectDetectionBackend:
+    def test_timing_method__cpu(self) -> None:
+        assert _torch_backend(_FakeModel()).timing_method == "wall_clock"
+
+    def test_run_batch__syncs_around_forward(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[str] = []
+        model = _FakeModel()
+        backend = _torch_backend(model)
+        monkeypatch.setattr(
+            benchmark_backends, "_synchronize", lambda device: calls.append("sync")
+        )
+        forward = model.forward
+
+        def recording_forward(images: Tensor) -> Any:
+            calls.append("forward")
+            return forward(images)
+
+        monkeypatch.setattr(model, "forward", recording_forward)
+
+        backend.run_batch(_batch())
+
+        assert calls == ["sync", "forward", "sync"]
+
+    @pytest.mark.gpu
+    def test_run_batch__cuda_event(self) -> None:
+        backend = _torch_backend(_FakeModel(), device="cuda")
+
+        _, time_predict = backend.run_batch(_batch())
+
+        assert backend.timing_method == "cuda_event"
+        assert time_predict > 0
+
+
 class TestTorchBackend:
     def test_init__sets_eval_mode(self) -> None:
         model = _FakeModel().train()
@@ -96,3 +155,10 @@ class TestTorchBackend:
 
         assert not model.training
         assert not model.norm.training
+
+    def test_init__compile(self) -> None:
+        model = _FakeModel()
+
+        _torch_backend(model, compile=True)
+
+        assert "forward" in vars(model)

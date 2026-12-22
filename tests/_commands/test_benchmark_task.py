@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 import torch
 import yaml
-from PIL.Image import Image as PILImage
 from pytest_mock import MockerFixture
 from torch import Tensor
 
@@ -23,6 +22,7 @@ import lightly_train
 from lightly_train._commands.benchmark_backends import TorchBackend
 from lightly_train._commands.benchmark_task import (
     _create_val_dataloader,
+    _get_device_info,
     _get_model_class_to_data_internal_class,
     _resolve_device,
     benchmark_object_detection,
@@ -31,6 +31,8 @@ from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionConfig,
     BenchmarkResult,
     BenchmarkSAHIArgs,
+    CpuDeviceInfo,
+    MpsDeviceInfo,
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
@@ -469,6 +471,17 @@ def test_resolve_device__auto_bf16_mixed(mocker: MockerFixture) -> None:
     assert resolved == torch.device("cpu")
 
 
+@pytest.mark.parametrize(
+    "device, expected_type",
+    [("cpu", CpuDeviceInfo), ("mps", MpsDeviceInfo)],
+)
+def test_get_device_info(device: str, expected_type: type) -> None:
+    device_info = _get_device_info(device=torch.device(device))
+
+    assert isinstance(device_info, expected_type)
+    assert device_info.device_type == device
+
+
 class TestBenchmarkObjectDetectionE2E:
     def test_benchmark_with_fake_model(self, tmp_path: Path) -> None:
         data_dict = _create_coco_data_dict(tmp_path)
@@ -504,6 +517,9 @@ class TestBenchmarkObjectDetectionE2E:
 
         # Check inference timing.
         timing = result.timing
+        assert timing.method == (
+            "cuda_event" if torch.cuda.is_available() else "wall_clock"
+        )
         assert isinstance(timing.batch_times_s, list)
         assert all(t > 0 for t in timing.batch_times_s)
         assert timing.total_s > 0
