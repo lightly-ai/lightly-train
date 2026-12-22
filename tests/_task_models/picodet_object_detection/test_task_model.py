@@ -636,11 +636,11 @@ def test_train_and_validation_step__non_contiguous_class_ids(
     for result, (orig_w, orig_h) in zip(results, batch["original_size"]):
         # Predictions stay in the internal class id space the targets use, so they
         # index the metric's class names without going out of range.
-        assert int(result["labels"].min()) >= 0
-        assert int(result["labels"].max()) < 2
+        assert int(result.labels.min()) >= 0
+        assert int(result.labels.max()) < 2
         # Boxes are in original-image pixels, not the (416, 416) model input.
-        assert float(result["boxes"][:, 2].max()) <= orig_w + 1
-        assert float(result["boxes"][:, 3].max()) <= orig_h + 1
+        assert float(result.bboxes[:, 2].max()) <= orig_w + 1
+        assert float(result.bboxes[:, 3].max()) <= orig_h + 1
     # The metric resolves without an out-of-range class name lookup.
     metric_values = train_model.val_metrics.compute_aggregated_values().metric_values
     assert any("map" in key for key in metric_values)
