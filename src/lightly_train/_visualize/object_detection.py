@@ -12,11 +12,10 @@ from dataclasses import dataclass
 
 import torch
 from PIL.Image import Image as PILImage
-from torch import Tensor
 from torchvision.transforms import functional as torchvision_functional
 
 from lightly_train._pre_post_processing.object_detection import (
-    ObjectDetectionTorchmetricsPrediction,
+    ObjectDetectionPrediction,
 )
 from lightly_train._visualize import utils
 from lightly_train.types import ObjectDetectionBatch
@@ -31,7 +30,7 @@ class ObjectDetectionTaskStepVisualization:
     image_normalize: dict[str, tuple[float, ...]] | None
     max_images: int
     score_threshold: float
-    results: list[ObjectDetectionTorchmetricsPrediction] | None = None
+    results: list[ObjectDetectionPrediction] | None = None
 
     def create_label_image(self) -> PILImage | None:
         return plot_object_detection_labels(
@@ -110,7 +109,7 @@ def plot_object_detection_labels(
 
 def plot_object_detection_predictions(
     batch: ObjectDetectionBatch,
-    results: list[ObjectDetectionTorchmetricsPrediction],
+    results: list[ObjectDetectionPrediction],
     class_names: dict[int, str],
     max_images: int,
     score_threshold: float,
@@ -122,8 +121,7 @@ def plot_object_detection_predictions(
 
     Args:
         batch: Object detection batch with images and original_size.
-        results: Postprocessor outputs, each a dict with 'boxes' (xyxy in original
-            image coordinates), 'labels', and 'scores'.
+        results: One prediction per image, with boxes in original-image coordinates.
         class_names: Mapping from class ID to class name.
         score_threshold: Minimum score for a predicted box to be shown.
         image_normalize: Optional dict with "mean" and "std" tuples used to
@@ -134,14 +132,7 @@ def plot_object_detection_predictions(
         A single PIL image containing up to max_images annotated images arranged
         in a grid.
     """
-    cpu_results: list[dict[str, Tensor]] = [
-        {
-            "boxes": r["boxes"].cpu(),
-            "labels": r["labels"].cpu(),
-            "scores": r["scores"].cpu(),
-        }
-        for r in results
-    ]
+    cpu_results = [result.to("cpu") for result in results]
     gt_images = batch["image"].cpu()
     orig_target_sizes = batch["original_size"]
     n = min(max_images, gt_images.shape[0])
@@ -161,9 +152,9 @@ def plot_object_detection_predictions(
         img = torchvision_functional.to_pil_image(image_tensor)
 
         result = cpu_results[i]
-        boxes = result["boxes"]
-        class_ids = result["labels"]
-        scores = result["scores"]
+        boxes = result.bboxes
+        class_ids = result.labels
+        scores = result.scores
 
         if len(boxes) > 0:
             # Scale predicted boxes from original image coordinates to tensor dimensions.

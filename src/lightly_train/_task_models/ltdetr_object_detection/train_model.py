@@ -646,8 +646,10 @@ class LTDETRObjectDetectionTrain(TrainModel):
                 ),
                 target_sizes=orig_target_sizes_tensor,
                 num_top_queries=self.model.num_top_queries,
-            ).to_torchmetrics_list()
-            self.train_metrics.update_with_predictions(results, metric_targets)
+            ).to_predictions()
+            self.train_metrics.update_with_predictions(
+                [result.to_torchmetrics() for result in results], metric_targets
+            )
 
         return TaskStepResult(
             loss=total_loss,
@@ -721,7 +723,7 @@ class LTDETRObjectDetectionTrain(TrainModel):
             ),
             target_sizes=orig_target_sizes_tensor,
             num_top_queries=self.model.num_top_queries,
-        ).to_torchmetrics_list()
+        ).to_predictions()
 
         # Metrics
         self.val_metrics.update_with_losses(
@@ -732,7 +734,9 @@ class LTDETRObjectDetectionTrain(TrainModel):
             ),
             weight=samples.shape[0],
         )
-        self.val_metrics.update_with_predictions(results, metric_targets)
+        self.val_metrics.update_with_predictions(
+            [result.to_torchmetrics() for result in results], metric_targets
+        )
 
         return TaskStepResult(
             loss=total_loss,

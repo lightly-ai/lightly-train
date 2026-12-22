@@ -265,10 +265,6 @@ class ObjectDetectionBatchPrediction(RowIndexableOutput):
             for labels, bboxes, scores in zip(self.labels, self.bboxes, self.scores)
         ]
 
-    def to_torchmetrics_list(self) -> list[ObjectDetectionTorchmetricsPrediction]:
-        """Return one TorchMetrics-compatible dict per row."""
-        return [prediction.to_torchmetrics() for prediction in self.to_predictions()]
-
 
 @dataclass(frozen=True)
 class ObjectDetectionSAHIConfig:

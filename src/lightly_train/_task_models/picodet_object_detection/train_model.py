@@ -31,7 +31,7 @@ from lightly_train._metrics.detection.task_metric import (
 )
 from lightly_train._optim import optimizer_helpers
 from lightly_train._pre_post_processing.object_detection import (
-    ObjectDetectionTorchmetricsPrediction,
+    ObjectDetectionPrediction,
     denormalize_xyxy_boxes,
     yolo_to_xyxy,
 )
@@ -458,7 +458,7 @@ class PicoDetObjectDetectionTrain(TrainModel):
         # TODO(Nauryz, 05/2026): The visualization expects boxes in original image
         # coordinates, so we rescale here. A better alternative should be
         # implemented in the future so this rescaling can be removed.
-        viz_results: list[ObjectDetectionTorchmetricsPrediction] = []
+        viz_results: list[ObjectDetectionPrediction] = []
         for i in range(batch_size):
             orig_w, orig_h = batch["original_size"][i]
             scale = preds[i]["boxes"].new_tensor(
@@ -470,11 +470,11 @@ class PicoDetObjectDetectionTrain(TrainModel):
                 ]
             )
             viz_results.append(
-                {
-                    "boxes": preds[i]["boxes"] * scale,
-                    "scores": preds[i]["scores"],
-                    "labels": preds[i]["labels"],
-                }
+                ObjectDetectionPrediction(
+                    labels=preds[i]["labels"],
+                    bboxes=preds[i]["boxes"] * scale,
+                    scores=preds[i]["scores"],
+                )
             )
 
         return TaskStepResult(

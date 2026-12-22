@@ -15,7 +15,7 @@ from PIL.Image import Image as PILImage
 from torch import Tensor
 
 from lightly_train._pre_post_processing.object_detection import (
-    ObjectDetectionTorchmetricsPrediction,
+    ObjectDetectionPrediction,
 )
 from lightly_train._visualize import object_detection, utils
 from lightly_train.types import ObjectDetectionBatch
@@ -68,15 +68,13 @@ def _make_batch_from_image(
     )
 
 
-def _make_empty_results(
-    *, batch_size: int = 1
-) -> list[ObjectDetectionTorchmetricsPrediction]:
+def _make_empty_results(*, batch_size: int = 1) -> list[ObjectDetectionPrediction]:
     return [
-        {
-            "boxes": torch.zeros(0, 4),
-            "labels": torch.zeros(0, dtype=torch.long),
-            "scores": torch.zeros(0),
-        }
+        ObjectDetectionPrediction(
+            labels=torch.zeros(0, dtype=torch.long),
+            bboxes=torch.zeros(0, 4),
+            scores=torch.zeros(0),
+        )
         for _ in range(batch_size)
     ]
 
@@ -261,17 +259,17 @@ class TestPlotObjectDetectionPredictions:
         batch = _make_batch_from_image(
             image=torch.full((2, 3, 64, 64), _BACKGROUND_COLOR)
         )
-        results: list[ObjectDetectionTorchmetricsPrediction] = [
-            {
-                "boxes": torch.tensor([[8.0, 8.0, 56.0, 56.0]]),
-                "labels": torch.zeros(1, dtype=torch.long),
-                "scores": torch.tensor([0.9]),
-            },
-            {
-                "boxes": torch.zeros(0, 4),
-                "labels": torch.zeros(0, dtype=torch.long),
-                "scores": torch.zeros(0),
-            },
+        results: list[ObjectDetectionPrediction] = [
+            ObjectDetectionPrediction(
+                labels=torch.zeros(1, dtype=torch.long),
+                bboxes=torch.tensor([[8.0, 8.0, 56.0, 56.0]]),
+                scores=torch.tensor([0.9]),
+            ),
+            ObjectDetectionPrediction(
+                labels=torch.zeros(0, dtype=torch.long),
+                bboxes=torch.zeros(0, 4),
+                scores=torch.zeros(0),
+            ),
         ]
         result = object_detection.plot_object_detection_predictions(
             batch=batch,
@@ -299,11 +297,11 @@ class TestPlotObjectDetectionPredictions:
         result = object_detection.plot_object_detection_predictions(
             batch=batch,
             results=[
-                {
-                    "boxes": torch.tensor([[0.0, 0.0, 64.0, 64.0]]),
-                    "labels": torch.zeros(1, dtype=torch.long),
-                    "scores": torch.tensor([score]),
-                }
+                ObjectDetectionPrediction(
+                    labels=torch.zeros(1, dtype=torch.long),
+                    bboxes=torch.tensor([[0.0, 0.0, 64.0, 64.0]]),
+                    scores=torch.tensor([score]),
+                )
             ],
             class_names={0: "cat"},
             max_images=1,
@@ -335,11 +333,11 @@ class TestPlotObjectDetectionPredictions:
             result = object_detection.plot_object_detection_predictions(
                 batch=batch,
                 results=[
-                    {
-                        "boxes": torch.tensor([[64.0, 64.0, 0.0, 0.0]]),
-                        "labels": torch.zeros(1, dtype=torch.long),
-                        "scores": torch.tensor([0.9]),
-                    }
+                    ObjectDetectionPrediction(
+                        labels=torch.zeros(1, dtype=torch.long),
+                        bboxes=torch.tensor([[64.0, 64.0, 0.0, 0.0]]),
+                        scores=torch.tensor([0.9]),
+                    )
                 ],
                 class_names={0: "cat"},
                 max_images=1,
@@ -360,11 +358,11 @@ class TestPlotObjectDetectionPredictions:
         result = object_detection.plot_object_detection_predictions(
             batch=batch,
             results=[
-                {
-                    "boxes": torch.tensor([[0.0, 0.0, 64.0, 64.0]]),
-                    "labels": torch.tensor([42], dtype=torch.long),
-                    "scores": torch.tensor([0.9]),
-                }
+                ObjectDetectionPrediction(
+                    labels=torch.tensor([42], dtype=torch.long),
+                    bboxes=torch.tensor([[0.0, 0.0, 64.0, 64.0]]),
+                    scores=torch.tensor([0.9]),
+                )
             ],
             class_names={},
             max_images=1,
@@ -443,11 +441,11 @@ class TestPlotObjectDetectionPredictions:
         result = object_detection.plot_object_detection_predictions(
             batch=batch,
             results=[
-                {
-                    "boxes": torch.tensor([[8.0, 8.0, 120.0, 120.0]]),
-                    "labels": torch.zeros(1, dtype=torch.long),
-                    "scores": torch.tensor([0.9]),
-                }
+                ObjectDetectionPrediction(
+                    labels=torch.zeros(1, dtype=torch.long),
+                    bboxes=torch.tensor([[8.0, 8.0, 120.0, 120.0]]),
+                    scores=torch.tensor([0.9]),
+                )
             ],
             class_names={0: "obj"},
             max_images=1,
@@ -475,11 +473,11 @@ class TestPlotObjectDetectionPredictions:
         result = object_detection.plot_object_detection_predictions(
             batch=batch,
             results=[
-                {
-                    "boxes": torch.tensor([[8.0, 8.0, 120.0, 48.0]]),
-                    "labels": torch.zeros(1, dtype=torch.long),
-                    "scores": torch.tensor([0.9]),
-                }
+                ObjectDetectionPrediction(
+                    labels=torch.zeros(1, dtype=torch.long),
+                    bboxes=torch.tensor([[8.0, 8.0, 120.0, 48.0]]),
+                    scores=torch.tensor([0.9]),
+                )
             ],
             class_names={0: "obj"},
             max_images=1,

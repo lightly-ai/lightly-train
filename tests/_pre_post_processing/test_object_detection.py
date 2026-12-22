@@ -233,7 +233,7 @@ class TestObjectDetectionPrediction:
         assert converted["boxes"] is prediction.bboxes
         torch.testing.assert_close(converted["labels"], torch.tensor([17, 17]))
 
-    def test_nms__suppresses_overlapping_same_label(self) -> None:
+    def test_apply_nms__suppresses_overlapping_same_label(self) -> None:
         prediction = _pred(
             [1, 1, 2],
             [[0, 0, 10, 10], [1, 1, 11, 11], [20, 20, 30, 30]],
@@ -247,7 +247,7 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes[[1, 2]])
         torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.7]))
 
-    def test_nms__keeps_overlapping_different_labels(self) -> None:
+    def test_apply_nms__keeps_overlapping_different_labels(self) -> None:
         # Suppression is class-aware so a high-confidence detection cannot hide a
         # detection of another class.
         prediction = _pred([1, 2], [[0, 0, 10, 10], [1, 1, 11, 11]], [0.9, 0.8])
@@ -258,7 +258,7 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes)
         torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.8]))
 
-    def test_nms__float16(self) -> None:
+    def test_apply_nms__float16(self) -> None:
         # Half precision models return float16 predictions.
         prediction = ObjectDetectionPrediction(
             labels=torch.tensor([1, 1]),
@@ -275,14 +275,14 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes[:1])
         torch.testing.assert_close(kept.scores, prediction.scores[:1])
 
-    def test_nms__handles_empty(self) -> None:
+    def test_apply_nms__handles_empty(self) -> None:
         kept = _pred([], [], []).apply_nms(0.5)
 
         assert kept.num_detections == 0
         assert kept.bboxes.shape == (0, 4)
         assert kept.labels.dtype == torch.int64
 
-    def test_drop_overlapping__drops_same_label_matches_only(self) -> None:
+    def test_drop_overlapping_predictions__drops_same_label_matches_only(self) -> None:
         other = _pred([1], [[0, 0, 10, 10]], [0.8])
         prediction = _pred(
             [1, 2, 1],
@@ -298,7 +298,9 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes[[1, 2]])
         torch.testing.assert_close(kept.scores, torch.tensor([0.7, 0.6]))
 
-    def test_drop_overlapping__compares_labels_before_reducing(self) -> None:
+    def test_drop_overlapping_predictions__compares_labels_before_reducing(
+        self,
+    ) -> None:
         # The detection overlaps a different-label box most strongly, but also
         # overlaps a same-label box above the threshold. It must be dropped based on
         # the same-label overlap, not on the single strongest (different-label) match.
@@ -316,7 +318,7 @@ class TestObjectDetectionPrediction:
 
         assert kept.num_detections == 0
 
-    def test_drop_overlapping__handles_empty(self) -> None:
+    def test_drop_overlapping_predictions__handles_empty(self) -> None:
         empty = _pred([], [], [])
         full = _pred([1], [[0, 0, 10, 10]], [0.9])
 
@@ -403,7 +405,7 @@ class TestObjectDetectionPostprocessor:
         assert output[0].labels.shape == (0,)
         assert output[0].bboxes.shape == (0, 4)
 
-    def test_postprocess_sahi__offsets_tiles(self) -> None:
+    def test_postprocess__offsets_tiles(self) -> None:
         postprocessor = ObjectDetectionPostprocessor(
             num_top_queries=1, internal_class_to_class=torch.tensor([7])
         )
@@ -435,7 +437,7 @@ class TestObjectDetectionPostprocessor:
             torch.tensor([[40.0, 20.0, 60.0, 30.0], [13.0, 11.0, 17.0, 13.0]]),
         )
 
-    def test_postprocess_sahi__handles_multiple_images(self) -> None:
+    def test_postprocess__handles_multiple_tiled_images(self) -> None:
         """SAHI predictions for a batch match postprocessing each image on its own."""
         postprocessor = _postprocessor()
         torch.manual_seed(0)
@@ -728,7 +730,7 @@ def test_decode_object_detection_output__perfect_predictions_give_full_map(
         raw=ObjectDetectionBatchOutput(logits=pred_logits, boxes=pred_boxes),
         target_sizes=torch.tensor([[image_size, image_size]]),
         num_top_queries=num_queries,
-    ).to_torchmetrics_list()
+    ).to_predictions()
 
     metric = ObjectDetectionTaskMetric(
         task_metric_args=ObjectDetectionTaskMetricArgs(),
@@ -737,11 +739,13 @@ def test_decode_object_detection_output__perfect_predictions_give_full_map(
         box_format="xyxy",
         loss_names=[],
     )
-    metric.update_with_predictions(results, targets)
+    metric.update_with_predictions(
+        [result.to_torchmetrics() for result in results], targets
+    )
     assert metric.compute_aggregated_values().watch_metric_value == pytest.approx(1.0)
 
 
-def test_yolo_to_xyxy_accepts_1d_box() -> None:
+def test_yolo_to_xyxy__accepts_1d_box() -> None:
     boxes = [torch.tensor([0.5, 0.5, 0.2, 0.4], dtype=torch.float32)]
     converted = yolo_to_xyxy(boxes)
 
@@ -751,7 +755,7 @@ def test_yolo_to_xyxy_accepts_1d_box() -> None:
     torch.testing.assert_close(converted[0], expected)
 
 
-def test_yolo_to_xyxy_accepts_empty_boxes() -> None:
+def test_yolo_to_xyxy__accepts_empty_boxes() -> None:
     boxes = [torch.zeros((0,), dtype=torch.float32)]
     converted = yolo_to_xyxy(boxes)
 
@@ -759,7 +763,7 @@ def test_yolo_to_xyxy_accepts_empty_boxes() -> None:
     assert converted[0].shape == (0, 4)
 
 
-def test_yolo_to_xyxy_accepts_two_boxes() -> None:
+def test_yolo_to_xyxy__accepts_two_boxes() -> None:
     boxes = [
         torch.tensor(
             [
@@ -783,7 +787,7 @@ def test_yolo_to_xyxy_accepts_two_boxes() -> None:
     torch.testing.assert_close(converted[0], expected)
 
 
-def test_targets_to_torchmetrics() -> None:
+def test_targets_to_torchmetrics__converts_to_xyxy_pixels() -> None:
     # One box centered in the image, half as wide and a quarter as tall.
     bboxes = [torch.tensor([[0.5, 0.5, 0.5, 0.25]])]
     classes = [torch.tensor([7])]

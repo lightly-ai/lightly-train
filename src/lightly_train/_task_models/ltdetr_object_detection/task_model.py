@@ -408,17 +408,14 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
             )
         # TODO(Lionel, 11/2026): Drop dict metadata once benchmark_object_detection
         # uses the preprocessor directly.
-        if not all(isinstance(m, ObjectDetectionMetadata) for m in metadata):
-            metadata = [
-                m
-                if isinstance(m, ObjectDetectionMetadata)
-                else ObjectDetectionMetadata(orig_h=m["orig_h"], orig_w=m["orig_w"])
-                for m in metadata
-            ]
+        typed_metadata = [
+            m
+            if isinstance(m, ObjectDetectionMetadata)
+            else ObjectDetectionMetadata(orig_h=m["orig_h"], orig_w=m["orig_w"])
+            for m in metadata
+        ]
         return self.postprocessor.postprocess(
-            raw=raw,
-            metadata=cast(Sequence[ObjectDetectionMetadata], metadata),
-            threshold=threshold,
+            raw=raw, metadata=typed_metadata, threshold=threshold
         )
 
     def freeze_backbone(self) -> None:

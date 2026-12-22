@@ -902,7 +902,7 @@ def test_postprocess__accepts_typed_and_mapping_outputs(
     model.postprocess(typed_raw, metadata, threshold=0.5)
     call = postprocess.call_args.kwargs
     assert call["raw"] is typed_raw
-    assert call["metadata"] is metadata
+    assert call["metadata"] == metadata
     assert call["threshold"] == 0.5
 
     model.postprocess(
@@ -913,7 +913,7 @@ def test_postprocess__accepts_typed_and_mapping_outputs(
     assert isinstance(raw, ObjectDetectionBatchOutput)
     assert raw.logits is logits
     assert raw.boxes is boxes
-    assert call["metadata"] is metadata
+    assert call["metadata"] == metadata
     assert call["threshold"] == 0.25
 
 
