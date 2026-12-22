@@ -30,7 +30,6 @@ from lightly_train._models.dinov2_vit.dinov2_vit_src.models.vision_transformer i
     DinoVisionTransformer as DINOv2VisionTransformer,
 )
 from lightly_train._models.dinov3.dinov3_convnext import DINOv3VConvNeXtModelWrapper
-from lightly_train._models.dinov3.dinov3_package import DINOV3_PACKAGE
 from lightly_train._models.dinov3.dinov3_src.models.convnext import ConvNeXt
 from lightly_train._models.dinov3.dinov3_src.models.vision_transformer import (
     DinoVisionTransformer as DINOv3VisionTransformer,
@@ -176,8 +175,6 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin)
         self.image_size = image_size
         self.classes = classes
         self.backbone_freeze = backbone_freeze
-        self._backbone_package_name = package_name
-        self._backbone_name = short_backbone
 
         if backbone_freeze:
             config.backbone_wrapper.finetune = False
@@ -348,15 +345,7 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin)
     def tensorrt_export_policy(
         self, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
-        # DINOv3 ViT-S overflows in FP16 attention. A strongly-typed network keeps the
-        # FP32 attention scores from the ONNX export.
-        return TensorRTExportPolicy(
-            strongly_typed=(
-                precision == "fp16"
-                and self._backbone_package_name == DINOV3_PACKAGE.name
-                and self._backbone_name == "vits16"
-            )
-        )
+        return self._config.tensorrt_export_policy(precision=precision)
 
     def verify_onnx_export_outputs(
         self,

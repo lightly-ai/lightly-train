@@ -20,6 +20,7 @@ from lightly_train._configs.model_registry import (
     ModelAlias,
     ModelRegistry,
 )
+from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
 
@@ -694,6 +695,11 @@ class DetectorConfig(PydanticConfig):
             },
         )
 
+    def tensorrt_export_policy(
+        self, *, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return TensorRTExportPolicy()
+
 
 class LTDETRBaseConfig(ConfigsNamespace):
     class CNNLarge(DetectorConfig):
@@ -986,6 +992,13 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            # DINOv3 ViT-S overflows in FP16 attention. A strongly-typed network
+            # keeps the FP32 attention scores from the ONNX export.
+            return TensorRTExportPolicy(strongly_typed=precision == "fp16")
 
     @LTDETR_MODEL_REGISTRY.register("dinov3/vits16-notpretrained-ltdetr")
     class DINOv3ViTSmallNotPretrained(DINOv3ViTSmall):

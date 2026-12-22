@@ -17,6 +17,7 @@ from lightly_train._configs.model_registry import (
     ModelAlias,
     ModelRegistry,
 )
+from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
 
@@ -60,6 +61,11 @@ class PicoDetObjectDetectionConfig(PydanticConfig):
                 )
             },
         )
+
+    def tensorrt_export_policy(
+        self, *, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return TensorRTExportPolicy()
 
 
 PICODET_OBJECT_DETECTION_MODEL_REGISTRY: ModelRegistry[PicoDetObjectDetectionConfig] = (

@@ -23,6 +23,7 @@ def test_export_tensorrt__rejects_tensorrt_11(
     fake_tensorrt = types.ModuleType("tensorrt")
     fake_tensorrt.__version__ = "11.0.0"  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "tensorrt", fake_tensorrt)
+    monkeypatch.setattr(tensorrt_helpers, "TENSORRT_GEQ_11", (True,))
 
     def export_onnx_fn(**kwargs: object) -> None:
         raise AssertionError("ONNX export must not run.")

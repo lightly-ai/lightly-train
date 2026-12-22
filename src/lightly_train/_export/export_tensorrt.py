@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from abc import abstractmethod
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -32,10 +33,10 @@ class TensorRTExportPolicy:
 class TensorRTExportMixin(ONNXExportMixin):
     """Build TensorRT engines from the ONNX export."""
 
+    @abstractmethod
     def tensorrt_export_policy(
         self, precision: Literal["fp32", "fp16"]
-    ) -> TensorRTExportPolicy:
-        return TensorRTExportPolicy()
+    ) -> TensorRTExportPolicy: ...
 
     @torch.no_grad()
     def export_tensorrt(

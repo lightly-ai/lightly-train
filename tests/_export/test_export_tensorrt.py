@@ -66,6 +66,11 @@ class _Model(TaskModel, TensorRTExportMixin):
     ) -> None:
         pass
 
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return TensorRTExportPolicy()
+
 
 class _StronglyTypedFP16Model(_Model):
     def tensorrt_export_policy(

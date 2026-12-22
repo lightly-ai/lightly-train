@@ -1222,6 +1222,8 @@ def test_export_onnx__fp16(
     ("model_name", "precision", "expected_strongly_typed"),
     [
         ("dinov3/vits16-ltdetr", "fp16", True),
+        ("dinov3/vits16-notpretrained-ltdetr", "fp16", True),
+        ("dinov3/vits16-eupe-ltdetr", "fp16", True),
         ("dinov3/vits16-ltdetr", "fp32", False),
         ("dinov3/vitt16-notpretrained-ltdetr", "fp16", False),
     ],

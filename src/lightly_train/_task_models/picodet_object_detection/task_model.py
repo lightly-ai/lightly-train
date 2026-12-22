@@ -21,7 +21,10 @@ from torch import Tensor
 from torchvision.ops import box_convert
 from typing_extensions import Self
 
-from lightly_train._export.export_tensorrt import TensorRTExportMixin
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
+)
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
@@ -207,6 +210,11 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin):
             image_size=self.image_size,
             input_channels=self._expected_input_channels,
         )
+
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return self._config.tensorrt_export_policy(precision=precision)
 
     @property
     def is_deploy_mode(self) -> bool:
