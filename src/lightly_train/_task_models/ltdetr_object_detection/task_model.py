@@ -545,9 +545,9 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
             overlap:
                 Fractional overlap between tiles in [0, 1). 0.0 means no overlap.
             nms_iou_threshold:
-                IoU threshold used for non-maximum suppression when merging
-                predictions from tiles and global image. A lower nms_iou_threshold
-                value yields less predictions.
+                IoU threshold used for class-aware non-maximum suppression when
+                merging predictions from tiles. A lower value yields fewer
+                predictions.
             global_local_iou_threshold:
                 Minimum IoU required to consider a tile prediction
                 as matching a global prediction when combining them. A lower

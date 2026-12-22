@@ -216,8 +216,8 @@ the following parameters:
 - `overlap`: Fraction of overlap between neighboring tiles. Higher values increase
   small-object recall but also increase computation.
 - `threshold`: Minimum confidence score required to keep a predicted box.
-- `nms_iou_threshold`: IoU threshold used for non-maximum suppression when merging
-  predictions coming from different tiles.
+- `nms_iou_threshold`: IoU threshold used for class-aware non-maximum suppression when
+  merging predictions coming from different tiles.
 - `global_local_iou_threshold`: Our SAHI-style inference combines predictions from both
   the *global* (full-image) view and the *local* tiles. To avoid duplicate detections,
   tile predictions are suppressed when they significantly overlap
