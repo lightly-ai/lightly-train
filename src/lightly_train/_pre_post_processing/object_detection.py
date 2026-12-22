@@ -125,7 +125,10 @@ class ObjectDetectionPrediction(RowIndexableOutput):
         Suppression is class-aware so that a high-confidence detection cannot hide a
         detection of another class.
         """
-        keep: Tensor = batched_nms(self.bboxes, self.scores, self.labels, iou_threshold)
+        # batched_nms overflows or is not implemented for float16.
+        keep: Tensor = batched_nms(
+            self.bboxes.float(), self.scores.float(), self.labels, iou_threshold
+        )
         return self[keep]
 
     def drop_overlapping_predictions(

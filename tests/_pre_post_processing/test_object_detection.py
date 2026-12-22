@@ -258,6 +258,23 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes)
         torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.8]))
 
+    def test_nms__float16(self) -> None:
+        # Half precision models return float16 predictions.
+        prediction = ObjectDetectionPrediction(
+            labels=torch.tensor([1, 1]),
+            bboxes=torch.tensor(
+                [[0.0, 0.0, 300.0, 300.0], [10.0, 10.0, 310.0, 310.0]],
+                dtype=torch.float16,
+            ),
+            scores=torch.tensor([0.9, 0.8], dtype=torch.float16),
+        )
+
+        kept = prediction.apply_nms(0.5)
+
+        torch.testing.assert_close(kept.labels, torch.tensor([1]))
+        torch.testing.assert_close(kept.bboxes, prediction.bboxes[:1])
+        torch.testing.assert_close(kept.scores, prediction.scores[:1])
+
     def test_nms__handles_empty(self) -> None:
         kept = _pred([], [], []).apply_nms(0.5)
 
