@@ -287,6 +287,7 @@ def get_num_workers(
     The number of workers are per dataloader. Every device has its own dataloader.
     """
     if num_workers == "auto":
+        # TODO (Lionel, 12/26): Handle SLURM only once.
         # Handle SLURM and respect SLURM_CPUS_PER_TASK setting
         slurm_cpus_per_task = Env.SLURM_CPUS_PER_TASK.value
         if slurm_cpus_per_task is not None:
