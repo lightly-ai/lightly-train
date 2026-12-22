@@ -33,7 +33,7 @@ class _FakeModel(TaskModel):
     def postprocess(
         self,
         raw_outputs: Any,
-        metadata: Sequence[dict[str, Any]],
+        metadata: Sequence[object],
         **kwargs: Any,
     ) -> list[dict[str, Tensor]]:
         return [{} for _ in metadata]

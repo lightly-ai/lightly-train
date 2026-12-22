@@ -17,10 +17,12 @@ from torch import Tensor
 from typing_extensions import override
 
 from lightly_train._commands.benchmark_types import (
-    ObjectDetectionPrediction,
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
+)
+from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionPrediction,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train.types import ObjectDetectionBatch
@@ -49,11 +51,11 @@ def _rescale_and_filter_predictions(
 
         keep = scores[i] > threshold
         results.append(
-            {
-                "bboxes": img_boxes[keep],
-                "scores": scores[i][keep],
-                "labels": labels[i][keep],
-            }
+            ObjectDetectionPrediction(
+                labels=labels[i][keep],
+                bboxes=img_boxes[keep],
+                scores=scores[i][keep],
+            )
         )
     return results
 

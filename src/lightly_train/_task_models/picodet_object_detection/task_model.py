@@ -25,6 +25,9 @@ from lightly_train import _logging, _torch_testing
 from lightly_train._commands import _warnings
 from lightly_train._data import file_helpers
 from lightly_train._export import tensorrt_helpers
+from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionPrediction,
+)
 from lightly_train._task_models.picodet_object_detection.config import (
     PICODET_OBJECT_DETECTION_MODEL_REGISTRY,
 )
@@ -458,7 +461,7 @@ class PicoDetObjectDetection(TaskModel):
         raw_outputs: Any,
         metadata: Sequence[dict[str, Any]],
         threshold: float,
-    ) -> list[dict[str, Tensor]]:
+    ) -> list[ObjectDetectionPrediction]:
         """Rescale boxes to original image coordinates and filter by threshold.
 
         Args:
@@ -471,8 +474,7 @@ class PicoDetObjectDetection(TaskModel):
                 Score threshold for filtering detections.
 
         Returns:
-            List of prediction dicts with ``labels``, ``bboxes``, and
-            ``scores`` keys.
+            One :class:`ObjectDetectionPrediction` per image.
         """
         boxes_xyxy, obj_logits, cls_logits = raw_outputs
         model_h, model_w = self.image_size
@@ -481,7 +483,7 @@ class PicoDetObjectDetection(TaskModel):
         internal_labels = cls_logits.argmax(dim=-1)
         labels = self.internal_class_to_class[internal_labels]
 
-        out: list[dict[str, Tensor]] = []
+        out: list[ObjectDetectionPrediction] = []
         for i in range(len(metadata)):
             orig_w = metadata[i]["orig_w"]
             orig_h = metadata[i]["orig_h"]
@@ -493,11 +495,11 @@ class PicoDetObjectDetection(TaskModel):
 
             keep = scores[i] > threshold
             out.append(
-                {
-                    "labels": labels[i][keep],
-                    "bboxes": boxes[keep],
-                    "scores": scores[i][keep],
-                }
+                ObjectDetectionPrediction(
+                    labels=labels[i][keep],
+                    bboxes=boxes[keep],
+                    scores=scores[i][keep],
+                )
             )
         return out
 
@@ -506,7 +508,7 @@ class PicoDetObjectDetection(TaskModel):
         self,
         image: PathLike | PILImage | Tensor,
         threshold: float = 0.6,
-    ) -> dict[str, Tensor]:
+    ) -> ObjectDetectionPrediction:
         """Run inference on a single image.
 
         Args:
@@ -514,10 +516,7 @@ class PicoDetObjectDetection(TaskModel):
             threshold: Score threshold for detections.
 
         Returns:
-            Dictionary with:
-            - labels: Tensor of shape (N,) with class indices.
-            - bboxes: Tensor of shape (N, 4) with boxes in xyxy format.
-            - scores: Tensor of shape (N,) with confidence scores.
+            An :class:`ObjectDetectionPrediction` in original-image coordinates.
         """
         self._track_inference()
         if self.training:
@@ -555,11 +554,7 @@ class PicoDetObjectDetection(TaskModel):
             boxes = boxes[keep]
             scores = scores[keep]
 
-        return {
-            "labels": labels,
-            "bboxes": boxes,
-            "scores": scores,
-        }
+        return ObjectDetectionPrediction(labels=labels, bboxes=boxes, scores=scores)
 
     @torch.no_grad()
     def export_onnx(
