@@ -22,10 +22,7 @@ from torchvision.ops import box_convert
 from typing_extensions import Self
 
 from lightly_train._export import tensorrt_helpers
-from lightly_train._export.export_onnx import (
-    ONNXExportMixin,
-    ONNXExportPrecisionPolicy,
-)
+from lightly_train._export.export_onnx import ONNXExportMixin
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
@@ -213,23 +210,11 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
         )
 
     @property
-    def onnx_export_precision_policy(self) -> ONNXExportPrecisionPolicy:
-        # Keep the DFL integral (Softmax + projection) in FP32 for accurate boxes.
-        return ONNXExportPrecisionPolicy(
-            fp32_onnx_op_types=("Softmax", "Gemm", "MatMul")
-        )
-
-    @property
     def is_deploy_mode(self) -> bool:
         return self._deployed
 
     def deploy(self) -> Self:
         self.eval()
-        if self._deployed:
-            return self
-        for m in self.modules():
-            if hasattr(m, "convert_to_deploy"):
-                m.convert_to_deploy()  # type: ignore[operator]
         self._deployed = True
         return self
 
@@ -646,11 +631,18 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             raise TypeError(
                 "PicoDet ONNX verification expects ObjectDetectionBatchOutput instances."
             )
-        # Rounding can flip which anchors pass the peak filter, and suppressed anchors
-        # carry a sentinel logit. Compare summed scores instead of raw logits.
+        # Rounding can flip which anchors pass the peak filter. Compare scores only on
+        # anchors that both outputs keep. fp16 clamps the suppression logit to the
+        # fp16 minimum or -inf.
+        onnx_logits = onnx_outputs.logits.float().to(torch_outputs.logits.device)
+        torch_logits = torch_outputs.logits
+        suppressed_max = torch.finfo(torch.float16).min
+        kept = (onnx_logits > suppressed_max).any(dim=-1) & (
+            torch_logits > suppressed_max
+        ).any(dim=-1)
         torch.testing.assert_close(
-            onnx_outputs.logits.float().sigmoid().sum(dim=1),
-            torch_outputs.logits.sigmoid().sum(dim=1),
+            onnx_logits[kept].sigmoid(),
+            torch_logits[kept].sigmoid(),
             msg=lambda message: (
                 f'ONNX validation failed for output "logits": {message}'
             ),
@@ -658,8 +650,8 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             check_device=False,
             check_dtype=False,
             check_layout=False,
-            atol=5e-3,
-            rtol=1e-1,
+            atol=1e-2,
+            rtol=0,
         )
         # Boxes do not depend on the peak filter, so compare them per anchor.
         torch.testing.assert_close(

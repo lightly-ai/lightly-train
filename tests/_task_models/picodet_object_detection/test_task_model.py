@@ -372,6 +372,28 @@ def test_export_onnx__static_batch_size(tmp_path: Path) -> None:
 
 
 @pytest.mark.requires("onnx", "onnxruntime")
+@pytest.mark.gpu
+def test_export_onnx__fp16(tmp_path: Path) -> None:
+    import onnx
+
+    model = PicoDetObjectDetection(
+        model_name="picodet/s-416",
+        image_size=(416, 416),
+        num_classes=80,
+        classes={i: f"class_{i}" for i in range(80)},
+        load_weights=False,
+    )
+
+    out = tmp_path / "model.onnx"
+    model.export_onnx(out=out, precision="fp16", simplify=True, verify=True)
+
+    model_onnx = onnx.load(str(out))
+    assert any(
+        init.data_type == onnx.TensorProto.FLOAT16
+        for init in model_onnx.graph.initializer
+    )
+
+
 def test_export_onnx__rejects_shape_overrides(tmp_path: Path) -> None:
     model = PicoDetObjectDetection(
         model_name="picodet/s-416",
