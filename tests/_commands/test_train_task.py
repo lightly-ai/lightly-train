@@ -109,6 +109,60 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
 
 
+def test_train_image_classification__skips_nonfinite_gradient_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    from lightly_train._task_models.image_classification.train_model import (
+        ImageClassificationTrain,
+    )
+
+    def clip_gradients_to_nan(
+        self: ImageClassificationTrain, fabric: Any, optimizer: Any
+    ) -> torch.Tensor:
+        for parameter in self.parameters():
+            if parameter.grad is not None:
+                parameter.grad.fill_(float("nan"))
+        return torch.tensor(float("nan"))
+
+    monkeypatch.setattr(
+        ImageClassificationTrain, "clip_gradients", clip_gradients_to_nan
+    )
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        lightly_train.train_image_classification(
+            out=out,
+            model="dinov3/vitt16-notpretrained",
+            data={
+                "train": data / "train",
+                "val": data / "val",
+                "classes": {0: "class_0", 1: "class_1"},
+            },
+            steps=2,
+            batch_size=2,
+            num_workers=0,
+            devices=1,
+            accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        )
+
+    assert "Skipped 2 steps so far." in caplog.text
+    checkpoint = torch.load(
+        out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False
+    )
+    state_dict = checkpoint["train_model"]
+    assert all(
+        torch.isfinite(value).all()
+        for value in state_dict.values()
+        if value.is_floating_point()
+    )
+
+
 def test_train_image_classification__multilabel(tmp_path: Path) -> None:
     out = tmp_path / "out"
     data = tmp_path / "data"

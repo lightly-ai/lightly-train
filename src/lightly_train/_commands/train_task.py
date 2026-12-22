@@ -1687,6 +1687,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             # TODO(Guarin, 07/25): Replace with infinite batch sampler instead to avoid
             # reloading dataloader after every epoch? Is this preferred over persistent workers?
             infinite_train_dataloader = InfiniteCycleIterator(iterable=train_dataloader)
+            num_skipped_steps = 0
 
             cuda_utilization = CUDAUtilization(device=fabric.device)
             timer = TrainingStepTimer(cuda_utilization=cuda_utilization)
@@ -1820,12 +1821,23 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 gradient_norm = train_model.clip_gradients(
                     fabric=fabric, optimizer=optimizer
                 )
-                optimizer.step()
-                optimizer.zero_grad()
-                scheduler.step()
-
-                # Call the on_train_batch_end hook.
-                train_model.on_train_batch_end()
+                # Without a GradScaler, a non-finite gradient would corrupt the
+                # weights, the optimizer state and the EMA model. Skip the step
+                # instead. The scheduler still steps to keep the schedule aligned.
+                if gradient_norm is not None and not torch.isfinite(gradient_norm):
+                    num_skipped_steps += 1
+                    logger.warning(
+                        f"Skipping step {step} because the gradient norm is "
+                        f"{float(gradient_norm)}. Skipped {num_skipped_steps} "
+                        "steps so far."
+                    )
+                    optimizer.zero_grad()
+                    scheduler.step()
+                else:
+                    optimizer.step()
+                    optimizer.zero_grad()
+                    scheduler.step()
+                    train_model.on_train_batch_end()
 
                 timer.end_step("train_step")
                 timer.record_gpu_stats("train")
