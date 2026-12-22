@@ -276,6 +276,10 @@ class TestRowIndexableOutput:
         with pytest.raises(error):
             output[index]  # type: ignore[call-overload]
 
+    @pytest.mark.skipif(
+        not hasattr(torch.utils._pytree, "register_pytree_node"),
+        reason="torch >= 2.2 required",
+    )
     def test_pytree__round_trip(self) -> None:
         output = _row_output()
 
