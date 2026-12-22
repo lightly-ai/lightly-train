@@ -81,10 +81,7 @@ class TorchBackend(ObjectDetectionBackend):
         self.backend_args = backend_args
         self.threshold = threshold
 
-        if hasattr(self.model, "deploy"):
-            self.model.deploy()  # type: ignore[operator]
-        else:
-            self.model.eval()
+        self.model.deploy()
 
         if backend_args.compile:
             self.model.forward_backend = torch.compile(self.model.forward_backend)  # type: ignore[method-assign]
@@ -103,6 +100,10 @@ class TorchBackend(ObjectDetectionBackend):
             "fp16-mixed": torch.float16,
             "bf16-mixed": torch.bfloat16,
         }.get(precision)
+        # GPU kernels are queued asynchronously. Sync before starting the timer so
+        # that queued work such as the input copy is not timed, and before stopping
+        # it so that the forward pass has actually finished.
+        _synchronize(self.device)
         start_predict = time.perf_counter()
         with torch.autocast(
             device_type=self.device.type,
@@ -110,6 +111,7 @@ class TorchBackend(ObjectDetectionBackend):
             enabled=autocast_dtype is not None,
         ):
             raw_outputs = self.model.forward_backend(images)
+        _synchronize(self.device)
         time_predict = time.perf_counter() - start_predict
 
         # postprocess
@@ -395,3 +397,11 @@ class TensorRTBackend(ObjectDetectionBackend):
             threshold=self.threshold,
         )
         return results, time_predict
+
+
+def _synchronize(device: torch.device) -> None:
+    """Wait until all queued work on the device has finished."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()

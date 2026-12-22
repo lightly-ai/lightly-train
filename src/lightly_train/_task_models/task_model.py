@@ -89,7 +89,10 @@ class TaskModel(Module):
         return False
 
     def deploy(self) -> Self:
-        """Optimize the model in place for inference when supported."""
+        """Put the model in eval mode and optimize it in place for inference when
+        supported.
+        """
+        self.eval()
         return self
 
     def predict(self, image: PathLike | PILImage | Tensor) -> Any:
