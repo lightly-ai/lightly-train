@@ -234,7 +234,7 @@ def _benchmark_object_detection_from_config(
     if config.warmup_steps > 0:
         print(f"Running {config.warmup_steps} warmup steps...")
         step = 0
-        with torch.no_grad():
+        with torch.inference_mode():
             while step < config.warmup_steps:
                 for batch in val_dataloader:
                     if step >= config.warmup_steps:
@@ -257,7 +257,7 @@ def _benchmark_object_detection_from_config(
     print_every = max(1, min(10, total_batches // 10))
 
     batch_times: list[float] = []
-    with torch.no_grad():
+    with torch.inference_mode():
         for step, batch in enumerate(val_dataloader):
             if step >= total_batches:
                 break
@@ -567,30 +567,33 @@ def _resolve_device(
     Raises:
         ValueError: If the device is incompatible with the backend configuration.
     """
-    requires_cuda = False
+    # Device types the backend configuration supports, or None for any device.
+    supported_types: tuple[str, ...] | None = None
     reason = ""
 
     if isinstance(backend_args, TensorRTBackendArgs):
-        requires_cuda = True
+        supported_types = ("cuda",)
         reason = "TensorRT backend requires a CUDA device."
     elif isinstance(backend_args, ONNXBackendArgs):
         if backend_args.provider in ("cuda", "tensorrt"):
-            requires_cuda = True
+            supported_types = ("cuda",)
             reason = (
                 f"ONNX backend with provider '{backend_args.provider}' requires a "
                 "CUDA device."
             )
     elif isinstance(backend_args, TorchBackendArgs):
-        if backend_args.precision in ("fp16", "bf16"):
-            requires_cuda = True
+        # fp16 on CPU is either slow or silently disabled, depending on the torch
+        # version. bf16 on CPU is a real deployment target.
+        if backend_args.precision == "fp16-mixed":
+            supported_types = ("cuda", "mps")
             reason = (
                 f"Torch backend with precision '{backend_args.precision}' requires a "
-                "CUDA device."
+                "CUDA or MPS device."
             )
 
     if device is not None:
         resolved = torch.device(device)
-        if requires_cuda and resolved.type != "cuda":
+        if supported_types is not None and resolved.type not in supported_types:
             raise ValueError(
                 f"Device '{resolved}' is incompatible with the backend "
                 f"configuration. {reason}"
@@ -598,10 +601,12 @@ def _resolve_device(
         return resolved
 
     # Auto-detect device.
-    if requires_cuda:
-        if not torch.cuda.is_available():
-            raise ValueError(f"CUDA is not available but is required. {reason}")
-        return torch.device("cuda")
+    if supported_types is not None:
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if "mps" in supported_types and torch.backends.mps.is_available():
+            return torch.device("mps")
+        raise ValueError(f"No supported device is available. {reason}")
 
     # Default: prefer CUDA if available.
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")

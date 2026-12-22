@@ -10,13 +10,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import pytest
 import torch
 from torch import Tensor, nn
 
 from lightly_train._commands import benchmark_backends
 from lightly_train._commands.benchmark_backends import TorchBackend
 from lightly_train._commands.benchmark_types import TorchBackendArgs
-from lightly_train._pre_post_processing.object_detection import ObjectDetectionOutput
 from lightly_train._task_models.task_model import TaskModel
 
 
@@ -26,10 +26,9 @@ class _FakeModel(TaskModel):
             init_args={"self": self, "__class__": type(self)},
         )
         self.norm = nn.BatchNorm1d(1)
-        self.postprocess_inputs: list[Any] = []
 
     def forward_backend(self, x: Tensor) -> Any:
-        return (x.half(), x.half())
+        return (x, x)
 
     def postprocess(
         self,
@@ -37,7 +36,6 @@ class _FakeModel(TaskModel):
         metadata: Sequence[dict[str, Any]],
         **kwargs: Any,
     ) -> list[dict[str, Tensor]]:
-        self.postprocess_inputs.append(raw_outputs)
         return [{} for _ in metadata]
 
 
@@ -52,38 +50,26 @@ class TestTorchBackend:
         assert not model.training
         assert not model.norm.training
 
-    def test_run_batch__postprocesses_in_fp32(self) -> None:
+    def test_run_batch__syncs_around_forward(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[str] = []
         model = _FakeModel()
         backend = TorchBackend(
             model=model, backend_args=TorchBackendArgs(), device=torch.device("cpu")
         )
+        monkeypatch.setattr(
+            benchmark_backends, "_synchronize", lambda device: calls.append("sync")
+        )
+
+        def forward_backend(x: Tensor) -> tuple[Tensor, Tensor]:
+            calls.append("forward")
+            return (x, x)
+
+        monkeypatch.setattr(model, "forward_backend", forward_backend)
 
         backend.run_batch(
             {"image": torch.zeros(2, 3, 8, 8), "original_size": [(8, 8), (8, 8)]}  # type: ignore[typeddict-item]
         )
 
-        (raw_outputs,) = model.postprocess_inputs
-        assert all(t.dtype == torch.float32 for t in raw_outputs)
-
-
-def test_to_float32__casts_tuple() -> None:
-    out = benchmark_backends._to_float32(
-        (torch.zeros(2, dtype=torch.float16), torch.zeros(2, dtype=torch.long))
-    )
-
-    assert isinstance(out, tuple)
-    assert out[0].dtype == torch.float32
-    assert out[1].dtype == torch.long
-
-
-def test_to_float32__casts_model_output() -> None:
-    out = benchmark_backends._to_float32(
-        ObjectDetectionOutput(
-            logits=torch.zeros(1, 2, 3, dtype=torch.bfloat16),
-            boxes=torch.zeros(1, 2, 4, dtype=torch.float16),
-        )
-    )
-
-    assert isinstance(out, ObjectDetectionOutput)
-    assert out.logits.dtype == torch.float32
-    assert out.boxes.dtype == torch.float32
+        assert calls == ["sync", "forward", "sync"]

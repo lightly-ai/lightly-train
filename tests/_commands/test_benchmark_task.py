@@ -16,6 +16,7 @@ import pytest
 import torch
 import yaml
 from PIL.Image import Image as PILImage
+from pytest_mock import MockerFixture
 from torch import Tensor
 
 import lightly_train
@@ -23,6 +24,7 @@ from lightly_train._commands.benchmark_task import (
     _BenchmarkValTransformArgs,
     _create_val_dataloader,
     _get_model_class_to_data_internal_class,
+    _resolve_device,
     _to_cpu,
     benchmark_object_detection,
 )
@@ -30,6 +32,7 @@ from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionConfig,
     BenchmarkResult,
     ObjectDetectionPrediction,
+    TensorRTBackendArgs,
     TorchBackendArgs,
 )
 from lightly_train._data.coco_object_detection_dataset import (
@@ -340,6 +343,67 @@ class TestGetModelClassToDataInternalClass:
                 model_classes={0: "cat"},
                 data_classes={0: "cat", 1: "bird"},
             )
+
+
+@pytest.mark.parametrize(
+    "device, precision",
+    [
+        ("cpu", "fp32"),
+        ("cpu", "bf16-mixed"),
+        ("mps", "fp16-mixed"),
+        ("cuda", "fp16-mixed"),
+    ],
+)
+def test_resolve_device(device: str, precision: str) -> None:
+    resolved = _resolve_device(
+        device=device,
+        backend_args=TorchBackendArgs(precision=precision),  # type: ignore[arg-type]
+    )
+
+    assert resolved == torch.device(device)
+
+
+def test_resolve_device__fp16_mixed_on_cpu() -> None:
+    with pytest.raises(ValueError, match="requires a CUDA or MPS device"):
+        _resolve_device(
+            device="cpu", backend_args=TorchBackendArgs(precision="fp16-mixed")
+        )
+
+
+def test_resolve_device__tensorrt_on_cpu() -> None:
+    with pytest.raises(ValueError, match="requires a CUDA device"):
+        _resolve_device(device="cpu", backend_args=TensorRTBackendArgs())
+
+
+def test_resolve_device__auto_fp16_mixed(mocker: MockerFixture) -> None:
+    mocker.patch("torch.cuda.is_available", return_value=False)
+    mocker.patch("torch.backends.mps.is_available", return_value=True)
+
+    resolved = _resolve_device(
+        device=None, backend_args=TorchBackendArgs(precision="fp16-mixed")
+    )
+
+    assert resolved == torch.device("mps")
+
+
+def test_resolve_device__auto_fp16_mixed_unavailable(mocker: MockerFixture) -> None:
+    mocker.patch("torch.cuda.is_available", return_value=False)
+    mocker.patch("torch.backends.mps.is_available", return_value=False)
+
+    with pytest.raises(ValueError, match="No supported device is available"):
+        _resolve_device(
+            device=None, backend_args=TorchBackendArgs(precision="fp16-mixed")
+        )
+
+
+def test_resolve_device__auto_bf16_mixed(mocker: MockerFixture) -> None:
+    mocker.patch("torch.cuda.is_available", return_value=False)
+
+    resolved = _resolve_device(
+        device=None, backend_args=TorchBackendArgs(precision="bf16-mixed")
+    )
+
+    assert resolved == torch.device("cpu")
 
 
 class TestBenchmarkObjectDetectionE2E:
