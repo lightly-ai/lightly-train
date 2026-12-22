@@ -233,24 +233,39 @@ class ObjectDetectionBatchPrediction(RowIndexableOutput):
         )
 
     def merge_tiles(
-        self, tiling: ObjectDetectionTiling, *, threshold: float
+        self,
+        tiling: ObjectDetectionTiling,
+        *,
+        image_size: tuple[int, int],
+        threshold: float,
     ) -> ObjectDetectionPrediction:
         """Merge the rows of one tiled image into a single prediction.
 
         - Row 0 is the global view, rows ``1:`` are the tiles.
-        - Tile boxes are shifted to original-image coordinates.
+        - Tile boxes are shifted to original-image coordinates and clipped to the
+          image. Tile boxes without area inside the image are dropped.
         - Class-aware NMS on tile boxes.
         - Tile boxes that overlap a global box of the same label are dropped.
         - Global boxes are never dropped.
 
         Args:
             tiling: Tiling record from the image's metadata.
+            image_size: ``(height, width)`` of the original image.
             threshold: Detections with a score <= threshold are discarded.
         """
         global_row = self.row(0)
         global_prediction = global_row[global_row.scores > threshold]
         tile_flat = self[1:].offset_rows(tiling.coordinates).flatten()
         tile_prediction = tile_flat[tile_flat.scores > threshold]
+        # Tiles of images smaller than the tile size are padded.
+        tile_prediction = ObjectDetectionPrediction(
+            labels=tile_prediction.labels,
+            bboxes=clip_boxes_to_image(tile_prediction.bboxes, size=image_size),
+            scores=tile_prediction.scores,
+        )
+        tile_prediction = tile_prediction[
+            remove_small_boxes(tile_prediction.bboxes, min_size=1e-6)
+        ]
         tile_prediction = tile_prediction.apply_nms(
             tiling.nms_iou_threshold
         ).drop_overlapping_predictions(
@@ -495,6 +510,7 @@ class ObjectDetectionPreprocessor(Module):
                 image=image_tensor,
                 overlap=sahi_config.overlap,
                 tile_size=self.image_size,
+                padding_mode="pad",
             )
             rows = torch.cat([global_image, tiles])
             image_tiling = ObjectDetectionTiling(
@@ -637,7 +653,9 @@ class ObjectDetectionPostprocessor(Module):
             prediction = row[row.scores > threshold]
         else:
             prediction = batch_prediction.merge_tiles(
-                metadata.tiling, threshold=threshold
+                metadata.tiling,
+                image_size=(metadata.orig_h, metadata.orig_w),
+                threshold=threshold,
             )
 
         return prediction.map_labels(self.internal_class_to_class)
