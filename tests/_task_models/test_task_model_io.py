@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+import numpy as np
 import pytest
 import torch
 from torch import Tensor
@@ -258,6 +259,8 @@ def test_row_indexable_output__preserves_mapping_protocol() -> None:
         (torch.zeros(2, 2, dtype=torch.bool), IndexError),
         (torch.zeros(3, dtype=torch.float32), IndexError),
         (True, TypeError),
+        ([True, False, True], TypeError),
+        (np.array([True, False, True]), TypeError),
     ],
 )
 def test_row_indexable_output__raises_on_invalid_index(

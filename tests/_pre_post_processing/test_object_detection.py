@@ -233,29 +233,6 @@ class TestObjectDetectionPrediction:
         assert converted["boxes"] is prediction.bboxes
         torch.testing.assert_close(converted["labels"], torch.tensor([17, 17]))
 
-    def test_offset__shifts_every_corner(self) -> None:
-        prediction = _pred([1], [[0, 0, 10, 10]], [0.9])
-
-        shifted = prediction.offset_boxes(torch.tensor([5, 7]))
-
-        torch.testing.assert_close(
-            shifted.bboxes, torch.tensor([[5.0, 7.0, 15.0, 17.0]])
-        )
-        # A copy, not a view: the original is untouched.
-        torch.testing.assert_close(
-            prediction.bboxes, torch.tensor([[0.0, 0.0, 10, 10]])
-        )
-
-    def test_offset__accepts_one_offset_per_detection(self) -> None:
-        prediction = _pred([1, 2], [[0, 0, 10, 10], [0, 0, 10, 10]], [0.9, 0.8])
-
-        shifted = prediction.offset_boxes(torch.tensor([[5, 7], [1, 2]]))
-
-        torch.testing.assert_close(
-            shifted.bboxes,
-            torch.tensor([[5.0, 7.0, 15.0, 17.0], [1.0, 2.0, 11.0, 12.0]]),
-        )
-
     def test_nms__suppresses_overlapping_same_label(self) -> None:
         prediction = _pred(
             [1, 1, 2],

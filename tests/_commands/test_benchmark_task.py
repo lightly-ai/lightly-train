@@ -31,7 +31,6 @@ from lightly_train._commands.benchmark_task import (
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionConfig,
     BenchmarkResult,
-    ObjectDetectionPrediction,
     TensorRTBackendArgs,
     TorchBackendArgs,
 )
@@ -40,6 +39,9 @@ from lightly_train._data.coco_object_detection_dataset import (
 )
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
+)
+from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionPrediction,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train.types import PathLike
@@ -94,11 +96,11 @@ class _FakeObjectDetectionModel(TaskModel):
             },
         )
         self.classes = classes if classes is not None else {0: "class_0", 1: "class_1"}
-        self._pred = {
-            "labels": torch.tensor([pred_label]),
-            "bboxes": torch.tensor([[10.0, 10.0, 40.0, 50.0]]),
-            "scores": torch.tensor([0.9]),
-        }
+        self._pred = ObjectDetectionPrediction(
+            labels=torch.tensor([pred_label]),
+            bboxes=torch.tensor([[10.0, 10.0, 40.0, 50.0]]),
+            scores=torch.tensor([0.9]),
+        )
 
     def preprocess_image(
         self, image: PathLike | PILImage | Tensor
@@ -116,8 +118,8 @@ class _FakeObjectDetectionModel(TaskModel):
         raw_outputs: Any,
         metadata: Sequence[object],
         **kwargs: Any,
-    ) -> list[dict[str, Tensor]]:
-        return [dict(self._pred) for _ in metadata]
+    ) -> list[ObjectDetectionPrediction]:
+        return [self._pred for _ in metadata]
 
 
 class TestValDataloader:
@@ -197,18 +199,18 @@ class TestValDataloader:
 
 class TestToCpu:
     def test_moves_to_cpu(self) -> None:
-        preds: list[ObjectDetectionPrediction] = [
-            {
-                "bboxes": torch.tensor([[1, 2, 3, 4]]),
-                "scores": torch.tensor([0.9]),
-                "labels": torch.tensor([0]),
-            }
+        preds = [
+            ObjectDetectionPrediction(
+                labels=torch.tensor([0]),
+                bboxes=torch.tensor([[1, 2, 3, 4]]),
+                scores=torch.tensor([0.9]),
+            )
         ]
         result = _to_cpu(preds)
         r = result[0]
-        assert r["bboxes"].device.type == "cpu"
-        assert r["scores"].device.type == "cpu"
-        assert r["labels"].device.type == "cpu"
+        assert r.bboxes.device.type == "cpu"
+        assert r.scores.device.type == "cpu"
+        assert r.labels.device.type == "cpu"
 
 
 class TestBenchmarkObjectDetectionConfig:

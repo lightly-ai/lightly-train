@@ -36,7 +36,6 @@ from lightly_train._commands.benchmark_types import (
     CudaDeviceInfo,
     DescriptiveStatistics,
     DeviceInfo,
-    ObjectDetectionPrediction,
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
@@ -55,8 +54,8 @@ from lightly_train._metrics.detection.task_metric import (
     ObjectDetectionTaskMetricArgs,
 )
 from lightly_train._pre_post_processing.object_detection import (
-    denormalize_xyxy_boxes,
-    yolo_to_xyxy,
+    ObjectDetectionPrediction,
+    targets_to_torchmetrics,
 )
 from lightly_train._task_models import task_model_helpers
 from lightly_train._task_models.task_model import TaskModel
@@ -266,27 +265,17 @@ def _benchmark_object_detection_from_config(
             batch_times.append(t_infer)
             predictions_cpu = _to_cpu(predictions)
 
-            # Convert predictions from "bboxes" to "boxes" for torchmetrics and
-            # map labels to internal dataset class ids. Drop predictions for model
+            # Map labels to internal dataset class ids. Drop predictions for model
             # classes that are not in the dataset.
-            metric_preds: list[dict[str, Tensor]] = []
+            metric_preds = []
             for p in predictions_cpu:
-                labels = model_class_to_data_internal_class[p["labels"]]
-                keep = labels >= 0
-                metric_preds.append(
-                    {
-                        "boxes": p["bboxes"][keep],
-                        "scores": p["scores"][keep],
-                        "labels": labels[keep],
-                    }
-                )
-            # Convert ground truth boxes from YOLO format to denormalized xyxy.
-            boxes_xyxy = yolo_to_xyxy(batch["bboxes"])
-            boxes_denorm = denormalize_xyxy_boxes(boxes_xyxy, batch["original_size"])
-            targets = [
-                {"boxes": boxes, "labels": classes}
-                for boxes, classes in zip(boxes_denorm, batch["classes"])
-            ]
+                p = p.map_labels(model_class_to_data_internal_class)
+                metric_preds.append(p[p.labels >= 0].to_torchmetrics())
+            targets = targets_to_torchmetrics(
+                bboxes=batch["bboxes"],
+                classes=batch["classes"],
+                original_sizes=batch["original_size"],
+            )
             metric.update_with_predictions(metric_preds, targets)
 
             if step % print_every == 0 or step == total_batches - 1:
@@ -466,7 +455,7 @@ def _create_val_dataloader(
 def _to_cpu(
     predictions: list[ObjectDetectionPrediction],
 ) -> list[ObjectDetectionPrediction]:
-    return [{k: v.detach().cpu() for k, v in p.items()} for p in predictions]  # type: ignore[attr-defined,misc]
+    return [p.to("cpu") for p in predictions]
 
 
 def _get_model_class_to_data_internal_class(

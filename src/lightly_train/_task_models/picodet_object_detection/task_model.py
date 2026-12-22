@@ -461,7 +461,7 @@ class PicoDetObjectDetection(TaskModel):
         raw_outputs: Any,
         metadata: Sequence[dict[str, Any]],
         threshold: float,
-    ) -> list[dict[str, Tensor]]:
+    ) -> list[ObjectDetectionPrediction]:
         """Rescale boxes to original image coordinates and filter by threshold.
 
         Args:
@@ -474,8 +474,7 @@ class PicoDetObjectDetection(TaskModel):
                 Score threshold for filtering detections.
 
         Returns:
-            List of prediction dicts with ``labels``, ``bboxes``, and
-            ``scores`` keys.
+            One :class:`ObjectDetectionPrediction` per image.
         """
         boxes_xyxy, obj_logits, cls_logits = raw_outputs
         model_h, model_w = self.image_size
@@ -484,7 +483,7 @@ class PicoDetObjectDetection(TaskModel):
         internal_labels = cls_logits.argmax(dim=-1)
         labels = self.internal_class_to_class[internal_labels]
 
-        out: list[dict[str, Tensor]] = []
+        out: list[ObjectDetectionPrediction] = []
         for i in range(len(metadata)):
             orig_w = metadata[i]["orig_w"]
             orig_h = metadata[i]["orig_h"]
@@ -496,11 +495,11 @@ class PicoDetObjectDetection(TaskModel):
 
             keep = scores[i] > threshold
             out.append(
-                {
-                    "labels": labels[i][keep],
-                    "bboxes": boxes[keep],
-                    "scores": scores[i][keep],
-                }
+                ObjectDetectionPrediction(
+                    labels=labels[i][keep],
+                    bboxes=boxes[keep],
+                    scores=scores[i][keep],
+                )
             )
         return out
 

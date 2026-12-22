@@ -65,19 +65,15 @@ class ObjectDetectionTorchmetricsTarget(TypedDict):
 
 @dataclass
 class ObjectDetectionBatchOutput(BaseModelOutput):
-    """Raw object detection output for a whole batch of model inputs.
-
-    This is what the model's ``forward`` returns: per-query class logits and normalized
-    ``cxcywh`` boxes, before any decoding.
+    """Raw object detection model output for a batch.
 
     Attributes:
-        logits: Shape ``(B, num_queries, num_classes)``. Raw (pre-sigmoid) per-query
-            class logits.
-        boxes: Shape ``(B, num_queries, 4)``. Normalized ``cxcywh`` boxes (values in
-            ``[0, 1]``) relative to the model input size.
+        logits: Shape ``(B, num_queries, num_classes)``. Pre-sigmoid class logits.
+        boxes: Shape ``(B, num_queries, 4)``. Normalized ``cxcywh`` boxes relative to
+            the model input size.
 
-    Note that ``B`` counts model input rows, not input images: with SAHI a single
-    image contributes one global row plus one row per tile.
+    ``B`` counts model input rows. With SAHI, one image has one global row plus one
+    row per tile.
     """
 
     logits: Tensor
@@ -94,15 +90,12 @@ class ObjectDetectionPrediction(RowIndexableOutput):
         bboxes: Shape ``(N, 4)``. ``xyxy`` boxes in original-image pixel coordinates.
         scores: Shape ``(N,)``. Confidence score in ``[0, 1]`` for each detection.
 
-    Supports row filtering, which always returns a new prediction::
+    Supports row filtering, which returns a new prediction::
 
         kept = prediction[prediction.scores > 0.5]
         cats = prediction[prediction.labels == 17]
 
-    Note:
-        ``len(prediction)`` returns the number of fields (3) and iterating yields
-        field names, because predictions also behave like a ``Mapping``. Use
-        :attr:`num_detections` to count detections.
+    ``len(prediction)`` is the number of fields. Use :attr:`num_detections` instead.
     """
 
     labels: Tensor
@@ -111,11 +104,7 @@ class ObjectDetectionPrediction(RowIndexableOutput):
 
     @property
     def num_detections(self) -> int:
-        """Number of detections ``N``.
-
-        Note that ``len(prediction)`` returns the number of fields instead, because
-        predictions also behave like a ``Mapping``.
-        """
+        """Number of detections ``N``."""
         return self.num_rows
 
     def to_torchmetrics(self) -> ObjectDetectionTorchmetricsPrediction:
@@ -129,19 +118,6 @@ class ObjectDetectionPrediction(RowIndexableOutput):
             "scores": self.scores,
             "labels": self.labels,
         }
-
-    def offset_boxes(self, xy: Tensor) -> Self:
-        """Return a prediction with the boxes shifted by ``xy``.
-
-        Args:
-            xy: Shape ``(N, 2)`` or ``(2,)``. ``(x, y)`` offset added to every corner.
-        """
-        xy = xy.to(self.bboxes.device)
-        return type(self)(
-            labels=self.labels,
-            bboxes=self.bboxes + torch.cat([xy, xy], dim=-1),
-            scores=self.scores,
-        )
 
     def apply_nms(self, iou_threshold: float) -> Self:
         """Return the detections surviving class-aware non-maximum suppression.
@@ -174,14 +150,9 @@ class ObjectDetectionPrediction(RowIndexableOutput):
     def map_labels(self, mapping: Tensor) -> Self:
         """Return a prediction with each label replaced by ``mapping[label]``.
 
-        Used to translate internal, contiguous class ids (``0..num_classes - 1``,
-        the model's output space) to the user-facing class ids stored in the task
-        checkpoint, via :attr:`ObjectDetectionPostprocessor.internal_class_to_class`.
-
         Args:
-            mapping:
-                Shape ``(num_classes,)``, ``int64``. ``mapping[i]`` is the
-                user-facing class id for internal class ``i``.
+            mapping: Shape ``(num_classes,)``, ``int64``. Class id for each internal
+                class id.
         """
         return type(self)(
             labels=mapping[self.labels], bboxes=self.bboxes, scores=self.scores
@@ -189,16 +160,7 @@ class ObjectDetectionPrediction(RowIndexableOutput):
 
     @classmethod
     def concat(cls, predictions: Sequence[ObjectDetectionPrediction]) -> Self:
-        """Concatenate several single-image predictions into one.
-
-        Used to merge the global-view and tile detections of a tiled (SAHI) image
-        back into a single prediction, after they have already been filtered and
-        deduplicated. Detections are kept in the given order; nothing else is
-        deduplicated or sorted here.
-
-        Args:
-            predictions: Predictions to concatenate, all for the same image.
-        """
+        """Concatenate predictions for the same image, keeping their order."""
         return cls(
             labels=torch.cat([prediction.labels for prediction in predictions], dim=0),
             bboxes=torch.cat([prediction.bboxes for prediction in predictions], dim=0),
@@ -208,21 +170,15 @@ class ObjectDetectionPrediction(RowIndexableOutput):
 
 @dataclass
 class ObjectDetectionBatchPrediction(RowIndexableOutput):
-    """Dense, unfiltered predictions for a whole batch of model inputs.
-
-    This is what the batched half of postprocessing produces: every row keeps exactly
-    ``num_top_queries`` detections, so all fields stay rectangular and the stage is
-    free of data-dependent control flow. Score thresholding, which makes the number of
-    detections differ per image, happens in the per-image half instead.
+    """Unfiltered predictions for a batch, ``K`` detections per row.
 
     Attributes:
-        labels: Shape ``(B, K)``, ``int64``. Predicted class id per kept detection.
+        labels: Shape ``(B, K)``, ``int64``. Predicted class id per detection.
         bboxes: Shape ``(B, K, 4)``. ``xyxy`` boxes in target-size coordinates.
         scores: Shape ``(B, K)``. Confidence score in ``[0, 1]``.
 
-    Note that ``B`` counts model input rows, not input images: with SAHI a single
-    image contributes one global row plus one row per tile. Row selection
-    (``batch_prediction[1:]``) therefore selects model input rows, not detections.
+    ``B`` counts model input rows. With SAHI, one image has one global row plus one
+    row per tile. Row filtering selects model input rows, not detections.
     """
 
     labels: Tensor
@@ -230,12 +186,7 @@ class ObjectDetectionBatchPrediction(RowIndexableOutput):
     scores: Tensor
 
     def split(self, num_rows: Sequence[int]) -> list[ObjectDetectionBatchPrediction]:
-        """Split rows into consecutive groups of the given sizes.
-
-        Used to regroup the batch per image: an image consumes
-        :attr:`ObjectDetectionMetadata.num_rows` consecutive rows, one for the image
-        itself plus one per SAHI tile.
-        """
+        """Split rows into consecutive groups of the given sizes."""
         predictions = []
         start = 0
         for rows in num_rows:
@@ -283,15 +234,14 @@ class ObjectDetectionBatchPrediction(RowIndexableOutput):
     ) -> ObjectDetectionPrediction:
         """Merge the rows of one tiled image into a single prediction.
 
-        Row 0 holds the global view in original-image coordinates, rows ``1:`` hold the
-        tiles in tile coordinates. Tile boxes are shifted into original-image
-        coordinates, both halves are score filtered, overlapping tile boxes are
-        deduplicated with class-aware NMS (needed because tiles overlap), and tile boxes
-        that repeat a global box of the same label are dropped. Global boxes always win:
-        they are never suppressed.
+        - Row 0 is the global view, rows ``1:`` are the tiles.
+        - Tile boxes are shifted to original-image coordinates.
+        - Class-aware NMS on tile boxes.
+        - Tile boxes that overlap a global box of the same label are dropped.
+        - Global boxes are never dropped.
 
         Args:
-            tiling: The tiling record from the image's metadata.
+            tiling: Tiling record from the image's metadata.
             threshold: Detections with a score <= threshold are discarded.
         """
         global_row = self.row(0)
@@ -313,23 +263,13 @@ class ObjectDetectionBatchPrediction(RowIndexableOutput):
         ]
 
     def to_torchmetrics_list(self) -> list[ObjectDetectionTorchmetricsPrediction]:
-        """Return one TorchMetrics-compatible dict per row.
-
-        Convenience for callers (for example metrics computation) that want
-        :meth:`to_predictions` and :meth:`ObjectDetectionPrediction.to_torchmetrics`
-        chained together.
-        """
+        """Return one TorchMetrics-compatible dict per row."""
         return [prediction.to_torchmetrics() for prediction in self.to_predictions()]
 
 
 @dataclass(frozen=True)
 class ObjectDetectionSAHIConfig:
-    """User-facing SAHI settings, consumed by :class:`ObjectDetectionPreprocessor`.
-
-    Only :attr:`overlap` affects tiling itself; the two IoU thresholds describe how the
-    tiles are merged again and are recorded on the metadata the preprocessor returns,
-    so the postprocessor does not need this config.
-    """
+    """SAHI settings for :meth:`ObjectDetectionPreprocessor.preprocess`."""
 
     overlap: float
     nms_iou_threshold: float
@@ -375,21 +315,14 @@ class ObjectDetectionMetadata:
 
     @property
     def num_rows(self) -> int:
-        """Number of model input rows this image occupies.
-
-        One row for the image itself, plus one row per SAHI tile.
-        """
+        """Number of model input rows: one for the image plus one per tile."""
         if self.tiling is None:
             return 1
         return 1 + self.tiling.num_tiles
 
     @property
     def row_sizes(self) -> list[tuple[int, int]]:
-        """The ``(width, height)`` each of this image's rows is scaled to.
-
-        Row 0 is the global row and scales back to the original image, while tile rows
-        stay in tile coordinates and are offset when the tiles are merged.
-        """
+        """``(width, height)`` each row is scaled to: original size, then tile size."""
         sizes = [(self.orig_w, self.orig_h)]
         if self.tiling is not None:
             tile_h, tile_w = self.tiling.tile_size
@@ -403,28 +336,16 @@ def decode_object_detection_output(
     target_sizes: Tensor,
     num_top_queries: int,
 ) -> ObjectDetectionBatchPrediction:
-    """Decode raw detection outputs into dense per-row predictions.
-
-    Purely geometric: selects the top-scoring ``(query, class)`` pairs and converts
-    their boxes to pixel coordinates. Labels stay in the internal, contiguous class-id
-    space (positional index into the classes the model was built with); mapping them
-    to user-facing class ids is the caller's responsibility, done once on the final,
-    filtered prediction (see :meth:`ObjectDetectionPostprocessor.postprocess_image`).
+    """Decode raw outputs into the top-scoring ``(query, class)`` pairs per row.
 
     Args:
-        raw:
-            The model's :class:`ObjectDetectionBatchOutput`, holding raw (pre-sigmoid)
-            logits of shape ``(B, num_queries, num_classes)`` and normalized ``cxcywh``
-            boxes of shape ``(B, num_queries, 4)``. Note that ``B`` counts model input
-            rows, not input images: with SAHI a single image contributes one global row
-            plus one row per tile.
+        raw: Raw model output.
         target_sizes: Shape ``(B, 2)``. ``(width, height)`` the boxes are scaled to.
         num_top_queries: Number of ``(query, class)`` pairs kept per row.
 
     Returns:
-        An :class:`ObjectDetectionBatchPrediction` holding ``num_top_queries``
-        detections per row with ``xyxy`` boxes in ``target_sizes`` coordinates and
-        internal-id ``labels``. No score thresholding is applied.
+        ``num_top_queries`` detections per row with ``xyxy`` boxes in
+        ``target_sizes`` coordinates and internal class ids. No score thresholding.
     """
     scores = raw.logits.sigmoid()
     num_classes = scores.shape[-1]
@@ -435,18 +356,6 @@ def decode_object_detection_output(
     boxes = boxes.gather(1, query_index.unsqueeze(-1).expand(-1, -1, 4))
     boxes = boxes * target_sizes.repeat(1, 2).unsqueeze(1)
     return ObjectDetectionBatchPrediction(labels=labels, bboxes=boxes, scores=scores)
-
-
-def _target_sizes(
-    metadata: Sequence[ObjectDetectionMetadata], *, device: torch.device
-) -> Tensor:
-    """Return the ``(width, height)`` each row in the batch is scaled to.
-
-    Concatenates :attr:`ObjectDetectionMetadata.row_sizes` over all images, so the
-    result has one row per model input row.
-    """
-    sizes = [size for item in metadata for size in item.row_sizes]
-    return torch.tensor(sizes, dtype=torch.int64, device=device)
 
 
 def yolo_to_xyxy(batch_boxes: Sequence[Tensor]) -> list[Tensor]:
@@ -495,12 +404,9 @@ def targets_to_torchmetrics(
 ) -> list[ObjectDetectionTorchmetricsTarget]:
     """Convert ground truth boxes into a format compatible with TorchMetrics.
 
-    This is the ground truth counterpart to
-    :meth:`ObjectDetectionPrediction.to_torchmetrics`: it brings targets into the
-    same ``xyxy`` original-image pixel coordinates the predictions use. Boxes are
-    also clipped to the image canvas and degenerate (zero-area) boxes are dropped,
-    matching the ``BboxParams(clip=True, filter_invalid_bboxes=True)`` behavior of
-    the training/val transforms.
+    - Boxes are in ``xyxy`` original-image pixel coordinates.
+    - Boxes are clipped to the image and zero-area boxes are dropped, like in the
+      train and val transforms.
 
     Args:
         bboxes:
@@ -567,16 +473,10 @@ class ObjectDetectionPreprocessor(Module):
             dtype: Floating point dtype the image is converted to.
             sahi_config:
                 If ``None``, the image is resized to ``image_size``. Otherwise the
-                image is tiled and the resized global image is prepended to the tiles,
-                with an :class:`ObjectDetectionTiling` recorded on the metadata. The
-                config is not needed again afterwards: everything the postprocessor
-                needs to merge the tiles is on that record.
+                resized image is followed by its tiles.
 
         Returns:
-            A ``(num_rows, C, H, W)`` stack and the image's metadata. Without
-            ``sahi_config`` there is a single row, otherwise there is one global row
-            followed by one row per tile. The row count is always
-            ``metadata.num_rows``.
+            A ``(metadata.num_rows, C, H, W)`` stack and the image's metadata.
         """
         image_tensor = file_helpers.as_image_tensor(image).to(device)
         orig_h, orig_w = image_tensor.shape[-2:]
@@ -624,12 +524,7 @@ class ObjectDetectionPreprocessor(Module):
         return image
 
     def preprocess_batch(self, batch: Tensor) -> Tensor:
-        """Normalize a stacked ``(B, C, H, W)`` batch.
-
-        Kept separate from :meth:`preprocess_image` so this stage can run on the
-        device, or be baked into an exported graph, while the host-side per-image work
-        runs elsewhere (for example in dataloader workers).
-        """
+        """Normalize a stacked ``(B, C, H, W)`` batch."""
         if self.image_normalize is None:
             return batch
         return cast(
@@ -649,10 +544,8 @@ class ObjectDetectionPreprocessor(Module):
         dtype: torch.dtype,
         sahi_config: ObjectDetectionSAHIConfig | None = None,
     ) -> tuple[Tensor, list[ObjectDetectionMetadata]]:
-        """Prepare a batch of images for the model.
-
-        Convenience wrapper that runs :meth:`preprocess_image` per image and
-        :meth:`preprocess_batch` on the stacked result.
+        """Run :meth:`preprocess_image` per image and :meth:`preprocess_batch` on the
+        stacked result.
 
         Args:
             images: Input images as paths, PIL images, or ``(C, H, W)`` tensors.
@@ -661,9 +554,8 @@ class ObjectDetectionPreprocessor(Module):
             sahi_config: If given, every image is tiled.
 
         Returns:
-            The model input batch and one metadata entry per *image*. With SAHI an
-            image contributes ``metadata.num_rows`` rows to the batch, so the batch
-            size and the number of metadata entries differ.
+            The model input batch and one metadata entry per image. With SAHI, the
+            batch has more rows than images.
 
         Raises:
             ValueError: If ``images`` is empty.
@@ -712,15 +604,8 @@ class ObjectDetectionPostprocessor(Module):
         raw: ObjectDetectionBatchOutput,
         metadata: Sequence[ObjectDetectionMetadata],
     ) -> ObjectDetectionBatchPrediction:
-        """Decode raw outputs into dense per-row predictions.
-
-        Kept separate from :meth:`postprocess_image` so this stage can run on the
-        device, or be baked into an exported graph: it is fully vectorized and keeps
-        the same number of detections for every row. Score thresholding, which is
-        data-dependent, happens in :meth:`postprocess_image` instead.
-
-        Returned labels are internal, contiguous class ids; :meth:`postprocess_image`
-        remaps them to user-facing class ids on the final, filtered prediction.
+        """Decode raw outputs into unfiltered per-row predictions with internal
+        class ids.
 
         Args:
             raw: Raw model output for all rows in the batch.
@@ -739,10 +624,7 @@ class ObjectDetectionPostprocessor(Module):
         metadata: ObjectDetectionMetadata,
         threshold: float,
     ) -> ObjectDetectionPrediction:
-        """Turn the decoded rows of one image into its final prediction.
-
-        The metadata alone says whether the image was tiled and, if so, how to merge
-        the tiles again, so no separate SAHI config is needed here.
+        """Filter, merge tiles, and map class ids for one image.
 
         Args:
             batch_prediction:
@@ -759,11 +641,6 @@ class ObjectDetectionPostprocessor(Module):
                 metadata.tiling, threshold=threshold
             )
 
-        # This is the only place internal class ids are mapped to user-facing class
-        # ids: doing it last, on the filtered (and, for SAHI, merged) prediction,
-        # keeps the dense batch stage and the tile-merging same-label comparisons
-        # (which only need consistency, not any particular id space) working in the
-        # cheaper internal-id space.
         return prediction.map_labels(self.internal_class_to_class)
 
     def postprocess(
@@ -772,10 +649,7 @@ class ObjectDetectionPostprocessor(Module):
         metadata: Sequence[ObjectDetectionMetadata],
         threshold: float,
     ) -> list[ObjectDetectionPrediction]:
-        """Decode raw outputs into one prediction per image.
-
-        Convenience wrapper that runs :meth:`postprocess_batch` once and then
-        :meth:`postprocess_image` on each image's slice of the result.
+        """Run :meth:`postprocess_batch` and :meth:`postprocess_image` per image.
 
         Args:
             raw: Raw model output for all rows in the batch.
@@ -788,3 +662,11 @@ class ObjectDetectionPostprocessor(Module):
             self.postprocess_image(item_prediction, item, threshold)
             for item_prediction, item in zip(batch_prediction.split(num_rows), metadata)
         ]
+
+
+def _target_sizes(
+    metadata: Sequence[ObjectDetectionMetadata], *, device: torch.device
+) -> Tensor:
+    """Return the ``(width, height)`` of every row in the batch."""
+    sizes = [size for item in metadata for size in item.row_sizes]
+    return torch.tensor(sizes, dtype=torch.int64, device=device)

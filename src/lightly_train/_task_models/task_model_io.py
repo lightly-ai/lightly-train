@@ -189,28 +189,14 @@ class ModelInputSpec(BaseModel):
         )
 
 
-@functools.lru_cache(maxsize=None)
-def _field_names(output_type: type) -> tuple[str, ...]:
-    """Return the dataclass field names of an output type, cached per class."""
-    return tuple(field.name for field in fields(output_type))
-
-
 @dataclass
 class BaseModelOutput(Mapping[str, Tensor], ABC):
     """Base for named model outputs that can cross torch export boundaries.
 
-    Behaves like a read-only ``Mapping[str, Tensor]`` (supports ``[]``, ``in``,
-    ``.keys()``/``.items()``/``.values()``/``.get()``, ``dict(x)``, and ``**x``
-    unpacking) in addition to attribute access, for backward compatibility with
-    code written against dict-based prediction outputs. Note that
-    ``isinstance(x, dict)`` is NOT true for these objects — check
-    ``isinstance(x, collections.abc.Mapping)`` instead.
-
-    Mutating dict methods (``x[key] = ...``, ``.update()``, ``.pop()``, ``.copy()``)
-    are NOT supported. Use ``dict(x)`` to get a mutable copy.
-
-    Outputs whose fields share a leading row dimension should subclass
-    :class:`RowIndexableOutput` instead, which adds row filtering on top.
+    - Read-only ``Mapping[str, Tensor]``: ``x["name"]``, ``in``, ``.keys()``,
+      ``dict(x)``, ``**x``.
+    - ``isinstance(x, dict)`` is ``False``. Use ``collections.abc.Mapping``.
+    - No in-place changes. Use ``dict(x)`` for a mutable copy.
     """
 
     def __getitem__(self, key: str) -> Tensor:
@@ -220,11 +206,7 @@ class BaseModelOutput(Mapping[str, Tensor], ABC):
         return cast(Tensor, getattr(self, key))
 
     def to(self, *args: Any, **kwargs: Any) -> Self:
-        """Return a new output with ``Tensor.to`` applied to every field.
-
-        Accepts the same arguments as :meth:`torch.Tensor.to`, for example
-        ``output.to("cpu")`` or ``output.to(dtype=torch.float32)``.
-        """
+        """Return a new output with :meth:`torch.Tensor.to` applied to every field."""
         values = {
             name: cast(Tensor, getattr(self, name)).to(*args, **kwargs)
             for name in _field_names(type(self))
@@ -272,34 +254,17 @@ RowIndex: TypeAlias = Union[Tensor, int, slice, List[int]]
 
 @dataclass
 class RowIndexableOutput(BaseModelOutput, ABC):
-    """A model output whose fields all share a leading row dimension ``N``.
+    """Model output whose fields share a leading row dimension ``N``.
 
-    Adds row filtering on top of the ``Mapping`` behaviour of
-    :class:`BaseModelOutput`::
+    Supports row filtering::
 
         kept = prediction[prediction.scores > 0.5]
         cats = prediction[prediction.labels == 17]
 
-    Indexing with a ``str`` keeps the ``Mapping`` semantics and returns the named
-    field. Indexing with anything else selects rows and returns a NEW instance of the
-    same class whose tensors never alias the original ones.
-
-    Note:
-        ``len(output)`` and iterating over an output keep their ``Mapping`` meaning:
-        the number of fields and the field names, NOT the number of rows. Use
-        :attr:`num_rows` to count rows.
-
-    Note:
-        Indexing with a single ``int`` intentionally keeps the row dimension (e.g.
-        ``output[0].scores`` has shape ``(1,)``, not ``()``), so the result stays a
-        valid instance of ``type(self)`` with every field sharing a leading row
-        dimension, per :meth:`__post_init__`. This differs from plain list/tensor
-        int-indexing, which squeezes the dimension, and from methods like
-        :meth:`ObjectDetectionBatchPrediction.row`, which deliberately convert to a
-        different, flat type (e.g. batch prediction -> single-image prediction) and
-        squeeze as part of that conversion. The two are not comparable: ``select``/
-        ``__getitem__`` preserve type and shape contract, ``row``-style methods
-        change type on purpose.
+    - ``output["name"]`` returns a field.
+    - Any other index returns a new instance with copied tensors.
+    - ``output[0]`` keeps the row dimension: ``output[0].scores`` has shape ``(1,)``.
+    - ``len(output)`` is the number of fields. Use :attr:`num_rows` for rows.
     """
 
     def __post_init__(self) -> None:
@@ -322,17 +287,15 @@ class RowIndexableOutput(BaseModelOutput, ABC):
         return int(self._first_field().shape[0])
 
     def select(self, index: RowIndex) -> Self:
-        """Return a new output containing only the selected rows.
+        """Return a new output with the selected rows.
 
         Args:
             index:
-                A 1-dimensional boolean mask of length :attr:`num_rows`, a
-                1-dimensional integer tensor, a list of integers, a slice, or a single
-                integer (which keeps the row dimension).
+                1-dimensional bool mask of length :attr:`num_rows`, 1-dimensional
+                integer tensor, list of ints, slice, or int.
 
         Returns:
-            A new instance of the same class. Its tensors are always copies, never
-            views of the original tensors.
+            A new instance of the same class with copied tensors.
         """
         normalized = self._normalize_index(index)
         values = {
@@ -398,4 +361,16 @@ class RowIndexableOutput(BaseModelOutput, ABC):
             rows = list(range(*index.indices(self.num_rows)))
         else:
             rows = list(index)
+            # A list of bools or a numpy bool array would become indices 0 and 1.
+            if not all(type(row) is int for row in rows):
+                raise TypeError(
+                    "List index must contain only int values. Use a 1-dimensional "
+                    "bool tensor as a mask."
+                )
         return torch.tensor(rows, dtype=torch.int64, device=device)
+
+
+@functools.lru_cache(maxsize=None)
+def _field_names(output_type: type) -> tuple[str, ...]:
+    """Return the dataclass field names of an output type, cached per class."""
+    return tuple(field.name for field in fields(output_type))
