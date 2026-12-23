@@ -419,6 +419,16 @@ def test__mask_iou() -> None:
     torch.testing.assert_close(ious, expected)
 
 
+def test__mask_iou__autocast() -> None:
+    # bf16 cannot represent 257, so the matmul must not run in bf16.
+    masks = torch.ones(1, 257, dtype=torch.bool)
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        ious = instance_segmentation._mask_iou(masks, masks)
+
+    torch.testing.assert_close(ious, torch.ones(1, 1))
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test__class_aware_nms__matches_greedy(seed: int) -> None:
     generator = torch.Generator().manual_seed(seed)

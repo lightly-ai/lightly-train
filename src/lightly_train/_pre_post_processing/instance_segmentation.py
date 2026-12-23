@@ -106,10 +106,12 @@ def combine_instance_segmentation_tiles(
 
 def _mask_iou(masks1: Tensor, masks2: Tensor) -> Tensor:
     """Returns the (N1, N2) IoU matrix between two sets of binary masks."""
-    # float32 counts pixels exactly up to 2**24 per mask.
+    # float32 counts pixels exactly up to 2**24 per mask. Autocast would run the
+    # matmul in fp16/bf16, which miscounts large masks.
     masks1_flat = masks1.flatten(1).float()
     masks2_flat = masks2.flatten(1).float()
-    intersection = masks1_flat @ masks2_flat.T
+    with torch.autocast(device_type=masks1.device.type, enabled=False):
+        intersection = masks1_flat @ masks2_flat.T
     union = (
         masks1_flat.sum(dim=1)[:, None] + masks2_flat.sum(dim=1)[None, :] - intersection
     )
