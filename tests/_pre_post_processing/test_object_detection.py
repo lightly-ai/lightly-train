@@ -104,6 +104,31 @@ class TestObjectDetectionPreprocessor:
         # stay in tile coordinates.
         assert metadata.row_sizes == [(10, 8)] + [(6, 4)] * 9
 
+    def test_preprocess_image__sahi_pads_small_image(self) -> None:
+        preprocessor = ObjectDetectionPreprocessor(
+            image_size=(4, 6),
+            image_normalize=None,
+            expected_input_channels=3,
+        )
+        batch, metadata = preprocessor.preprocess_image(
+            torch.ones(3, 3, 10, dtype=torch.uint8),
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+            sahi_config=ObjectDetectionSAHIConfig(
+                overlap=0.0,
+                nms_iou_threshold=0.3,
+                global_local_iou_threshold=0.1,
+            ),
+        )
+        assert metadata.tiling is not None
+        # Tile offsets stay in original-image pixels.
+        torch.testing.assert_close(
+            metadata.tiling.coordinates, torch.tensor([[0, 0], [4, 0]])
+        )
+        tiles = batch[1:]
+        assert (tiles[:, :, :3] > 0).all()
+        assert (tiles[:, :, 3:] == 0).all()
+
     def test_preprocess__stacks_images_and_returns_metadata_per_image(self) -> None:
         preprocessor = ObjectDetectionPreprocessor(
             image_size=(4, 4),
@@ -655,7 +680,9 @@ class TestObjectDetectionBatchPrediction:
         )
 
         merged = batch_prediction.merge_tiles(
-            _tiling(torch.tensor([[20, 20], [40, 40]])), threshold=0.1
+            _tiling(torch.tensor([[20, 20], [40, 40]])),
+            image_size=(100, 100),
+            threshold=0.1,
         )
 
         # Global first, then the surviving tile boxes in NMS (score) order, all in
@@ -683,11 +710,35 @@ class TestObjectDetectionBatchPrediction:
         )
 
         merged = batch_prediction.merge_tiles(
-            _tiling(torch.tensor([[0, 0]])), threshold=0.1
+            _tiling(torch.tensor([[0, 0]])), image_size=(100, 100), threshold=0.1
         )
 
         torch.testing.assert_close(merged.labels, torch.tensor([1]))
         torch.testing.assert_close(merged.scores, torch.tensor([0.5]))
+
+    def test_merge_tiles__clips_tile_boxes_to_image(self) -> None:
+        # The tile reaches past the bottom right corner of the 15x25 (HxW) image. One
+        # box crosses the border, the other lies fully below it. Height != width so
+        # that swapped image dimensions fail.
+        batch_prediction = ObjectDetectionBatchPrediction(
+            labels=torch.tensor([[0, 0], [1, 2]]),
+            bboxes=torch.tensor(
+                [
+                    [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
+                    [[0.0, 0.0, 20.0, 10.0], [6.0, 6.0, 9.0, 9.0]],
+                ]
+            ),
+            scores=torch.tensor([[0.01, 0.01], [0.9, 0.8]]),
+        )
+
+        merged = batch_prediction.merge_tiles(
+            _tiling(torch.tensor([[10, 10]])), image_size=(15, 25), threshold=0.1
+        )
+
+        torch.testing.assert_close(merged.labels, torch.tensor([1]))
+        torch.testing.assert_close(
+            merged.bboxes, torch.tensor([[10.0, 10.0, 25.0, 15.0]])
+        )
 
     def test_merge_tiles__handles_everything_filtered_out(self) -> None:
         batch_prediction = ObjectDetectionBatchPrediction(
@@ -697,7 +748,7 @@ class TestObjectDetectionBatchPrediction:
         )
 
         merged = batch_prediction.merge_tiles(
-            _tiling(torch.tensor([[0, 0]])), threshold=0.1
+            _tiling(torch.tensor([[0, 0]])), image_size=(100, 100), threshold=0.1
         )
 
         assert merged.num_detections == 0
