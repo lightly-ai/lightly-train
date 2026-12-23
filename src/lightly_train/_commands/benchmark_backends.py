@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -48,7 +48,7 @@ class ObjectDetectionBackend(ABC):
         preprocessor: ObjectDetectionPreprocessor,
         postprocessor: ObjectDetectionPostprocessor,
         device: torch.device,
-        input_dtype: torch.dtype | None = None,
+        input_dtype: torch.dtype,
         threshold: float = 0.0,
         sahi_config: ObjectDetectionSAHIConfig | None = None,
     ) -> None:
@@ -58,7 +58,7 @@ class ObjectDetectionBackend(ABC):
             postprocessor: The model's postprocessor.
             device: Device for pre- and postprocessing and the runtime's input and
                 output tensors.
-            input_dtype: Dtype the model input is cast to. None keeps float32.
+            input_dtype: Dtype the model input is cast to.
             threshold: Detections with a score <= threshold are discarded.
             sahi_config: If given, every image is tiled.
         """
@@ -70,9 +70,9 @@ class ObjectDetectionBackend(ABC):
         self.sahi_config = sahi_config
 
     @property
+    @abstractmethod
     def stream(self) -> torch.cuda.Stream | None:
         """CUDA stream the whole batch runs on. None uses the current stream."""
-        return None
 
     @property
     def timing_method(self) -> TimingMethod:
@@ -97,6 +97,7 @@ class ObjectDetectionBackend(ABC):
         stream.synchronize()  # type: ignore[no-untyped-call]
         return result
 
+    @abstractmethod
     def setup_forward(self, images: Tensor) -> None:
         """Bind the batch to the runtime. Runs before the forward pass, not timed."""
 
@@ -119,8 +120,7 @@ class ObjectDetectionBackend(ABC):
             dtype=torch.float32,
             sahi_config=self.sahi_config,
         )
-        if self.input_dtype is not None:
-            images = images.to(self.input_dtype)
+        images = images.to(self.input_dtype)
         # Runtimes that bind the input by data pointer need a contiguous tensor.
         images = images.contiguous()
         self.setup_forward(images)
@@ -163,25 +163,33 @@ class TorchBackend(ObjectDetectionBackend):
         threshold: float = 0.0,
         sahi_config: ObjectDetectionSAHIConfig | None = None,
     ) -> None:
-        true_dtype = _TORCH_TRUE_DTYPES.get(backend_args.precision)
         super().__init__(
             preprocessor=preprocessor,
             postprocessor=postprocessor,
             device=device,
-            input_dtype=true_dtype,
+            input_dtype=backend_args.precision.dtype(),
             threshold=threshold,
             sahi_config=sahi_config,
         )
         self.backend_args = backend_args
-        self.autocast_dtype = _TORCH_AUTOCAST_DTYPES.get(backend_args.precision)
+        self.autocast_dtype = backend_args.precision.autocast_dtype()
 
         model = model.to(device)
-        if true_dtype is not None:
-            model = model.to(true_dtype)
+        # Deploy before casting, so that fused weights are computed in float32.
         model.deploy()
+        model = model.to(self.input_dtype)
         self.model: Module = model
         if backend_args.compile:
             self.model = cast(Module, torch.compile(self.model))
+
+    @property
+    @override
+    def stream(self) -> torch.cuda.Stream | None:
+        return None
+
+    @override
+    def setup_forward(self, images: Tensor) -> None:
+        pass
 
     @override
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
@@ -215,34 +223,36 @@ class ONNXBackend(ObjectDetectionBackend):
     ) -> None:
         import onnxruntime as ort
 
-        uses_cuda = backend_args.provider in ("cuda", "tensorrt")
-        super().__init__(
-            preprocessor=preprocessor,
-            postprocessor=postprocessor,
-            device=device if uses_cuda else torch.device("cpu"),
-            input_dtype=_EXPORT_DTYPES[backend_args.precision],
-            threshold=threshold,
-            sahi_config=sahi_config,
-        )
-
-        # Export from CPU to keep the trace off the benchmarked device.
+        # Export from CPU to keep the trace off the benchmarked device. Runs before
+        # super().__init__(), which moves the postprocessor, a submodule of the
+        # model, to the device.
         model.to("cpu")
         export_kwargs = (
             dict(backend_args.export_args) if backend_args.export_args else {}
         )
         export_kwargs.setdefault("verify", False)
-        export_kwargs["precision"] = _EXPORT_PRECISIONS[backend_args.precision]
+        export_kwargs["precision"] = backend_args.precision.export_precision()
         if not export_kwargs.get("dynamic_batch_size", True):
             export_kwargs["batch_size"] = batch_size
         # export_onnx is defined on subclasses, not on the base TaskModel.
         model.export_onnx(out=out_dir / "model.onnx", **export_kwargs)  # type: ignore[operator]
 
-        providers = _ONNX_PROVIDERS[backend_args.provider]
+        uses_cuda = backend_args.provider.uses_cuda()
+        super().__init__(
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
+            device=device if uses_cuda else torch.device("cpu"),
+            input_dtype=backend_args.precision.dtype(),
+            threshold=threshold,
+            sahi_config=sahi_config,
+        )
+
+        providers = backend_args.provider.execution_providers()
         available = set(ort.get_available_providers())
         missing = [p for p in providers if p not in available]
         if missing:
             raise RuntimeError(
-                f"ONNX provider '{backend_args.provider}' requires {missing} but only "
+                f"ONNX provider '{backend_args.provider.value}' requires {missing} but only "
                 f"{sorted(available)} are available."
             )
 
@@ -257,8 +267,10 @@ class ONNXBackend(ObjectDetectionBackend):
                 opts["device_id"] = device_id
                 # Run on the benchmark stream, so preprocessing, CUDA events, and
                 # inference are ordered.
-                opts["has_user_compute_stream"] = "1"
                 opts["user_compute_stream"] = str(self._stream.cuda_stream)
+                if p == "CUDAExecutionProvider":
+                    # The TensorRT EP rejects this option and drops out of the session.
+                    opts["has_user_compute_stream"] = "1"
                 if p == "TensorrtExecutionProvider":
                     opts["trt_detailed_build_log"] = True
 
@@ -276,7 +288,7 @@ class ONNXBackend(ObjectDetectionBackend):
         expected_provider = providers[0]
         if expected_provider not in active_providers:
             raise RuntimeError(
-                f"ONNX provider '{backend_args.provider}' failed to initialize. "
+                f"ONNX provider '{backend_args.provider.value}' failed to initialize. "
                 f"Requested {expected_provider} but session is using {active_providers}. "
                 f"Make sure the required libraries are installed and on LD_LIBRARY_PATH. "
                 f"For pip-installed TensorRT, try: "
@@ -371,7 +383,7 @@ class TensorRTBackend(ObjectDetectionBackend):
             preprocessor=preprocessor,
             postprocessor=postprocessor,
             device=device,
-            input_dtype=_EXPORT_DTYPES[backend_args.precision],
+            input_dtype=backend_args.precision.dtype(),
             threshold=threshold,
             sahi_config=sahi_config,
         )
@@ -384,7 +396,7 @@ class TensorRTBackend(ObjectDetectionBackend):
         export_kwargs.setdefault("opt_batchsize", batch_size)
         export_kwargs.setdefault("min_batchsize", 1)
         export_kwargs.setdefault("verbose", False)
-        export_kwargs["precision"] = _EXPORT_PRECISIONS[backend_args.precision]
+        export_kwargs["precision"] = backend_args.precision.export_precision()
         # Disable ONNX verification by default to avoid numerical precision
         # mismatches.
         onnx_args = export_kwargs.pop("onnx_args", {})
@@ -463,37 +475,7 @@ class TensorRTBackend(ObjectDetectionBackend):
         return ObjectDetectionBatchOutput(**self.output_buffers)
 
 
-_TORCH_TRUE_DTYPES: dict[str, torch.dtype] = {
-    "16-true": torch.float16,
-    "bf16-true": torch.bfloat16,
-}
-
-_TORCH_AUTOCAST_DTYPES: dict[str, torch.dtype] = {
-    "16-mixed": torch.float16,
-    "bf16-mixed": torch.bfloat16,
-}
-
-# Benchmark precision to export_onnx/export_tensorrt precision.
-_EXPORT_PRECISIONS: dict[str, Literal["fp32", "fp16"]] = {
-    "32-true": "fp32",
-    "16-true": "fp16",
-}
-
-_EXPORT_DTYPES: dict[str, torch.dtype | None] = {
-    "32-true": None,
-    "16-true": torch.float16,
-}
-
-_ONNX_PROVIDERS: dict[str, list[str]] = {
-    "cpu": ["CPUExecutionProvider"],
-    "cuda": ["CUDAExecutionProvider", "CPUExecutionProvider"],
-    "tensorrt": [
-        "TensorrtExecutionProvider",
-        "CUDAExecutionProvider",
-        "CPUExecutionProvider",
-    ],
-}
-
+# ONNX Runtime output type to torch dtype.
 _ONNX_TO_TORCH_DTYPES: dict[str, torch.dtype] = {
     "tensor(float)": torch.float32,
     "tensor(float16)": torch.float16,

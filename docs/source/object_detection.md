@@ -929,7 +929,9 @@ full list):
 - `threshold`: Score threshold below which detections are discarded. Default `0.0`.
 - `sahi_args`: Benchmark tiled inference instead of plain inference. `None` (default)
   disables tiling. See [SAHI](object-detection-benchmark-sahi).
-- `metric_args`: Metric arguments, same as in `train_object_detection`. For example
+- `metric_args`: Metric arguments, same as
+  [`metric_args`](settings/train_settings.md#metric_args) in
+  {py:func}`train_object_detection <lightly_train.train_object_detection>`. For example
   `{"classwise": True}` adds per-class mAP to the report. Default `None`.
 - `num_workers`: Number of data loading workers. Default `"auto"`.
 - `device`: Device to run on, e.g. `"cpu"` or `"cuda"`. If `None` (default), the device

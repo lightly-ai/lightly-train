@@ -40,6 +40,7 @@ from lightly_train._commands.benchmark_types import (
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
+    TorchPrecision,
 )
 from lightly_train._configs import validate
 from lightly_train._data import data_helpers as data_arg_helpers
@@ -342,7 +343,8 @@ def _benchmark_object_detection_from_config(
     model_name: str | None = getattr(model, "model_name", None)
     model_class = type(model).__name__
 
-    device_info = _get_device_info(device=device)
+    # The ONNX CPU provider runs on the CPU, whatever the resolved device.
+    device_info = _get_device_info(device=backend.device)
 
     result = BenchmarkResult(
         out=str(out_dir),
@@ -594,19 +596,22 @@ def _resolve_device(
         supported_types = ("cuda",)
         reason = "TensorRT backend requires a CUDA device."
     elif isinstance(backend_args, ONNXBackendArgs):
-        if backend_args.provider in ("cuda", "tensorrt"):
+        if backend_args.provider.uses_cuda():
             supported_types = ("cuda",)
             reason = (
-                f"ONNX backend with provider '{backend_args.provider}' requires a "
+                f"ONNX backend with provider '{backend_args.provider.value}' requires a "
                 "CUDA device."
             )
     elif isinstance(backend_args, TorchBackendArgs):
         # fp16 on CPU is either slow or silently disabled, depending on the torch
         # version. bf16 on CPU is a real deployment target.
-        if backend_args.precision in ("16-true", "16-mixed"):
+        if backend_args.precision in (
+            TorchPrecision.F16_TRUE,
+            TorchPrecision.F16_MIXED,
+        ):
             supported_types = ("cuda", "mps")
             reason = (
-                f"Torch backend with precision '{backend_args.precision}' requires a "
+                f"Torch backend with precision '{backend_args.precision.value}' requires a "
                 "CUDA or MPS device."
             )
 

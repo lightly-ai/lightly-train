@@ -52,6 +52,13 @@ bottom.
 Call modules and other objects with a `forward` method as `obj(x)`, not
 `obj.forward(x)`.
 
+Use an `Enum` for a fixed set of values instead of strings and string-keyed dicts. Put
+the per-value logic in methods on the enum. In configs, declare enum fields with
+`Field(strict=False)` so that users can pass the string values.
+
+If a subclass must override a base class method, declare it abstract in the base class
+instead of giving it a default implementation.
+
 ### Running Checks and Tests
 
 Before committing code, make sure all tests and checks pass:

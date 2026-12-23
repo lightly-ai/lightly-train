@@ -12,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Union
 
+import torch
 from pydantic import ConfigDict, Field, field_validator
 from rich.console import Console
 from rich.markdown import Markdown
@@ -176,15 +177,11 @@ class BenchmarkResult(PydanticConfig):
         lines.append(f"- **Model class**: {self.model_class}")
         ba = self.backend_args
         backend_str: str = ba.format
-        provider = getattr(ba, "provider", None)
-        if ba.format == "onnx" and provider:
-            backend_str = f"{ba.format} ({provider})"
+        if isinstance(ba, ONNXBackendArgs):
+            backend_str = f"{ba.format} ({ba.provider.value})"
         if getattr(ba, "compile", False):
             backend_str += ", compiled"
-        # Show precision for all backends.
-        precision = getattr(ba, "precision", None)
-        if precision:
-            backend_str += f", {precision}"
+        backend_str += f", {ba.precision.value}"
         lines.append(f"- **Backend**: {backend_str}")
         lines.append(
             f"- **Dataset**: {self.dataset_name} "
@@ -304,22 +301,92 @@ class BenchmarkResult(PydanticConfig):
         console.print(Markdown(self.to_markdown()))
 
 
+class TorchPrecision(str, Enum):
+    """Precision of the Torch backend.
+
+    - ``*-true``: weights and input in the given dtype.
+    - ``*-mixed``: float32 weights and input, forward pass under autocast.
+    """
+
+    F32_TRUE = "32-true"
+    F16_TRUE = "16-true"
+    BF16_TRUE = "bf16-true"
+    F16_MIXED = "16-mixed"
+    BF16_MIXED = "bf16-mixed"
+
+    def dtype(self) -> torch.dtype:
+        """Dtype of the weights and the model input."""
+        return {
+            TorchPrecision.F16_TRUE: torch.float16,
+            TorchPrecision.BF16_TRUE: torch.bfloat16,
+        }.get(self, torch.float32)
+
+    def autocast_dtype(self) -> torch.dtype | None:
+        """Autocast dtype. None disables autocast."""
+        return {
+            TorchPrecision.F16_MIXED: torch.float16,
+            TorchPrecision.BF16_MIXED: torch.bfloat16,
+        }.get(self)
+
+
+class ExportPrecision(str, Enum):
+    """Precision of the ONNX and TensorRT backends."""
+
+    F32_TRUE = "32-true"
+    F16_TRUE = "16-true"
+
+    def dtype(self) -> torch.dtype:
+        """Dtype of the model input."""
+        return {
+            ExportPrecision.F32_TRUE: torch.float32,
+            ExportPrecision.F16_TRUE: torch.float16,
+        }[self]
+
+    def export_precision(self) -> Literal["fp32", "fp16"]:
+        """Precision argument of export_onnx() and export_tensorrt()."""
+        if self == ExportPrecision.F16_TRUE:
+            return "fp16"
+        return "fp32"
+
+
+class ONNXProvider(str, Enum):
+    CPU = "cpu"
+    CUDA = "cuda"
+    TENSORRT = "tensorrt"
+
+    def execution_providers(self) -> list[str]:
+        """ONNX Runtime execution providers, in priority order."""
+        return {
+            ONNXProvider.CPU: ["CPUExecutionProvider"],
+            ONNXProvider.CUDA: ["CUDAExecutionProvider", "CPUExecutionProvider"],
+            ONNXProvider.TENSORRT: [
+                "TensorrtExecutionProvider",
+                "CUDAExecutionProvider",
+                "CPUExecutionProvider",
+            ],
+        }[self]
+
+    def uses_cuda(self) -> bool:
+        return self != ONNXProvider.CPU
+
+
+# strict=False on the enum fields accepts their string values, e.g. "16-true".
+
+
 class TorchBackendArgs(PydanticConfig):
     """Backend arguments for PyTorch inference."""
 
     format: Literal["torch"] = "torch"
     compile: bool = False
-    precision: Literal["32-true", "16-true", "bf16-true", "16-mixed", "bf16-mixed"] = (
-        "32-true"
-    )
+    precision: TorchPrecision = Field(default=TorchPrecision.F32_TRUE, strict=False)
 
 
 class ONNXBackendArgs(PydanticConfig):
     """Backend arguments for ONNX inference."""
 
     format: Literal["onnx"] = "onnx"
-    provider: Literal["cpu", "cuda", "tensorrt"] = "cpu"
-    precision: Literal["32-true", "16-true"] = "32-true"
+    provider: ONNXProvider = Field(default=ONNXProvider.CPU, strict=False)
+    precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
     export_args: dict[str, Any] | None = None
 
 
@@ -327,7 +394,7 @@ class TensorRTBackendArgs(PydanticConfig):
     """Backend arguments for TensorRT inference."""
 
     format: Literal["tensorrt"] = "tensorrt"
-    precision: Literal["32-true", "16-true"] = "32-true"
+    precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
     export_args: dict[str, Any] | None = None
 
 
