@@ -12,17 +12,22 @@ from typing import cast
 
 import pytest
 import torch
+from lightning_fabric import Fabric
+from lightning_fabric.plugins.precision import MixedPrecision
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from torch.amp.grad_scaler import GradScaler
 
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
+    get_batch_norm_buffers,
     get_best_metrics,
     get_train_model_args,
     get_train_model_cls,
     get_transform_args,
     load_checkpoint,
     log_step,
+    uses_grad_scaler,
 )
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
@@ -673,3 +678,35 @@ def test_log_step__omits_gradient_norm_when_none(caplog: LogCaptureFixture) -> N
             gradient_norm=None,
         )
     assert "grad_norm" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "precision, uses_scaler",
+    [
+        (MixedPrecision(precision="bf16-mixed", device="cpu"), False),
+        (
+            MixedPrecision(
+                precision="16-mixed", device="cpu", scaler=GradScaler("cpu")
+            ),
+            True,
+        ),
+    ],
+)
+def test_uses_grad_scaler(precision: MixedPrecision, uses_scaler: bool) -> None:
+    fabric = Fabric(accelerator="cpu", devices=1, plugins=[precision])
+    assert uses_grad_scaler(fabric=fabric) is uses_scaler
+
+
+def test_get_batch_norm_buffers() -> None:
+    model = torch.nn.Sequential(
+        torch.nn.Conv2d(3, 4, kernel_size=1),
+        torch.nn.BatchNorm2d(4),
+        torch.nn.LayerNorm(4),
+    )
+    buffers = get_batch_norm_buffers(model=model)
+    batch_norm = model[1]
+    assert [id(buffer) for buffer in buffers] == [
+        id(batch_norm.running_mean),
+        id(batch_norm.running_var),
+        id(batch_norm.num_batches_tracked),
+    ]

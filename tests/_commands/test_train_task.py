@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -124,8 +124,31 @@ def test_train_image_classification__skips_nonfinite_gradient_steps(
                 parameter.grad.fill_(float("nan"))
         return torch.tensor(float("nan"))
 
+    # The model has no BatchNorm. Add one that gets a NaN input in every forward
+    # pass, like a forward pass that turns non-finite.
+    original_init = ImageClassificationTrain.__init__
+    original_training_step = ImageClassificationTrain.training_step
+
+    def init_with_batch_norm(
+        self: ImageClassificationTrain, *args: Any, **kwargs: Any
+    ) -> None:
+        original_init(self, *args, **kwargs)
+        self.nan_batch_norm = torch.nn.BatchNorm1d(4)
+
+    def training_step_with_nan_batch_norm(
+        self: ImageClassificationTrain, *args: Any, **kwargs: Any
+    ) -> Any:
+        parameter = next(self.parameters())
+        batch_norm = cast(torch.nn.Module, self.nan_batch_norm)
+        batch_norm(torch.full((2, 4), float("nan"), device=parameter.device))
+        return original_training_step(self, *args, **kwargs)
+
     monkeypatch.setattr(
         ImageClassificationTrain, "clip_gradients", clip_gradients_to_nan
+    )
+    monkeypatch.setattr(ImageClassificationTrain, "__init__", init_with_batch_norm)
+    monkeypatch.setattr(
+        ImageClassificationTrain, "training_step", training_step_with_nan_batch_norm
     )
     out = tmp_path / "out"
     data = tmp_path / "data"
@@ -156,6 +179,7 @@ def test_train_image_classification__skips_nonfinite_gradient_steps(
         out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False
     )
     state_dict = checkpoint["train_model"]
+    assert "nan_batch_norm.running_mean" in state_dict
     assert all(
         torch.isfinite(value).all()
         for value in state_dict.values()

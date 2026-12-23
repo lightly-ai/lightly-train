@@ -1688,6 +1688,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             # reloading dataloader after every epoch? Is this preferred over persistent workers?
             infinite_train_dataloader = InfiniteCycleIterator(iterable=train_dataloader)
             num_skipped_steps = 0
+            # A GradScaler skips non-finite steps itself, and must see every step to
+            # update its scale.
+            skip_nonfinite_steps = not helpers.uses_grad_scaler(fabric=fabric)
+            batch_norm_buffers = helpers.get_batch_norm_buffers(model=train_model)
 
             cuda_utilization = CUDAUtilization(device=fabric.device)
             timer = TrainingStepTimer(cuda_utilization=cuda_utilization)
@@ -1777,6 +1781,13 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     train_transform.mark_dataloader_as_reinitialized()
                     train_collate_fn.mark_dataloader_as_reinitialized()
 
+                # The forward pass updates the running statistics of BatchNorm. Keep a
+                # copy to restore if the step is skipped.
+                if skip_nonfinite_steps:
+                    batch_norm_snapshot = [
+                        buffer.clone() for buffer in batch_norm_buffers
+                    ]
+
                 # Training data loading, forward passes, and gradient accumulation.
                 for acc_step in range(config.gradient_accumulation_steps):
                     is_accumulating = acc_step < config.gradient_accumulation_steps - 1
@@ -1822,10 +1833,17 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     fabric=fabric, optimizer=optimizer
                 )
                 # Without a GradScaler, a non-finite gradient would corrupt the
-                # weights, the optimizer state and the EMA model. Skip the step
-                # instead. The scheduler still steps to keep the schedule aligned.
-                if gradient_norm is not None and not torch.isfinite(gradient_norm):
+                # weights, the optimizer state, the BatchNorm statistics and the EMA
+                # model. Skip the step instead. The scheduler still steps to keep the
+                # schedule aligned.
+                if (
+                    skip_nonfinite_steps
+                    and gradient_norm is not None
+                    and not torch.isfinite(gradient_norm)
+                ):
                     num_skipped_steps += 1
+                    for buffer, saved in zip(batch_norm_buffers, batch_norm_snapshot):
+                        buffer.copy_(saved)
                     logger.warning(
                         f"Skipping step {step} because the gradient norm is "
                         f"{float(gradient_norm)}. Skipped {num_skipped_steps} "
