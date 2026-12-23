@@ -34,7 +34,7 @@ MODEL_NAMES = [
     "dinov2/vits14-noreg-ltdetr-coco",
 ]
 
-PRECISIONS: list[Literal["fp32", "fp16"]] = ["fp32", "fp16"]
+PRECISIONS: list[Literal["32-true", "16-true"]] = ["32-true", "16-true"]
 
 
 def parse_args() -> argparse.Namespace:
