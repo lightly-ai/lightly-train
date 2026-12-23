@@ -8,13 +8,15 @@
 from __future__ import annotations
 
 import math
+from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Union
 
 from pydantic import ConfigDict, Field, field_validator
 from rich.console import Console
 from rich.markdown import Markdown
-from typing_extensions import Annotated
+from torch import Tensor
+from typing_extensions import Annotated, TypedDict
 
 from lightly_train._commands import data_helpers
 from lightly_train._configs.config import PydanticConfig
@@ -24,41 +26,38 @@ from lightly_train._data.coco_object_detection_dataset import (
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
+from lightly_train._metrics.detection.task_metric import ObjectDetectionTaskMetricArgs
 from lightly_train._pre_post_processing.object_detection import (
-    ObjectDetectionMetadata,
     ObjectDetectionSAHIConfig,
 )
 from lightly_train._task_models.task_model import TaskModel
-from lightly_train.types import ObjectDetectionBatch, PathLike
+from lightly_train.types import PathLike
 
 
-class BenchmarkObjectDetectionBatch(ObjectDetectionBatch):
-    """An object detection batch that carries its own preprocessing metadata.
-
-    The benchmark dataloader runs the model's own ``ObjectDetectionPreprocessor`` in
-    its collate function, so the metadata describing what was done to each image
-    already exists by the time the batch is assembled. Carrying it lets the backends
-    hand it straight to the postprocessor instead of re-deriving it, and is what makes
-    tiling work at all: with SAHI an image occupies several rows of ``image``, and only
-    the metadata says how many.
+class BenchmarkObjectDetectionBatch(TypedDict):
+    """Decoded benchmark batch. Images are not preprocessed yet.
 
     Attributes:
-        metadata: One entry per image, in the same order as the other fields.
+        image_path: Path of each image.
+        image: ``(C, H, W)`` uint8 tensor per image, in its original size.
+        bboxes: Normalized ``cxcywh`` ground truth boxes per image.
+        classes: Internal ground truth class ids per image.
+        original_size: ``(width, height)`` per image.
     """
 
-    metadata: list[ObjectDetectionMetadata]
+    image_path: list[str]
+    image: list[Tensor]
+    bboxes: list[Tensor]
+    classes: list[Tensor]
+    original_size: list[tuple[int, int]]
 
 
 class BenchmarkSAHIArgs(PydanticConfig):
-    """Tiling (SAHI) settings for the benchmark.
+    """SAHI settings. Defaults match ``predict_sahi()``."""
 
-    The defaults match ``predict_sahi()`` so that a tiled benchmark measures the same
-    pipeline a user gets from the model.
-    """
-
-    overlap: float = 0.2
-    nms_iou_threshold: float = 0.3
-    global_local_iou_threshold: float = 0.1
+    overlap: float = Field(default=0.2, ge=0.0, lt=1.0)
+    nms_iou_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
+    global_local_iou_threshold: float = Field(default=0.1, ge=0.0, le=1.0)
 
     def to_sahi_config(self) -> ObjectDetectionSAHIConfig:
         """Return the config the preprocessor consumes."""
@@ -100,10 +99,17 @@ class MpsDeviceInfo(PydanticConfig):
 
 DeviceInfo = Union[CpuDeviceInfo, CudaDeviceInfo, MpsDeviceInfo]
 
-# How the forward pass is timed:
-# - cuda_event: GPU time on the current CUDA stream, without CPU launch overhead.
-# - wall_clock: host time between device syncs.
-TimingMethod = Literal["cuda_event", "wall_clock"]
+
+class TimingMethod(str, Enum):
+    """How the forward pass is timed.
+
+    - ``CUDA_EVENT``: GPU time between two CUDA events on the backend's stream. Includes
+      GPU idle time while the CPU launches kernels. Excludes device synchronization.
+    - ``WALL_CLOCK``: host time between two device synchronizations.
+    """
+
+    CUDA_EVENT = "cuda_event"
+    WALL_CLOCK = "wall_clock"
 
 
 class DescriptiveStatistics(PydanticConfig):
@@ -149,6 +155,9 @@ class BenchmarkResult(PydanticConfig):
     warmup_steps: int
     steps: int | None
     sahi_args: BenchmarkSAHIArgs | None = None
+    metric_args: ObjectDetectionTaskMetricArgs = Field(
+        default_factory=ObjectDetectionTaskMetricArgs
+    )
     metric_values: dict[str, float]
     timing: BenchmarkTimingResult
 
@@ -243,7 +252,10 @@ class BenchmarkResult(PydanticConfig):
             lines.append("| --- | ---: |")
             sorted_classes = sorted(classwise.items(), key=lambda x: x[1], reverse=True)
             for key, value in sorted_classes:
-                class_name = key.split("/", 1)[1].removeprefix("map_")
+                class_name = key.split("/", 1)[1]
+                # str.removeprefix requires Python>=3.9.
+                if class_name.startswith("map_"):
+                    class_name = class_name[len("map_") :]
                 lines.append(f"| {class_name} | {value:.4f} |")
             lines.append("")
 
@@ -277,7 +289,7 @@ class BenchmarkResult(PydanticConfig):
         lines.append("")
         lines.append(f"**Total time**: {self.timing.total_s:.2f}s")
         lines.append("")
-        lines.append(f"**Timing method**: {self.timing.method}")
+        lines.append(f"**Timing method**: {self.timing.method.value}")
         lines.append("")
 
         # Footer.
@@ -297,7 +309,9 @@ class TorchBackendArgs(PydanticConfig):
 
     format: Literal["torch"] = "torch"
     compile: bool = False
-    precision: Literal["fp32", "fp16-mixed", "bf16-mixed"] = "fp32"
+    precision: Literal["32-true", "16-true", "bf16-true", "16-mixed", "bf16-mixed"] = (
+        "32-true"
+    )
 
 
 class ONNXBackendArgs(PydanticConfig):
@@ -305,7 +319,7 @@ class ONNXBackendArgs(PydanticConfig):
 
     format: Literal["onnx"] = "onnx"
     provider: Literal["cpu", "cuda", "tensorrt"] = "cpu"
-    precision: Literal["fp32", "fp16"] = "fp32"
+    precision: Literal["32-true", "16-true"] = "32-true"
     export_args: dict[str, Any] | None = None
 
 
@@ -313,7 +327,7 @@ class TensorRTBackendArgs(PydanticConfig):
     """Backend arguments for TensorRT inference."""
 
     format: Literal["tensorrt"] = "tensorrt"
-    precision: Literal["fp32", "fp16"] = "fp32"
+    precision: Literal["32-true", "16-true"] = "32-true"
     export_args: dict[str, Any] | None = None
 
 
@@ -340,15 +354,16 @@ class BenchmarkObjectDetectionConfig(PydanticConfig):
         Field(discriminator="format"),
     ]
     sahi_args: BenchmarkSAHIArgs | None = None
+    metric_args: ObjectDetectionTaskMetricArgs = Field(
+        default_factory=ObjectDetectionTaskMetricArgs
+    )
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @field_validator("data", mode="before")
     @classmethod
     def _prepare_data(cls, v: Any) -> Any:
-        # Load the data config from a YAML file if a path is given, then default the
-        # format to "yolo" if none is specified. This mirrors the behavior of
-        # train_object_detection so that the data config is consistent across both.
+        # Same as train_object_detection.
         v = data_helpers.load_data_yaml_if_path(v, cls.model_fields["data"].annotation)
         v = data_helpers.set_default_data_format(v, default="yolo")
         return v

@@ -10,17 +10,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
+from pytest_mock import MockerFixture
 from torch import Tensor, nn
 
 from lightly_train._commands import benchmark_backends
 from lightly_train._commands.benchmark_backends import (
-    ObjectDetectionPipeline,
+    ONNXBackend,
+    TensorRTBackend,
     TorchBackend,
 )
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
+    TimingMethod,
     TorchBackendArgs,
 )
 from lightly_train._pre_post_processing.object_detection import (
@@ -29,6 +33,7 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPostprocessor,
     ObjectDetectionPrediction,
     ObjectDetectionPreprocessor,
+    ObjectDetectionSAHIConfig,
 )
 from lightly_train._task_models.task_model import TaskModel
 
@@ -37,6 +42,7 @@ class _RecordingPostprocessor(ObjectDetectionPostprocessor):
     def __init__(self) -> None:
         super().__init__(num_top_queries=1, internal_class_to_class=torch.tensor([0]))
         self.raw_inputs: list[ObjectDetectionBatchOutput] = []
+        self.metadata: list[Sequence[ObjectDetectionMetadata]] = []
 
     def postprocess(  # type: ignore[override]
         self,
@@ -45,17 +51,23 @@ class _RecordingPostprocessor(ObjectDetectionPostprocessor):
         threshold: float,
     ) -> list[ObjectDetectionPrediction]:
         self.raw_inputs.append(raw)
+        self.metadata.append(metadata)
         return []
 
 
 class _FakeModel(TaskModel):
-    def __init__(self) -> None:
+    def __init__(self, output_dtype: torch.dtype = torch.float32) -> None:
         super().__init__(init_args={"self": self, "__class__": type(self)})
         self.norm = nn.BatchNorm1d(1)
+        self.output_dtype = output_dtype
+        self.input_dtypes: list[torch.dtype] = []
 
     def forward(self, images: Tensor) -> Any:
+        self.input_dtypes.append(images.dtype)
+        num_rows = images.shape[0]
         return ObjectDetectionBatchOutput(
-            logits=torch.zeros(images.shape[0], 1, 1), boxes=torch.zeros(1, 1, 4)
+            logits=torch.zeros(num_rows, 1, 1, dtype=self.output_dtype),
+            boxes=torch.zeros(num_rows, 1, 4, dtype=self.output_dtype),
         )
 
 
@@ -65,50 +77,81 @@ def _preprocessor() -> ObjectDetectionPreprocessor:
     )
 
 
-class TestObjectDetectionPipeline:
-    def test_postprocess__decodes_in_fp32(self) -> None:
-        postprocessor = _RecordingPostprocessor()
-        pipeline = ObjectDetectionPipeline(
-            preprocessor=_preprocessor(),
-            postprocessor=postprocessor,
-            device=torch.device("cpu"),
-        )
-
-        pipeline.postprocess(
-            ObjectDetectionBatchOutput(
-                logits=torch.zeros(1, 2, 3, dtype=torch.bfloat16),
-                boxes=torch.zeros(1, 2, 4, dtype=torch.float16),
-            ),
-            metadata=[ObjectDetectionMetadata(orig_h=8, orig_w=8)],
-        )
-
-        (raw,) = postprocessor.raw_inputs
-        assert raw.logits.dtype == torch.float32
-        assert raw.boxes.dtype == torch.float32
-
-
 def _torch_backend(
-    model: TaskModel, device: str = "cpu", compile: bool = False
+    model: TaskModel,
+    device: str = "cpu",
+    compile: bool = False,
+    precision: Any = "32-true",
+    sahi_config: ObjectDetectionSAHIConfig | None = None,
 ) -> TorchBackend:
     return TorchBackend(
         model=model,
-        backend_args=TorchBackendArgs(compile=compile),
+        backend_args=TorchBackendArgs(compile=compile, precision=precision),
         device=torch.device(device),
         preprocessor=_preprocessor(),
         postprocessor=_RecordingPostprocessor(),
+        sahi_config=sahi_config,
     )
 
 
-def _batch() -> BenchmarkObjectDetectionBatch:
-    return {  # type: ignore[typeddict-item]
-        "image": torch.zeros(1, 3, 8, 8),
-        "metadata": [ObjectDetectionMetadata(orig_h=8, orig_w=8)],
+def _batch(*sizes: tuple[int, int]) -> BenchmarkObjectDetectionBatch:
+    sizes = sizes or ((8, 8),)
+    return {
+        "image_path": [f"{i}.png" for i in range(len(sizes))],
+        "image": [torch.zeros(3, h, w, dtype=torch.uint8) for h, w in sizes],
+        "bboxes": [torch.zeros(0, 4) for _ in sizes],
+        "classes": [torch.zeros(0, dtype=torch.long) for _ in sizes],
+        "original_size": [(w, h) for h, w in sizes],
     }
+
+
+def _postprocessor(backend: Any) -> _RecordingPostprocessor:
+    return backend.postprocessor  # type: ignore[no-any-return]
 
 
 class TestObjectDetectionBackend:
     def test_timing_method__cpu(self) -> None:
-        assert _torch_backend(_FakeModel()).timing_method == "wall_clock"
+        assert _torch_backend(_FakeModel()).timing_method == TimingMethod.WALL_CLOCK
+
+    def test_run_batch__preprocesses_images(self) -> None:
+        model = _FakeModel()
+        backend = _torch_backend(model)
+
+        backend.run_batch(_batch((8, 8), (16, 12)))
+
+        assert model.input_dtypes == [torch.float32]
+        (raw,) = _postprocessor(backend).raw_inputs
+        assert raw.logits.shape[0] == 2
+        (metadata,) = _postprocessor(backend).metadata
+        assert metadata == [
+            ObjectDetectionMetadata(orig_h=8, orig_w=8),
+            ObjectDetectionMetadata(orig_h=16, orig_w=12),
+        ]
+
+    def test_run_batch__sahi(self) -> None:
+        backend = _torch_backend(
+            _FakeModel(),
+            sahi_config=ObjectDetectionSAHIConfig(
+                overlap=0.2, nms_iou_threshold=0.3, global_local_iou_threshold=0.1
+            ),
+        )
+
+        backend.run_batch(_batch((16, 16), (16, 16)))
+
+        (raw,) = _postprocessor(backend).raw_inputs
+        (metadata,) = _postprocessor(backend).metadata
+        assert all(item.tiling is not None for item in metadata)
+        assert raw.logits.shape[0] == sum(item.num_rows for item in metadata)
+        assert raw.logits.shape[0] > 2
+
+    def test_run_batch__decodes_in_fp32(self) -> None:
+        backend = _torch_backend(_FakeModel(output_dtype=torch.bfloat16))
+
+        backend.run_batch(_batch())
+
+        (raw,) = _postprocessor(backend).raw_inputs
+        assert raw.logits.dtype == torch.float32
+        assert raw.boxes.dtype == torch.float32
 
     def test_run_batch__syncs_around_forward(
         self, monkeypatch: pytest.MonkeyPatch
@@ -131,27 +174,30 @@ class TestObjectDetectionBackend:
 
         assert calls == ["sync", "forward", "sync"]
 
+    def test_call(self, mocker: MockerFixture) -> None:
+        backend = _torch_backend(_FakeModel())
+        forward = mocker.spy(backend, "forward")
+        images = torch.zeros(1, 3, 8, 8)
+
+        backend(images)
+
+        forward.assert_called_once_with(images)
+
     @pytest.mark.gpu
     def test_run_batch__cuda_event(self) -> None:
         backend = _torch_backend(_FakeModel(), device="cuda")
 
-        _, time_predict = backend.run_batch(_batch())
+        _, time_forward = backend.run_batch(_batch())
 
-        assert backend.timing_method == "cuda_event"
-        assert time_predict > 0
+        assert backend.timing_method == TimingMethod.CUDA_EVENT
+        assert time_forward > 0
 
 
 class TestTorchBackend:
     def test_init__sets_eval_mode(self) -> None:
         model = _FakeModel().train()
 
-        TorchBackend(
-            model=model,
-            backend_args=TorchBackendArgs(),
-            device=torch.device("cpu"),
-            preprocessor=_preprocessor(),
-            postprocessor=_RecordingPostprocessor(),
-        )
+        _torch_backend(model)
 
         assert not model.training
         assert not model.norm.training
@@ -159,6 +205,66 @@ class TestTorchBackend:
     def test_init__compile(self) -> None:
         model = _FakeModel()
 
-        _torch_backend(model, compile=True)
+        backend = _torch_backend(model, compile=True)
 
-        assert "forward" in vars(model)
+        assert backend.model is not model
+
+    def test_run_batch__true_precision(self) -> None:
+        model = _FakeModel()
+        backend = _torch_backend(model, precision="bf16-true")
+
+        backend.run_batch(_batch())
+
+        assert model.norm.weight.dtype == torch.bfloat16
+        assert model.input_dtypes == [torch.bfloat16]
+
+
+class TestONNXBackend:
+    def test_forward__cpu(self) -> None:
+        class _Session:
+            def run(self, output_names: list[str], input_feed: dict[str, Any]) -> Any:
+                (images,) = input_feed.values()
+                num_rows = images.shape[0]
+                return [
+                    np.zeros((num_rows, 1, 1), dtype=np.float32),
+                    np.ones((num_rows, 1, 4), dtype=np.float32),
+                ]
+
+        backend = object.__new__(ONNXBackend)
+        backend._stream = None
+        backend.session = _Session()
+        backend.input_name = "images"
+        backend.output_names = ["logits", "boxes"]
+
+        raw = backend(torch.zeros(2, 3, 8, 8))
+
+        assert raw.logits.shape == (2, 1, 1)
+        assert torch.equal(raw.boxes, torch.ones(2, 1, 4))
+
+
+class TestTensorRTBackend:
+    def _backend(self, mocker: MockerFixture) -> TensorRTBackend:
+        backend = object.__new__(TensorRTBackend)
+        backend.context = mocker.MagicMock()
+        backend.input_name = "images"
+        backend.input_shape = [-1, 3, 8, 8]
+        backend.max_batchsize = 4
+        backend.output_names = []
+        backend.output_buffers = {}
+        backend.device = torch.device("cpu")
+        return backend
+
+    def test_setup_forward__too_many_rows(self, mocker: MockerFixture) -> None:
+        backend = self._backend(mocker)
+        backend.context.set_input_shape.return_value = False
+
+        with pytest.raises(ValueError, match="at most 4 input rows.*has 5"):
+            backend.setup_forward(torch.zeros(5, 3, 8, 8))
+
+    def test_forward__failure(self, mocker: MockerFixture) -> None:
+        backend = self._backend(mocker)
+        backend.context.execute_async_v3.return_value = False
+        mocker.patch("torch.cuda.current_stream")
+
+        with pytest.raises(RuntimeError, match="TensorRT inference failed"):
+            backend(torch.zeros(1, 3, 8, 8))

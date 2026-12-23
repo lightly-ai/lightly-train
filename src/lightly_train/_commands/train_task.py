@@ -1452,9 +1452,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         )
         # TODO(Guarin, 07/25): Different batch_size/num_workers for validation?
         val_dataloader = helpers.get_val_dataloader(
-            fabric=fabric,
             dataset=val_dataset,
-            batch_size=config.batch_size,
+            batch_size=config.batch_size // fabric.world_size,
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )

@@ -695,16 +695,20 @@ def get_train_dataloader(
 
 
 def get_val_dataloader(
-    fabric: Fabric,
     dataset: TaskDataset,
     batch_size: int,
     num_workers: int,
     loader_args: dict[str, Any] | None = None,
 ) -> DataLoader[TaskDatasetItem]:
+    """Create the val dataloader.
+
+    Args:
+        batch_size: Batch size per device.
+    """
     timeout = Env.LIGHTLY_TRAIN_DATALOADER_TIMEOUT_SEC.value if num_workers > 0 else 0
     dataloader_kwargs: dict[str, Any] = dict(
         dataset=dataset,
-        batch_size=batch_size // fabric.world_size,
+        batch_size=batch_size,
         shuffle=False,
         num_workers=num_workers,
         drop_last=False,

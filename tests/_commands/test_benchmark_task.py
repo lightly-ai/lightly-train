@@ -49,12 +49,12 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPostprocessor,
     ObjectDetectionPrediction,
     ObjectDetectionPreprocessor,
-    ObjectDetectionSAHIConfig,
 )
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETRObjectDetection,
 )
 from lightly_train._task_models.task_model import TaskModel
+from lightly_train.errors import ConfigValidationError
 
 from .. import helpers
 
@@ -149,12 +149,6 @@ class _FakeObjectDetectionModel(TaskModel):
         )
 
 
-def _preprocessor() -> ObjectDetectionPreprocessor:
-    return ObjectDetectionPreprocessor(
-        image_size=(64, 64), image_normalize=None, expected_input_channels=3
-    )
-
-
 class TestValDataloader:
     def test_loads_data(self, tmp_path: Path) -> None:
         data_dict = _create_coco_data_dict(tmp_path)
@@ -163,7 +157,6 @@ class TestValDataloader:
             data_args=data_args,
             batch_size=2,
             num_workers=0,
-            preprocessor=_preprocessor(),
         )
 
         batches = list(dataloader)
@@ -188,7 +181,6 @@ class TestValDataloader:
             data_args=data_args,
             batch_size=2,
             num_workers=0,
-            preprocessor=_preprocessor(),
         )
 
         batch = next(iter(dataloader))
@@ -221,59 +213,37 @@ class TestValDataloader:
             data_args=data_args,
             batch_size=2,
             num_workers=0,
-            preprocessor=_preprocessor(),
         )
 
         batch = next(iter(dataloader))
-        assert batch["image"].shape[0] == 2
+        assert len(batch["image"]) == 2
         assert len(batch["bboxes"]) == 2
         assert len(batch["classes"]) == 2
 
-    def test_carries_preprocessing_metadata(self, tmp_path: Path) -> None:
-        # The metadata the preprocessor records travels on the batch, so the backends
-        # can hand it to the postprocessor instead of re-deriving it.
+    def test_returns_decoded_images(self, tmp_path: Path) -> None:
         data_dict = _create_coco_data_dict(tmp_path)
         data_args = COCOObjectDetectionDataArgs.model_validate(data_dict)
         dataloader = _create_val_dataloader(
             data_args=data_args,
             batch_size=2,
             num_workers=0,
-            preprocessor=_preprocessor(),
         )
 
         batch = next(iter(dataloader))
-        assert batch["metadata"] == [
-            ObjectDetectionMetadata(orig_h=128, orig_w=128),
-            ObjectDetectionMetadata(orig_h=128, orig_w=128),
-        ]
-        # Without tiling each image occupies exactly one model input row.
-        assert all(item.num_rows == 1 for item in batch["metadata"])
-        assert batch["image"].shape[0] == 2
+        assert [image.shape for image in batch["image"]] == [(3, 128, 128)] * 2
+        assert all(image.dtype == torch.uint8 for image in batch["image"])
 
-    def test_sahi_tiles_images(self, tmp_path: Path) -> None:
-        # With tiling an image occupies one global row plus one row per tile, and only
-        # the metadata records how many.
+    def test_keeps_partial_last_batch(self, tmp_path: Path) -> None:
         data_dict = _create_coco_data_dict(tmp_path)
         data_args = COCOObjectDetectionDataArgs.model_validate(data_dict)
         dataloader = _create_val_dataloader(
             data_args=data_args,
-            batch_size=2,
+            batch_size=3,
             num_workers=0,
-            preprocessor=_preprocessor(),
-            sahi_config=ObjectDetectionSAHIConfig(
-                overlap=0.2, nms_iou_threshold=0.3, global_local_iou_threshold=0.1
-            ),
         )
 
-        batch = next(iter(dataloader))
-        assert len(batch["metadata"]) == 2
-        for item in batch["metadata"]:
-            assert item.tiling is not None
-            assert item.tiling.num_tiles > 0
-            assert item.num_rows == 1 + item.tiling.num_tiles
-        assert batch["image"].shape[0] == sum(
-            item.num_rows for item in batch["metadata"]
-        )
+        batches = list(dataloader)
+        assert [len(batch["image"]) for batch in batches] == [2]
 
 
 class TestBenchmarkObjectDetectionConfig:
@@ -413,10 +383,12 @@ class TestGetModelClassToDataInternalClass:
 @pytest.mark.parametrize(
     "device, precision",
     [
-        ("cpu", "fp32"),
+        ("cpu", "32-true"),
+        ("cpu", "bf16-true"),
         ("cpu", "bf16-mixed"),
-        ("mps", "fp16-mixed"),
-        ("cuda", "fp16-mixed"),
+        ("mps", "16-mixed"),
+        ("mps", "16-true"),
+        ("cuda", "16-mixed"),
     ],
 )
 def test_resolve_device(device: str, precision: str) -> None:
@@ -428,10 +400,11 @@ def test_resolve_device(device: str, precision: str) -> None:
     assert resolved == torch.device(device)
 
 
-def test_resolve_device__fp16_mixed_on_cpu() -> None:
+@pytest.mark.parametrize("precision", ["16-true", "16-mixed"])
+def test_resolve_device__fp16_on_cpu(precision: Any) -> None:
     with pytest.raises(ValueError, match="requires a CUDA or MPS device"):
         _resolve_device(
-            device="cpu", backend_args=TorchBackendArgs(precision="fp16-mixed")
+            device="cpu", backend_args=TorchBackendArgs(precision=precision)
         )
 
 
@@ -445,7 +418,7 @@ def test_resolve_device__auto_fp16_mixed(mocker: MockerFixture) -> None:
     mocker.patch("torch.backends.mps.is_available", return_value=True)
 
     resolved = _resolve_device(
-        device=None, backend_args=TorchBackendArgs(precision="fp16-mixed")
+        device=None, backend_args=TorchBackendArgs(precision="16-mixed")
     )
 
     assert resolved == torch.device("mps")
@@ -457,7 +430,7 @@ def test_resolve_device__auto_fp16_mixed_unavailable(mocker: MockerFixture) -> N
 
     with pytest.raises(ValueError, match="No supported device is available"):
         _resolve_device(
-            device=None, backend_args=TorchBackendArgs(precision="fp16-mixed")
+            device=None, backend_args=TorchBackendArgs(precision="16-mixed")
         )
 
 
@@ -508,8 +481,6 @@ class TestBenchmarkObjectDetectionE2E:
         assert "val_metric/map" in result.metric_values
         assert isinstance(result.metric_values["val_metric/map"], float)
         assert result.sahi_args is None
-        # The metadata the backend hands to the postprocessor is the one the
-        # preprocessor recorded in the dataloader, not a re-derived copy.
         assert model.postprocessor.last_metadata == [
             ObjectDetectionMetadata(orig_h=128, orig_w=128),
             ObjectDetectionMetadata(orig_h=128, orig_w=128),
@@ -711,133 +682,200 @@ class TestBenchmarkObjectDetectionE2E:
         summary = (tmp_path / "out" / "benchmark_summary.md").read_text()
         assert "**SAHI**: overlap 0.2" in summary
 
-    def test_benchmark_accessible_from_lightly_train(self) -> None:
-        assert hasattr(lightly_train, "benchmark_object_detection")
+    def test_benchmark_with_partial_last_batch(self, tmp_path: Path) -> None:
+        helpers.create_coco_object_detection_dataset(
+            tmp_path / "dataset",
+            num_files=3,
+            annotations_per_image=[
+                [{"category_id": 0, "bbox": [10, 10, 30, 40]}],
+                [{"category_id": 0, "bbox": [10, 10, 30, 40]}],
+                [{"category_id": 0, "bbox": [10, 10, 30, 40]}],
+            ],
+        )
+        data_dict = {
+            "format": "coco",
+            "train": {
+                "annotations": str(tmp_path / "dataset" / "train.json"),
+                "images": "train",
+            },
+            "val": {
+                "annotations": str(tmp_path / "dataset" / "val.json"),
+                "images": "val",
+            },
+        }
+        model = _FakeObjectDetectionModel()
 
+        result = benchmark_object_detection(
+            out=str(tmp_path / "out"),
+            dataset_name="test-coco",
+            data=data_dict,
+            model=model,
+            batch_size=2,
+            overwrite=True,
+        )
 
-class TestSAHIBackendValidation:
-    """SAHI needs a dynamic batch dimension: tiling makes the row count vary."""
+        # All images are evaluated, only the full batch is timed.
+        assert result.num_images == 3
+        assert len(result.timing.batch_times_s) == 1
+        assert model.postprocessor.last_metadata is not None
+        assert len(model.postprocessor.last_metadata) == 1
 
-    def _benchmark(self, tmp_path: Path, backend_args: Any) -> BenchmarkResult:
-        return benchmark_object_detection(
+    def test_benchmark_with_batch_size_above_dataset_size(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="Not enough images"):
+            benchmark_object_detection(
+                out=str(tmp_path / "out"),
+                dataset_name="test-coco",
+                data=_create_coco_data_dict(tmp_path),
+                model=_FakeObjectDetectionModel(),
+                batch_size=3,
+                overwrite=True,
+            )
+
+    def test_benchmark_with_classwise_metrics(self, tmp_path: Path) -> None:
+        result = benchmark_object_detection(
             out=str(tmp_path / "out"),
             dataset_name="test-coco",
             data=_create_coco_data_dict(tmp_path),
             model=_FakeObjectDetectionModel(),
             batch_size=2,
-            sahi_args={},
-            backend_args=backend_args,
+            metric_args={"classwise": True},
             overwrite=True,
         )
 
-    def test_onnx_static_batch_size_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="dynamic batch dimension"):
-            self._benchmark(
-                tmp_path,
-                ONNXBackendArgs(export_args={"dynamic_batch_size": False}),
+        assert result.metric_args.classwise
+        assert any(
+            key.startswith("val_metric_classwise/") for key in result.metric_values
+        )
+        summary = (tmp_path / "out" / "benchmark_summary.md").read_text()
+        assert "Per-Class mAP" in summary
+
+    def test_benchmark_with_invalid_sahi_overlap(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigValidationError, match="sahi_args.overlap"):
+            benchmark_object_detection(
+                out=str(tmp_path / "out"),
+                dataset_name="test-coco",
+                data=_create_coco_data_dict(tmp_path),
+                model=_FakeObjectDetectionModel(),
+                batch_size=2,
+                sahi_args={"overlap": 1.0},
+                overwrite=True,
             )
 
-    def test_tensorrt_static_batch_size_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="dynamic batch dimension"):
-            self._benchmark(
-                tmp_path,
-                TensorRTBackendArgs(
-                    export_args={"onnx_args": {"dynamic_batch_size": False}}
-                ),
+    def test_benchmark_accessible_from_lightly_train(self) -> None:
+        assert hasattr(lightly_train, "benchmark_object_detection")
+
+
+def _benchmark_with_sahi(tmp_path: Path, backend_args: Any) -> BenchmarkResult:
+    return benchmark_object_detection(
+        out=str(tmp_path / "out"),
+        dataset_name="test-coco",
+        data=_create_coco_data_dict(tmp_path),
+        model=_FakeObjectDetectionModel(),
+        batch_size=2,
+        sahi_args={},
+        backend_args=backend_args,
+        overwrite=True,
+    )
+
+
+def test__validate_sahi_backend__onnx_static_batch_size(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="dynamic batch dimension"):
+        _benchmark_with_sahi(
+            tmp_path, ONNXBackendArgs(export_args={"dynamic_batch_size": False})
+        )
+
+
+def test__validate_sahi_backend__tensorrt_static_batch_size(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="dynamic batch dimension"):
+        _benchmark_with_sahi(
+            tmp_path,
+            TensorRTBackendArgs(
+                export_args={"onnx_args": {"dynamic_batch_size": False}}
+            ),
+        )
+
+
+def test__validate_sahi_backend__tensorrt_without_max_batchsize(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="max_batchsize"):
+        _benchmark_with_sahi(tmp_path, TensorRTBackendArgs())
+
+
+def _ltdetr_model() -> LTDETRObjectDetection:
+    return LTDETRObjectDetection(
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        classes={0: "class_0", 1: "class_1"},
+        image_size=(256, 256),
+        load_weights=False,
+    )
+
+
+def test__create_val_dataloader__matches_predict(tmp_path: Path) -> None:
+    data_args = COCOObjectDetectionDataArgs.model_validate(
+        _create_coco_data_dict(tmp_path)
+    )
+    model = _ltdetr_model()
+    dataloader = _create_val_dataloader(
+        data_args=data_args, batch_size=1, num_workers=0
+    )
+    backend = TorchBackend(
+        model=model,
+        backend_args=TorchBackendArgs(),
+        device=torch.device("cpu"),
+        preprocessor=model.preprocessor,
+        postprocessor=model.postprocessor,
+        threshold=0.0,
+    )
+
+    num_compared = 0
+    with torch.no_grad():
+        for batch in dataloader:
+            predictions, _ = backend.run_batch(batch=batch)
+            expected = model.predict(batch["image_path"][0], threshold=0.0)
+
+            torch.testing.assert_close(predictions[0].bboxes, expected.bboxes)
+            torch.testing.assert_close(predictions[0].scores, expected.scores)
+            torch.testing.assert_close(predictions[0].labels, expected.labels)
+            num_compared += 1
+
+    assert num_compared > 0
+
+
+def test__create_val_dataloader__sahi_matches_predict_sahi(tmp_path: Path) -> None:
+    sahi_args = BenchmarkSAHIArgs()
+    data_args = COCOObjectDetectionDataArgs.model_validate(
+        _create_coco_data_dict(tmp_path)
+    )
+    model = _ltdetr_model()
+    dataloader = _create_val_dataloader(
+        data_args=data_args, batch_size=1, num_workers=0
+    )
+    backend = TorchBackend(
+        model=model,
+        backend_args=TorchBackendArgs(),
+        device=torch.device("cpu"),
+        preprocessor=model.preprocessor,
+        postprocessor=model.postprocessor,
+        threshold=0.5,
+        sahi_config=sahi_args.to_sahi_config(),
+    )
+
+    num_compared = 0
+    with torch.no_grad():
+        for batch in dataloader:
+            predictions, _ = backend.run_batch(batch=batch)
+            expected = model.predict_sahi(
+                batch["image_path"][0],
+                threshold=0.5,
+                overlap=sahi_args.overlap,
+                nms_iou_threshold=sahi_args.nms_iou_threshold,
+                global_local_iou_threshold=sahi_args.global_local_iou_threshold,
             )
 
-    def test_tensorrt_without_max_batchsize_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="max_batchsize"):
-            self._benchmark(tmp_path, TensorRTBackendArgs())
+            torch.testing.assert_close(predictions[0].bboxes, expected.bboxes)
+            torch.testing.assert_close(predictions[0].scores, expected.scores)
+            torch.testing.assert_close(predictions[0].labels, expected.labels)
+            num_compared += 1
 
-
-class TestPrePostProcessingMatchesPredict:
-    """The benchmark must measure the pipeline that runs at deployment.
-
-    That is the point of routing it through the model's own preprocessor *and*
-    postprocessor: its per-image predictions have to be identical to what the model's
-    own predict methods return for the same images.
-    """
-
-    @staticmethod
-    def _model() -> LTDETRObjectDetection:
-        return LTDETRObjectDetection(
-            model_name="dinov3/vitt16-notpretrained-ltdetr",
-            classes={0: "class_0", 1: "class_1"},
-            image_size=(256, 256),
-            load_weights=False,
-        )
-
-    def test_benchmark_predictions_match_predict(self, tmp_path: Path) -> None:
-        data_dict = _create_coco_data_dict(tmp_path)
-        data_args = COCOObjectDetectionDataArgs.model_validate(data_dict)
-        model = self._model()
-        dataloader = _create_val_dataloader(
-            data_args=data_args,
-            batch_size=1,
-            num_workers=0,
-            preprocessor=model.preprocessor,
-        )
-        backend = TorchBackend(
-            model=model,
-            backend_args=TorchBackendArgs(),
-            device=torch.device("cpu"),
-            preprocessor=model.preprocessor,
-            postprocessor=model.postprocessor,
-            threshold=0.0,
-        )
-
-        num_compared = 0
-        with torch.no_grad():
-            for batch in dataloader:
-                predictions, _ = backend.run_batch(batch=batch)
-                expected = model.predict(batch["image_path"][0], threshold=0.0)
-
-                torch.testing.assert_close(predictions[0].bboxes, expected.bboxes)
-                torch.testing.assert_close(predictions[0].scores, expected.scores)
-                torch.testing.assert_close(predictions[0].labels, expected.labels)
-                num_compared += 1
-
-        assert num_compared > 0
-
-    def test_benchmark_sahi_predictions_match_predict_sahi(
-        self, tmp_path: Path
-    ) -> None:
-        sahi_args = BenchmarkSAHIArgs()
-        data_dict = _create_coco_data_dict(tmp_path)
-        data_args = COCOObjectDetectionDataArgs.model_validate(data_dict)
-        model = self._model()
-        dataloader = _create_val_dataloader(
-            data_args=data_args,
-            batch_size=1,
-            num_workers=0,
-            preprocessor=model.preprocessor,
-            sahi_config=sahi_args.to_sahi_config(),
-        )
-        backend = TorchBackend(
-            model=model,
-            backend_args=TorchBackendArgs(),
-            device=torch.device("cpu"),
-            preprocessor=model.preprocessor,
-            postprocessor=model.postprocessor,
-            threshold=0.5,
-        )
-
-        num_compared = 0
-        with torch.no_grad():
-            for batch in dataloader:
-                predictions, _ = backend.run_batch(batch=batch)
-                expected = model.predict_sahi(
-                    batch["image_path"][0],
-                    threshold=0.5,
-                    overlap=sahi_args.overlap,
-                    nms_iou_threshold=sahi_args.nms_iou_threshold,
-                    global_local_iou_threshold=sahi_args.global_local_iou_threshold,
-                )
-
-                torch.testing.assert_close(predictions[0].bboxes, expected.bboxes)
-                torch.testing.assert_close(predictions[0].scores, expected.scores)
-                torch.testing.assert_close(predictions[0].labels, expected.labels)
-                num_compared += 1
-
-        assert num_compared > 0
+    assert num_compared > 0

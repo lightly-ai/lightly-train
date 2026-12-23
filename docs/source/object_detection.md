@@ -895,7 +895,7 @@ device info, performance metrics, and a throughput & latency table, for example:
 
 ## Run Config
 - Model: out/my_experiment/exported_models/exported_best.pt
-- Backend: torch, fp32
+- Backend: torch, 32-true
 - Dataset: My Dataset (5000/5000 images)
 ...
 
@@ -924,10 +924,13 @@ full list):
 - `warmup_steps`: Number of warmup batches run before measuring. Warmup results are
   discarded. Recommended when benchmarking GPU backends. Default `0`.
 - `steps`: Maximum number of batches to process. `None` (default) processes the whole
-  validation split.
+  validation split. Metrics include every processed image, including a smaller last
+  batch.
 - `threshold`: Score threshold below which detections are discarded. Default `0.0`.
 - `sahi_args`: Benchmark tiled inference instead of plain inference. `None` (default)
   disables tiling. See [SAHI](object-detection-benchmark-sahi).
+- `metric_args`: Metric arguments, same as in `train_object_detection`. For example
+  `{"classwise": True}` adds per-class mAP to the report. Default `None`.
 - `num_workers`: Number of data loading workers. Default `"auto"`.
 - `device`: Device to run on, e.g. `"cpu"` or `"cuda"`. If `None` (default), the device
   is auto-detected based on the backend.
@@ -940,8 +943,9 @@ backends are supported via the `format` key:
 
 #### Torch (default)
 
-Runs inference with PyTorch. Supports `torch.compile` and mixed precision. Runs on CPU,
-CUDA, and MPS devices. `"fp16-mixed"` requires a CUDA or MPS device.
+Runs inference with PyTorch. Supports `torch.compile`, mixed precision (`"16-mixed"`,
+`"bf16-mixed"`), and pure half precision (`"16-true"`, `"bf16-true"`). Runs on CPU,
+CUDA, and MPS devices. `"16-true"` and `"16-mixed"` require a CUDA or MPS device.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -949,7 +953,8 @@ result = lightly_train.benchmark_object_detection(
     backend_args={
         "format": "torch",
         "compile": False,            # Set True to compile the model with torch.compile.
-        "precision": "fp32",         # One of "fp32", "fp16-mixed", "bf16-mixed".
+        "precision": "32-true",      # One of "32-true", "16-true", "bf16-true",
+                                     # "16-mixed", "bf16-mixed".
     },
     device="cuda",
 )
@@ -959,7 +964,8 @@ result = lightly_train.benchmark_object_detection(
 
 Runs inference through ONNX Runtime. The model is exported to ONNX internally (see
 [Exporting a Checkpoint to ONNX](object-detection-onnx)). Choose the execution provider
-with `provider`.
+with `provider`. With the `"cuda"` and `"tensorrt"` providers, inputs and outputs stay
+on the GPU.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -967,7 +973,7 @@ result = lightly_train.benchmark_object_detection(
     backend_args={
         "format": "onnx",
         "provider": "cuda",          # One of "cpu", "cuda", "tensorrt".
-        "precision": "fp16",         # One of "fp32", "fp16".
+        "precision": "16-true",      # One of "32-true", "16-true".
         # "export_args": {...},      # Optional, forwarded to model.export_onnx().
     },
     device="cuda",
@@ -984,7 +990,7 @@ result = lightly_train.benchmark_object_detection(
     ...,
     backend_args={
         "format": "tensorrt",
-        "precision": "fp16",         # One of "fp32", "fp16".
+        "precision": "16-true",      # One of "32-true", "16-true".
         # "export_args": {...},      # Optional, forwarded to model.export_tensorrt().
     },
     device="cuda",
@@ -996,13 +1002,13 @@ installed (see the export sections above).
 
 ### Timing
 
-Only the forward pass is timed. Preprocessing and postprocessing are not included. The
-method is stored in `result.timing.method`:
+Only the forward pass is timed. Preprocessing and postprocessing are not included. Only
+full batches are timed. The method is stored in `result.timing.method`:
 
-- `"cuda_event"`: Torch and TensorRT backends on CUDA. Measures GPU time with CUDA
-  events. Does not include CPU overhead for launching the GPU work.
-- `"wall_clock"`: All other cases, including the ONNX backend. Measures the time between
-  two device synchronizations on the host.
+- `"cuda_event"`: All backends on CUDA. Measures GPU time between two CUDA events. GPU
+  idle time while the CPU launches work is included, device synchronization is not.
+- `"wall_clock"`: CPU and MPS. Measures the time between two device synchronizations on
+  the host.
 
 Only compare timings that use the same method.
 
@@ -1012,8 +1018,8 @@ Only compare timings that use the same method.
 
 Passing `sahi_args` benchmarks [Slicing Aided Hyper Inference](object-detection-sahi)
 instead of plain inference: every image is tiled and the tile predictions are merged
-back exactly the way `predict_sahi()` does, so the reported mAP and timings describe the
-tiled pipeline.
+back exactly the way {py:meth}`~.LTDETRObjectDetection.predict_sahi` does, so the
+reported mAP and timings describe the tiled pipeline.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -1027,16 +1033,22 @@ result = lightly_train.benchmark_object_detection(
 )
 ```
 
-The defaults match `predict_sahi()`, so `sahi_args={}` enables tiling with the same
-settings a user gets from the model.
+The defaults match {py:meth}`~.LTDETRObjectDetection.predict_sahi`, so `sahi_args={}`
+enables tiling with the same settings a user gets from the model.
 
-Two things to keep in mind:
+Things to keep in mind:
 
 - A non-zero `threshold` is strongly recommended. Merging tiles runs non-maximum
   suppression over the surviving detections of every tile, which is slow when nothing is
   filtered out first.
 - Latency is still reported per input image, but an image now costs one forward pass row
-  per tile plus one for the global view, so it is not comparable to an untiled run. The
-  ONNX and TensorRT backends need a dynamic export batch size because the number of
-  tiles depends on the image size; for TensorRT, also set
-  `export_args={"max_batchsize": ...}` high enough to cover the largest batch.
+  per tile plus one for the global view, so it is not comparable to an untiled run.
+- The ONNX and TensorRT backends need a dynamic export batch size because the number of
+  tiles depends on the image size.
+- The TensorRT backend requires `export_args={"max_batchsize": ...}`. It must cover the
+  largest batch: `batch_size * (1 + tiles per image)`. The benchmark raises an error if
+  `max_batchsize` is missing or too small. Set `opt_batchsize` to the typical number of
+  rows for best performance.
+- With images of different sizes, the number of rows changes between batches. New shapes
+  can trigger recompilation (`torch.compile`) or engine rebuilds (ONNX Runtime TensorRT
+  provider). Use enough `warmup_steps` to cover the different shapes.

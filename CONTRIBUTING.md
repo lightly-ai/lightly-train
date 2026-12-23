@@ -49,6 +49,9 @@ uv run --frozen pytest "tests/_task_models/ltdetr_object_detection/test_task_mod
 Public classes and functions come first in a module, private helpers (`_name`) go at the
 bottom.
 
+Call modules and other objects with a `forward` method as `obj(x)`, not
+`obj.forward(x)`.
+
 ### Running Checks and Tests
 
 Before committing code, make sure all tests and checks pass:
