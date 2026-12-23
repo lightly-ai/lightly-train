@@ -43,6 +43,7 @@ from lightly_train._data.coco_object_detection_dataset import (
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
+from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
@@ -731,6 +732,7 @@ class TestBenchmarkObjectDetectionE2E:
                 overwrite=True,
             )
 
+    @pytest.mark.requires(TORCHMETRICS_GEQ_1_5)
     def test_benchmark_with_classwise_metrics(self, tmp_path: Path) -> None:
         result = benchmark_object_detection(
             out=str(tmp_path / "out"),
