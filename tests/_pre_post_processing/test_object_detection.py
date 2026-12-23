@@ -258,6 +258,20 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(kept.bboxes, prediction.bboxes)
         torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.8]))
 
+    def test_apply_nms__suppressed_box_does_not_suppress(self) -> None:
+        # Box 0 suppresses box 1. Box 1 overlaps box 2 but box 0 does not, so box 2
+        # is kept.
+        prediction = _pred(
+            [1, 1, 1],
+            [[0, 0, 10, 10], [3, 0, 13, 10], [6, 0, 16, 10]],
+            [0.9, 0.8, 0.7],
+        )
+
+        kept = prediction.apply_nms(0.5)
+
+        torch.testing.assert_close(kept.bboxes, prediction.bboxes[[0, 2]])
+        torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.7]))
+
     def test_apply_nms__float16(self) -> None:
         # Half precision models return float16 predictions.
         prediction = ObjectDetectionPrediction(
