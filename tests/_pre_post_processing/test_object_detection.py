@@ -717,26 +717,27 @@ class TestObjectDetectionBatchPrediction:
         torch.testing.assert_close(merged.scores, torch.tensor([0.5]))
 
     def test_merge_tiles__clips_tile_boxes_to_image(self) -> None:
-        # The tile reaches past the bottom right corner of the 15x15 image. One box
-        # crosses the border, the other lies fully outside.
+        # The tile reaches past the bottom right corner of the 15x25 (HxW) image. One
+        # box crosses the border, the other lies fully below it. Height != width so
+        # that swapped image dimensions fail.
         batch_prediction = ObjectDetectionBatchPrediction(
             labels=torch.tensor([[0, 0], [1, 2]]),
             bboxes=torch.tensor(
                 [
                     [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
-                    [[0.0, 0.0, 10.0, 10.0], [6.0, 6.0, 9.0, 9.0]],
+                    [[0.0, 0.0, 20.0, 10.0], [6.0, 6.0, 9.0, 9.0]],
                 ]
             ),
             scores=torch.tensor([[0.01, 0.01], [0.9, 0.8]]),
         )
 
         merged = batch_prediction.merge_tiles(
-            _tiling(torch.tensor([[10, 10]])), image_size=(15, 15), threshold=0.1
+            _tiling(torch.tensor([[10, 10]])), image_size=(15, 25), threshold=0.1
         )
 
         torch.testing.assert_close(merged.labels, torch.tensor([1]))
         torch.testing.assert_close(
-            merged.bboxes, torch.tensor([[10.0, 10.0, 15.0, 15.0]])
+            merged.bboxes, torch.tensor([[10.0, 10.0, 25.0, 15.0]])
         )
 
     def test_merge_tiles__handles_everything_filtered_out(self) -> None:

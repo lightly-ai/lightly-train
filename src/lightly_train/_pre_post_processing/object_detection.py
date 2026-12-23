@@ -296,7 +296,7 @@ class ObjectDetectionTiling:
 
     Attributes:
         coordinates: Shape ``(num_tiles, 2)``. Top-left ``(x, y)`` of each tile.
-        tile_size: ``(height, width)`` each tile was resized to.
+        tile_size: ``(height, width)`` of each tile.
         nms_iou_threshold: IoU used in NMS of the tile predictions.
         global_local_iou_threshold:
             IoU above which a tile box is dropped if it matches a global box of the
