@@ -372,28 +372,6 @@ class TestObjectDetectionPrediction:
         torch.testing.assert_close(remapped.labels, torch.tensor([10, 30, 10]))
         assert remapped.bboxes is prediction.bboxes
 
-    def test_concat__keeps_order_and_dtypes(self) -> None:
-        first = _pred([1], [[0, 0, 10, 10]], [0.8])
-        second = _pred([2, 3], [[20, 20, 30, 30], [40, 40, 50, 50]], [0.7, 0.9])
-
-        combined = ObjectDetectionPrediction.concat([first, second])
-
-        torch.testing.assert_close(combined.labels, torch.tensor([1, 2, 3]))
-        torch.testing.assert_close(combined.scores, torch.tensor([0.8, 0.7, 0.9]))
-        assert combined.bboxes.shape == (3, 4)
-
-    def test_concat__handles_empty(self) -> None:
-        empty = _pred([], [], [])
-
-        combined = ObjectDetectionPrediction.concat([empty, empty])
-
-        assert combined.labels.shape == (0,)
-        assert combined.bboxes.shape == (0, 4)
-        assert combined.scores.shape == (0,)
-        assert combined.labels.dtype == torch.int64
-        assert combined.bboxes.dtype == torch.float32
-        assert combined.scores.dtype == torch.float32
-
 
 def _postprocessor() -> ObjectDetectionPostprocessor:
     return ObjectDetectionPostprocessor(

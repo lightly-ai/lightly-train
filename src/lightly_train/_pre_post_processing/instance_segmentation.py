@@ -7,13 +7,13 @@
 #
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import torch
 from torch import Tensor
 from typing_extensions import Self
 
+from lightly_train._pre_post_processing.tiling import same_label_overlaps
 from lightly_train._task_models.task_model_io import RowIndexableOutput
 
 
@@ -57,21 +57,9 @@ class InstanceSegmentationPrediction(RowIndexableOutput):
                 instance of the same label.
         """
         ious = _mask_iou(self.masks, other.masks)
-        # The same-label check must be applied before reducing over ``other``:
-        # reducing first (e.g. via the single max-IoU mask) would miss a same-label
-        # overlap that is not the strongest one.
-        same_label = self.labels[:, None] == other.labels[None, :]
-        overlaps_same_label = (same_label & (ious > iou_threshold)).any(dim=1)
-        return self[~overlaps_same_label]
-
-    @classmethod
-    def concat(cls, predictions: Sequence[InstanceSegmentationPrediction]) -> Self:
-        """Concatenate several single-image predictions into one, in the given order."""
-        return cls(
-            labels=torch.cat([prediction.labels for prediction in predictions], dim=0),
-            masks=torch.cat([prediction.masks for prediction in predictions], dim=0),
-            scores=torch.cat([prediction.scores for prediction in predictions], dim=0),
-        )
+        return self[
+            ~same_label_overlaps(self.labels, other.labels, ious, iou_threshold)
+        ]
 
 
 def combine_instance_segmentation_tiles(

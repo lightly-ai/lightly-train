@@ -27,7 +27,7 @@ from torchvision.transforms.v2 import functional as transforms_functional
 from typing_extensions import Self
 
 from lightly_train._data import file_helpers
-from lightly_train._pre_post_processing.tiling import tile_image
+from lightly_train._pre_post_processing.tiling import same_label_overlaps, tile_image
 from lightly_train._task_models.task_model_io import (
     BaseModelOutput,
     RowIndexableOutput,
@@ -143,12 +143,9 @@ class ObjectDetectionPrediction(RowIndexableOutput):
                 of the same label.
         """
         ious: Tensor = box_iou(self.bboxes, other.bboxes)
-        # The same-label check must be applied before reducing over ``other``:
-        # reducing first (e.g. via the single max-IoU box) would miss a same-label
-        # overlap that is not the strongest one.
-        same_label = self.labels[:, None] == other.labels[None, :]
-        overlaps_same_label = (same_label & (ious > iou_threshold)).any(dim=1)
-        return self[~overlaps_same_label]
+        return self[
+            ~same_label_overlaps(self.labels, other.labels, ious, iou_threshold)
+        ]
 
     def map_labels(self, mapping: Tensor) -> Self:
         """Return a prediction with each label replaced by ``mapping[label]``.
@@ -159,15 +156,6 @@ class ObjectDetectionPrediction(RowIndexableOutput):
         """
         return type(self)(
             labels=mapping[self.labels], bboxes=self.bboxes, scores=self.scores
-        )
-
-    @classmethod
-    def concat(cls, predictions: Sequence[ObjectDetectionPrediction]) -> Self:
-        """Concatenate predictions for the same image, keeping their order."""
-        return cls(
-            labels=torch.cat([prediction.labels for prediction in predictions], dim=0),
-            bboxes=torch.cat([prediction.bboxes for prediction in predictions], dim=0),
-            scores=torch.cat([prediction.scores for prediction in predictions], dim=0),
         )
 
 

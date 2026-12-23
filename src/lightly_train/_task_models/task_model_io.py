@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 from abc import ABC
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, List, Mapping, Union, cast, overload
 
@@ -303,6 +303,16 @@ class RowIndexableOutput(BaseModelOutput, ABC):
             for name in _field_names(type(self))
         }
         return type(self)(**values)
+
+    @classmethod
+    def concat(cls, outputs: Sequence[Self]) -> Self:
+        """Concatenate outputs along the row dimension, keeping their order."""
+        return cls(
+            **{
+                name: torch.cat([getattr(output, name) for output in outputs], dim=0)
+                for name in _field_names(cls)
+            }
+        )
 
     @overload
     def __getitem__(self, index: str) -> Tensor: ...

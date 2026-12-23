@@ -126,3 +126,42 @@ def test_tile_image__raises_for_invalid_padding_mode(
             tile_size=(16, 16),
             padding_mode="invalid",  # type: ignore[arg-type]
         )
+
+
+def test_same_label_overlaps() -> None:
+    labels = torch.tensor([0, 1, 1])
+    other_labels = torch.tensor([1, 0])
+    ious = torch.tensor(
+        [
+            [0.9, 0.2],  # only overlaps a different label
+            [0.6, 0.0],  # overlaps a same label
+            [0.4, 0.9],  # overlaps a different label most, same label below threshold
+        ]
+    )
+
+    overlaps = tiling.same_label_overlaps(labels, other_labels, ious, 0.5)
+
+    torch.testing.assert_close(overlaps, torch.tensor([False, True, False]))
+
+
+def test_same_label_overlaps__compares_labels_before_reducing() -> None:
+    # The strongest overlap has a different label, a weaker one has the same label.
+    overlaps = tiling.same_label_overlaps(
+        labels=torch.tensor([1]),
+        other_labels=torch.tensor([2, 1]),
+        ious=torch.tensor([[1.0, 0.6]]),
+        iou_threshold=0.5,
+    )
+
+    torch.testing.assert_close(overlaps, torch.tensor([True]))
+
+
+def test_same_label_overlaps__empty_other() -> None:
+    overlaps = tiling.same_label_overlaps(
+        labels=torch.tensor([0, 1]),
+        other_labels=torch.zeros(0, dtype=torch.int64),
+        ious=torch.zeros(2, 0),
+        iou_threshold=0.5,
+    )
+
+    torch.testing.assert_close(overlaps, torch.tensor([False, False]))
