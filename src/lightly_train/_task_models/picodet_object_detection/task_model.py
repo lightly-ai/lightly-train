@@ -7,7 +7,6 @@
 #
 from __future__ import annotations
 
-import contextlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
@@ -21,6 +20,7 @@ from torch import Tensor
 from torchvision.ops import box_convert
 from typing_extensions import Self
 
+from lightly_train import _torch_helpers
 from lightly_train._export import tensorrt_helpers
 from lightly_train._export.export_onnx import ONNXExportMixin
 from lightly_train._pre_post_processing.object_detection import (
@@ -361,7 +361,7 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             anchor points over all stride levels.
         """
         # Decode in fp32 under mixed precision, like the ONNX export precision policy.
-        with _autocast_disabled(cls_scores_list[0].device.type):
+        with _torch_helpers.autocast_disabled(cls_scores_list[0].device.type):
             return self._decode_o2o_outputs(
                 cls_scores_list=[t.float() for t in cls_scores_list],
                 bbox_preds_list=[t.float() for t in bbox_preds_list],
@@ -796,12 +796,3 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             strongly_typed=False,
             verbose=verbose,
         )
-
-
-def _autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:
-    # torch<2.5 raises for devices without autocast support (e.g. MPS) even if
-    # autocast is disabled. Autocast cannot be active on such devices.
-    try:
-        return torch.autocast(device_type=device_type, enabled=False)
-    except RuntimeError:
-        return contextlib.nullcontext()

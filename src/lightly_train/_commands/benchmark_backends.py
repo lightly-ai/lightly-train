@@ -7,7 +7,6 @@
 #
 from __future__ import annotations
 
-import contextlib
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -19,6 +18,7 @@ from torch import Tensor
 from torch.nn import Module
 from typing_extensions import override
 
+from lightly_train import _torch_helpers
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
     ONNXBackendArgs,
@@ -194,9 +194,8 @@ class TorchBackend(ObjectDetectionBackend):
 
     @override
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
-        # torch<2.5 raises for unsupported device types even if autocast is disabled.
         autocast = (
-            contextlib.nullcontext()
+            _torch_helpers.autocast_disabled(self.device.type)
             if self.autocast_dtype is None
             else torch.autocast(device_type=self.device.type, dtype=self.autocast_dtype)
         )

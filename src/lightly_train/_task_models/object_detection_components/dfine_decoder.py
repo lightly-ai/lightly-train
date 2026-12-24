@@ -526,7 +526,7 @@ class TransformerDecoder(nn.Module):
             # known overflow hotspot in RTDETR-style decoders, especially
             # with EMA weights that can drift into regions where the MLP
             # output exceeds fp16's ~65K range.
-            with torch.amp.autocast(device_type=output.device.type, enabled=False):
+            with _torch_helpers.autocast_disabled(output.device.type):
                 output_fp32 = output.float()
 
                 if i == 0:
@@ -558,7 +558,7 @@ class TransformerDecoder(nn.Module):
                 )
 
             if self.training or i == self.eval_idx:
-                with torch.amp.autocast(device_type=output.device.type, enabled=False):
+                with _torch_helpers.autocast_disabled(output.device.type):
                     output_fp32 = output.float()
                     scores_fp32 = score_head[i](output_fp32)
                     # Lqe does not affect the performance here.

@@ -441,6 +441,29 @@ def test_resolve_device__fp16_true_on_mps_without_autocast(
     assert resolved == torch.device("mps")
 
 
+def test_resolve_device__bf16_mixed_on_mps(mocker: MockerFixture) -> None:
+    mocker.patch.object(benchmark_task, "TORCH_MPS_AUTOCAST_BF16_AVAILABLE", True)
+
+    resolved = _resolve_device(
+        device="mps",
+        backend_args=TorchBackendArgs(precision=TorchPrecision.BF16_MIXED),
+    )
+
+    assert resolved == torch.device("mps")
+
+
+def test_resolve_device__bf16_mixed_on_mps_without_autocast(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch.object(benchmark_task, "TORCH_MPS_AUTOCAST_BF16_AVAILABLE", False)
+
+    with pytest.raises(ValueError, match="MPS device with torch>=2.6"):
+        _resolve_device(
+            device="mps",
+            backend_args=TorchBackendArgs(precision=TorchPrecision.BF16_MIXED),
+        )
+
+
 def test_resolve_device__tensorrt_on_cpu() -> None:
     with pytest.raises(ValueError, match="requires a CUDA device"):
         _resolve_device(device="cpu", backend_args=TensorRTBackendArgs())
@@ -483,7 +506,13 @@ def test_resolve_device__auto_fp16_mixed_without_mps_autocast(
         )
 
 
-def test_resolve_device__auto_bf16_mixed(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize("mps_autocast_available", [True, False])
+def test_resolve_device__auto_bf16_mixed(
+    mps_autocast_available: bool, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        benchmark_task, "TORCH_MPS_AUTOCAST_BF16_AVAILABLE", mps_autocast_available
+    )
     mocker.patch("torch.cuda.is_available", return_value=False)
 
     resolved = _resolve_device(

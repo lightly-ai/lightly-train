@@ -218,15 +218,31 @@ class TestTorchBackend:
         assert model.norm.weight.dtype == torch.bfloat16
         assert model.input_dtypes == [torch.bfloat16]
 
-    def test_forward__true_precision_skips_autocast(
-        self, mocker: MockerFixture
+    @pytest.mark.parametrize(
+        "precision, expected_dtype",
+        [
+            ("32-true", None),
+            ("16-true", None),
+            ("bf16-true", None),
+            ("16-mixed", torch.float16),
+            ("bf16-mixed", torch.bfloat16),
+        ],
+    )
+    def test_forward__autocast(
+        self,
+        precision: str,
+        expected_dtype: torch.dtype | None,
+        mocker: MockerFixture,
     ) -> None:
-        backend = _torch_backend(_FakeModel())
-        autocast = mocker.patch("torch.autocast")
+        backend = _torch_backend(_FakeModel(), precision=precision)
+        autocast = mocker.spy(torch, "autocast")
 
         backend(torch.zeros(1, 3, 8, 8))
 
-        autocast.assert_not_called()
+        if expected_dtype is None:
+            autocast.assert_called_once_with(device_type="cpu", enabled=False)
+        else:
+            autocast.assert_called_once_with(device_type="cpu", dtype=expected_dtype)
 
 
 class TestONNXBackend:

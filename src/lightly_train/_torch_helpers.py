@@ -33,6 +33,16 @@ def _torch_weights_only_false() -> Generator[None, None, None]:
             del os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"]
 
 
+def autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:
+    """Returns a context that disables autocast for the device type."""
+    # torch<2.5 raises for devices without autocast support (e.g. MPS) even if
+    # autocast is disabled. Autocast cannot be active on such devices.
+    try:
+        return torch.autocast(device_type=device_type, enabled=False)
+    except RuntimeError:
+        return contextlib.nullcontext()
+
+
 def register_load_state_dict_pre_hook(
     module: Module,
     hook: Callable[[Module, dict[str, Any], str, Any, Any], None],

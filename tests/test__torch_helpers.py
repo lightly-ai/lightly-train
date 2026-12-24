@@ -13,6 +13,7 @@ from typing import cast
 
 import torch
 from lightning_fabric import Fabric
+from pytest_mock import MockerFixture
 from torch import Tensor, nn
 
 from lightly_train import _torch_helpers
@@ -33,6 +34,26 @@ def test__torch_weights_only_false(tmp_path: Path) -> None:
         torch.load(ckpt_path)
         fabric.load(ckpt_path)
     assert os.environ.get("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD") is None
+
+
+def test_autocast_disabled() -> None:
+    x = torch.ones(2, 2)
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert (x @ x).dtype == torch.bfloat16
+        with _torch_helpers.autocast_disabled("cpu"):
+            assert (x @ x).dtype == torch.float32
+
+
+def test_autocast_disabled__unsupported_device(mocker: MockerFixture) -> None:
+    # torch<2.5 raises for e.g. MPS even with enabled=False.
+    mocker.patch(
+        "torch.autocast",
+        side_effect=RuntimeError("User specified an unsupported autocast device_type"),
+    )
+
+    with _torch_helpers.autocast_disabled("mps"):
+        pass
 
 
 def test_update_momentum() -> None:

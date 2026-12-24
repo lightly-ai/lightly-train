@@ -74,6 +74,8 @@ from lightly_train.types import (
 
 # Autocast on MPS for the Torch backend with 16-mixed precision.
 TORCH_MPS_AUTOCAST_AVAILABLE = RequirementCache("torch>=2.5.0")
+# Autocast on MPS for the Torch backend with bf16-mixed precision.
+TORCH_MPS_AUTOCAST_BF16_AVAILABLE = RequirementCache("torch>=2.6.0")
 
 
 def benchmark_object_detection(
@@ -628,6 +630,15 @@ def _resolve_device(
                     f"Torch backend with precision '{backend_args.precision.value}' "
                     "requires a CUDA or MPS device."
                 )
+        elif (
+            backend_args.precision == TorchPrecision.BF16_MIXED
+            and not TORCH_MPS_AUTOCAST_BF16_AVAILABLE
+        ):
+            supported_types = ("cuda", "cpu")
+            reason = (
+                f"Torch backend with precision '{backend_args.precision.value}' "
+                "requires a CUDA or CPU device, or an MPS device with torch>=2.6."
+            )
 
     if device is not None:
         resolved = torch.device(device)
@@ -644,6 +655,8 @@ def _resolve_device(
             return torch.device("cuda")
         if "mps" in supported_types and torch.backends.mps.is_available():
             return torch.device("mps")
+        if "cpu" in supported_types:
+            return torch.device("cpu")
         raise ValueError(f"No supported device is available. {reason}")
 
     # Default: prefer CUDA if available.
