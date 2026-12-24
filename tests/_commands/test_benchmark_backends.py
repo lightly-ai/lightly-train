@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -19,11 +20,13 @@ from torch import Tensor, nn
 from lightly_train._commands import benchmark_backends
 from lightly_train._commands.benchmark_backends import (
     ONNXBackend,
+    OpenVINOBackend,
     TensorRTBackend,
     TorchBackend,
 )
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
+    OpenVINOBackendArgs,
     TimingMethod,
     TorchBackendArgs,
 )
@@ -274,6 +277,36 @@ class TestONNXBackend:
         backend.session = _Session()
         backend.input_name = "images"
         backend.output_names = ["logits", "boxes"]
+
+        raw = backend(torch.zeros(2, 3, 8, 8))
+
+        assert raw.logits.shape == (2, 1, 1)
+        assert torch.equal(raw.boxes, torch.ones(2, 1, 4))
+
+
+class TestOpenVINOBackend:
+    def test_init__unsupported_model(self, tmp_path: Path) -> None:
+        with pytest.raises(TypeError, match="does not support OpenVINO export"):
+            OpenVINOBackend(
+                model=_FakeModel(),
+                backend_args=OpenVINOBackendArgs(),
+                batch_size=1,
+                out_dir=tmp_path,
+                device=torch.device("cpu"),
+                preprocessor=_preprocessor(),
+                postprocessor=_RecordingPostprocessor(),
+            )
+
+    def test_forward(self) -> None:
+        def compiled_model(inputs: dict[str, Any]) -> dict[str, Any]:
+            num_rows = inputs["images"].shape[0]
+            return {
+                "boxes": np.ones((num_rows, 1, 4), dtype=np.float32),
+                "logits": np.zeros((num_rows, 1, 1), dtype=np.float32),
+            }
+
+        backend = object.__new__(OpenVINOBackend)
+        backend.compiled_model = compiled_model
 
         raw = backend(torch.zeros(2, 3, 8, 8))
 
