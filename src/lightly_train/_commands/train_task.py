@@ -1327,11 +1327,13 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     )
 
     # Set up logging.
+    # TODO (Lionel, 12/26): Check if still relevant.
     _warnings.filter_train_warnings()
     _logging.set_up_console_logging()
     _logging.set_up_file_logging(out_dir / "train.log")
     _logging.set_up_filters()
     logger.info(f"Args: {helpers.pretty_format_args(args=initial_config)}")
+    # TODO (Lionel, 12/26): Finally remove.
     if config.reuse_class_head:
         logger.warning(
             "You've set `reuse_class_head=True`. It has been deprecated and will be \
@@ -1346,22 +1348,29 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
+    # Seed all random generators (Python, numpy and torch).
     fabric.seed_everything(seed=config.seed, workers=True)
+    # TODO (Lionel, 12/26): Check why necessary.
     _torch_helpers.set_warn_on_accumulate_grad_stream_mismatch(False)
 
+    # TODO (Lionel, 12/26): Actually set the precision with the context manager.
     config.float32_matmul_precision = (
         _float32_matmul_precision.get_float32_matmul_precision(
             float32_matmul_precision=config.float32_matmul_precision,
         )
     )
 
+    # Resolve absolute and relative paths in yaml or json data files.
     data_arg_helpers.resolve_data_paths(config.data)
 
+    # TODO (Lionel, 12/26): Looks like data_args is not doing anything.
     config.save_checkpoint_args = helpers.get_save_checkpoint_args(
         checkpoint_args=config.save_checkpoint_args,
         data_args=config.data,
     )
 
+    # TODO (Lionel, 12/26): Check if behaviour of checkpoint and model is really the same.
+    # Probably best to only allow one at a time. Considering deprecating one option.
     checkpoint, checkpoint_path, config.model, model_init_args = (
         helpers.load_checkpoint(
             fabric=fabric,
@@ -1382,6 +1391,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     if "model_name" not in model_init_args:
         model_init_args["model_name"] = config.model
 
+    # TODO (Lionel, 12/26): Merge with other context managers into single class.
+    # TODO (Lionel, 12/26): This reuses a lot of logic from get_out_dir(), merge them.
     with helpers.get_dataset_temp_mmap_path(
         fabric=fabric, data_hash=config.data.train_data_mmap_hash(), out=config.out
     ) as train_mmap_filepath, helpers.get_dataset_temp_mmap_path(
@@ -1411,11 +1422,15 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 "and make sure the path to the training data is correct."
             )
 
+        # TODO (Lionel, 12/26): Refactor to direcly use 
+        # train_model_cls.train_model_args.cls.
         train_model_args_cls = train_model_cls.get_train_model_args_cls(config.model)
 
+        # TODO (Lionel, 12/26): Consider inlining instead.
         config.steps = helpers.get_steps(
             steps=config.steps, default_steps=train_model_args_cls.default_steps
         )
+        # TODO (Lionel, 12/26): Resolve batch size and gradient accumulation together.
         config.batch_size = common_helpers.get_global_batch_size(
             global_batch_size=(
                 train_model_args_cls.default_batch_size
@@ -1491,6 +1506,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             metric_args=config.metric_args,
             data_args=config.data,
         )
+        # TODO (Lionel, 12/26): Activate by default for all models and resolve together
+        # with the underflow/overflow check.
         config.torch_compile_args = helpers.get_torch_compile_args(
             train_model_cls=train_model_cls,
             torch_compile_args=config.torch_compile_args,
@@ -1507,6 +1524,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         # Resolve transform args in a single pass now that we know the
         # dataloader length and gradient accumulation steps (required for
         # step-scheduled augmentations like LTDETR).
+        # TODO (Lionel, 12/26): Properly review.
         train_transform_args, val_transform_args = helpers.get_transform_args(
             train_model_cls=train_model_cls,
             model_name=config.model,
@@ -1547,6 +1565,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         # Wrap dataloaders with fabric *after* installing the collate function.
         # fabric's _FabricDataLoader snapshots the underlying dataloader; assigning
         # collate_fn on the wrapper would not reach the iterator.
+        # TODO (Lionel, 12/26): Use a single call with both instances.
         train_dataloader = fabric.setup_dataloaders(train_dataloader)  # type: ignore[assignment]
         val_dataloader = fabric.setup_dataloaders(val_dataloader)  # type: ignore[assignment]
 
@@ -1563,6 +1582,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         fabric.loggers.extend(logger_instances)
 
         # Prepare init kwargs for train model.
+        # TODO (Lionel, 12/26): Validate and enforce in TrainModel classes through 
+        # abstraction.
         train_model_init_kwargs = {
             "model_name": config.model,
             "model_args": config.model_args,
@@ -1578,6 +1599,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
 
         # Set train mode to make sure that all parameters are in the correct state before
         # the optimizer is initialized.
+        # TODO (Lionel, 12/26): Consider using context for train mode.
         train_model.set_train_mode()
         optimizer, scheduler = train_model.get_optimizer(
             total_steps=config.steps,
@@ -1588,6 +1610,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         # training_step and validation_step which are hard to compile because of metrics
         # and other non-compile-friendly code.
         # See this discussion for more information: https://github.com/Lightning-AI/pytorch-lightning/discussions/21569
+        # TODO (Lionel, 12/26): Test for all model classes, treat graph breaks and multi-
+        # resolution training.
         train_model.forward = _torch_compile.try_compile(
             train_model.forward,
             "model",
@@ -1597,6 +1621,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         # NOTE(Guarin, 07/25): Fabric returns wrapped versions of the model and
         # optimizer but for all practical purposes we can treat them as the original
         # objects.
+        # TODO (Lionel, 12/26): Check if scheduler also has to be passed.
         train_model_optimizer: tuple[TrainModel, Optimizer] = fabric.setup(
             train_model, optimizer
         )
@@ -1656,6 +1681,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             # TODO(Guarin, 02/26): Add best metric to state?
             best_agg_metric_values: BestAggregatedMetricValues | None = None
 
+            # TODO (Lionel, 12/26): Check why license_info not in there.
             state = TrainTaskState(
                 train_model=train_model,
                 optimizer=optimizer,
@@ -1666,6 +1692,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 model_init_args=train_model.get_task_model().init_args,
             )
 
+            # TODO (Lionel, 12/26): Very sure we already load the full state earlier.
             if config.resume_interrupted and checkpoint_path is not None:
                 helpers.resume_from_checkpoint(
                     fabric=fabric,
@@ -1680,6 +1707,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     checkpoint_path=checkpoint_path,
                 )
 
+            # TODO (Lionel, 12/26): Missing info in the checkpoint should be handled on
+            # TaskModel level.
+            #
             # Add license info after loading as it might be missing from the checkpoint.
             state["license_info"] = LICENSE_INFO
 
@@ -1687,6 +1717,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             # reloading dataloader after every epoch? Is this preferred over persistent workers?
             infinite_train_dataloader = InfiniteCycleIterator(iterable=train_dataloader)
 
+            # TODO (Lionel, 12/26): Check if this uses correct CUDA timings on the stream.
             cuda_utilization = CUDAUtilization(device=fabric.device)
             timer = TrainingStepTimer(cuda_utilization=cuda_utilization)
 
@@ -1814,6 +1845,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 # training.
                 if nancapture_monitor is not None:
                     nancapture_monitor.check_and_capture(train_model)
+                # TODO (Lionel, 12/26): Check why Nan can be produced.
+                #
                 # clip_gradients returns the total gradient norm before clipping. It is
                 # None for models that do not support gradient norm logging.
                 gradient_norm = train_model.clip_gradients(
