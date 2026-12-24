@@ -235,7 +235,7 @@ class TestTorchBackend:
         mocker: MockerFixture,
     ) -> None:
         backend = _torch_backend(_FakeModel(), precision=precision)
-        autocast = mocker.spy(torch, "autocast")
+        autocast = mocker.patch("torch.autocast")
 
         backend(torch.zeros(1, 3, 8, 8))
 
