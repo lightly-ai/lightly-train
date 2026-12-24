@@ -34,6 +34,7 @@ from lightly_train._commands.benchmark_types import (
     CpuDeviceInfo,
     MpsDeviceInfo,
     ONNXBackendArgs,
+    OpenVINOBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
     TorchPrecision,
@@ -44,6 +45,7 @@ from lightly_train._data.coco_object_detection_dataset import (
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
@@ -54,6 +56,9 @@ from lightly_train._pre_post_processing.object_detection import (
 )
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETRObjectDetection,
+)
+from lightly_train._task_models.picodet_object_detection.task_model import (
+    PicoDetObjectDetection,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train.errors import ConfigValidationError
@@ -416,6 +421,14 @@ def test_resolve_device__tensorrt_on_cpu() -> None:
         _resolve_device(device="cpu", backend_args=TensorRTBackendArgs())
 
 
+def test_resolve_device__openvino() -> None:
+    assert _resolve_device(
+        device=None, backend_args=OpenVINOBackendArgs()
+    ) == torch.device("cpu")
+    with pytest.raises(ValueError, match="requires the CPU device"):
+        _resolve_device(device="cuda", backend_args=OpenVINOBackendArgs())
+
+
 def test_resolve_device__auto_fp16_mixed(mocker: MockerFixture) -> None:
     mocker.patch("torch.cuda.is_available", return_value=False)
     mocker.patch("torch.backends.mps.is_available", return_value=True)
@@ -766,6 +779,43 @@ class TestBenchmarkObjectDetectionE2E:
                 overwrite=True,
             )
 
+    @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize(
+        "precision, export_args",
+        [
+            ("32-true", None),
+            ("16-true", None),
+            ("32-true", {"dynamic_batch_size": False}),
+        ],
+    )
+    def test_benchmark_with_openvino(
+        self, tmp_path: Path, precision: str, export_args: dict[str, Any] | None
+    ) -> None:
+        data = _create_coco_data_dict(tmp_path)
+
+        result = benchmark_object_detection(
+            out=tmp_path / "out",
+            dataset_name="test-coco",
+            data=data,
+            model=PicoDetObjectDetection(
+                model_name="picodet/s-416",
+                image_size=(128, 128),
+                num_classes=2,
+                classes={0: "class_0", 1: "class_1"},
+                load_weights=False,
+            ),
+            batch_size=1,
+            backend_args={
+                "format": "openvino",
+                "precision": precision,
+                "export_args": export_args,
+            },
+        )
+
+        assert (tmp_path / "out" / "model.xml").is_file()
+        assert isinstance(result.device_info, CpuDeviceInfo)
+        assert result.num_images == result.dataset_size
+
     def test_benchmark_accessible_from_lightly_train(self) -> None:
         assert hasattr(lightly_train, "benchmark_object_detection")
 
@@ -787,6 +837,13 @@ def test__validate_sahi_backend__onnx_static_batch_size(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="dynamic batch dimension"):
         _benchmark_with_sahi(
             tmp_path, ONNXBackendArgs(export_args={"dynamic_batch_size": False})
+        )
+
+
+def test__validate_sahi_backend__openvino_static_batch_size(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="dynamic batch dimension"):
+        _benchmark_with_sahi(
+            tmp_path, OpenVINOBackendArgs(export_args={"dynamic_batch_size": False})
         )
 
 
