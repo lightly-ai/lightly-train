@@ -264,6 +264,12 @@ override-dependencies = [
     # super-gradients' onnx==1.15.0 pin from pulling those down.
     "onnx>=1.15.0",
 ]
+constraint-dependencies = [
+    # rfdetr<1.6 doesn't support transformers 5. Without the constraint the lock file can
+    # select transformers 5 when the rfdetr extra is not requested, and `uv run` without
+    # extras then replaces the installed version.
+    "transformers<5",
+]
 conflicts = [
     [ # conflicting due to incompatible versions of onnxruntime
         { extra = "super-gradients" },
