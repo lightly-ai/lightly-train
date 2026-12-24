@@ -125,6 +125,8 @@ class TaskModel(Module):
         """
         raise NotImplementedError()
 
+    # TODO(Lionel, 12/2026): Remove once every task model's forward returns raw
+    # outputs, as the object detection models already do.
     def forward_backend(self, x: Tensor) -> Any:
         """Run the model on a batched input and return raw outputs (pre-postprocess)."""
         raise NotImplementedError()

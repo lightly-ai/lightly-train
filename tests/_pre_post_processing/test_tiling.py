@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 import torch
 import torch.nn.functional as F
-from torchvision.ops import box_iou
 
 from lightly_train._pre_post_processing import tiling
 
@@ -127,58 +126,3 @@ def test_tile_image__raises_for_invalid_padding_mode(
             tile_size=(16, 16),
             padding_mode="invalid",  # type: ignore[arg-type]
         )
-
-
-def test_combine_tiles__nms_suppresses_only_same_label() -> None:
-    labels_out, boxes_out, scores_out = tiling.combine_tiles(
-        pred_global=_empty_box_predictions(),
-        pred_tiles={
-            "labels": torch.tensor([1, 1, 2]),
-            "bboxes": torch.tensor(
-                [[0.0, 0.0, 10.0, 10.0], [1.0, 1.0, 11.0, 11.0], [0.0, 0.0, 10.0, 10.0]]
-            ),
-            "scores": torch.tensor([0.8, 0.7, 0.9]),
-        },
-        key="bboxes",
-        iou_fn=box_iou,
-        nms_iou_threshold=0.5,
-        global_local_iou_threshold=0.1,
-    )
-
-    torch.testing.assert_close(labels_out, torch.tensor([2, 1]))
-    torch.testing.assert_close(
-        boxes_out, torch.tensor([[0.0, 0.0, 10.0, 10.0], [0.0, 0.0, 10.0, 10.0]])
-    )
-    torch.testing.assert_close(scores_out, torch.tensor([0.9, 0.8]))
-
-
-def test_combine_tiles__nms_suppressed_prediction_does_not_suppress() -> None:
-    # Box 0 suppresses box 1. Box 1 overlaps box 2 but box 0 does not, so box 2
-    # is kept.
-    boxes = torch.tensor(
-        [[0.0, 0.0, 10.0, 10.0], [3.0, 0.0, 13.0, 10.0], [6.0, 0.0, 16.0, 10.0]]
-    )
-    labels_out, boxes_out, scores_out = tiling.combine_tiles(
-        pred_global=_empty_box_predictions(),
-        pred_tiles={
-            "labels": torch.tensor([1, 1, 1]),
-            "bboxes": boxes,
-            "scores": torch.tensor([0.9, 0.8, 0.7]),
-        },
-        key="bboxes",
-        iou_fn=box_iou,
-        nms_iou_threshold=0.5,
-        global_local_iou_threshold=0.1,
-    )
-
-    torch.testing.assert_close(labels_out, torch.tensor([1, 1]))
-    torch.testing.assert_close(boxes_out, boxes[[0, 2]])
-    torch.testing.assert_close(scores_out, torch.tensor([0.9, 0.7]))
-
-
-def _empty_box_predictions() -> dict[str, torch.Tensor]:
-    return {
-        "labels": torch.empty(0, dtype=torch.long),
-        "bboxes": torch.empty(0, 4),
-        "scores": torch.empty(0),
-    }

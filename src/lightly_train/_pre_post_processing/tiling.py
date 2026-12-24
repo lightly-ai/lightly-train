@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import math
-from typing import Callable, Literal
+from typing import Literal
 
 import torch
 import torch.nn.functional as F
@@ -89,89 +89,6 @@ def tile_image(
 
     # Stack the tiles and coordinates
     return torch.stack(tiles), torch.stack(tiles_coordinates)
-
-
-def combine_tiles(
-    pred_global: dict[str, Tensor],
-    pred_tiles: dict[str, Tensor],
-    key: str,
-    iou_fn: Callable[[Tensor, Tensor], Tensor],
-    nms_iou_threshold: float,
-    global_local_iou_threshold: float,
-) -> tuple[Tensor, Tensor, Tensor]:
-    """
-    Combine predictions from the global view (full image) and local views (image tiles).
-
-    - Class-aware NMS on tile predictions.
-    - Drop tile predictions that overlap a global prediction of the same class.
-    - Concatenate global and remaining tile predictions.
-
-    Args:
-        pred_global: dict with keys "labels", "scores" and `key`.
-        pred_tiles: dict with keys "labels", "scores" and `key`.
-        key: Key of the predictions to compute IoUs on, e.g. "bboxes" or "masks".
-        iou_fn: Computes the (N1, N2) IoU matrix between two sets of predictions.
-        nms_iou_threshold: IoU above which a tile prediction is suppressed by a
-            higher scoring tile prediction of the same class.
-        global_local_iou_threshold: IoU above which a tile prediction is removed if
-            it matches a global prediction of the same class.
-
-    Returns:
-        Filtered labels, `key` values, scores as a tuple.
-    """
-    labels_global = pred_global["labels"]
-    values_global = pred_global[key]
-    scores_global = pred_global["scores"]
-    labels_tiles = pred_tiles["labels"]
-    values_tiles = pred_tiles[key]
-    scores_tiles = pred_tiles["scores"]
-
-    # NMS removes duplicates from overlapping tiles.
-    if len(values_tiles) > 0:
-        keep = _class_aware_nms(
-            labels=labels_tiles,
-            scores=scores_tiles,
-            ious=iou_fn(values_tiles, values_tiles),
-            iou_threshold=nms_iou_threshold,
-        )
-        labels_tiles = labels_tiles[keep]
-        values_tiles = values_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    if len(values_global) > 0 and len(values_tiles) > 0:
-        ious = iou_fn(values_tiles, values_global)
-        # Check the label before reducing over global predictions. Otherwise a
-        # same-label overlap that is not the strongest overlap is missed.
-        same_label = labels_tiles[:, None] == labels_global[None, :]
-        keep = ~(same_label & (ious > global_local_iou_threshold)).any(dim=1)
-        labels_tiles = labels_tiles[keep]
-        values_tiles = values_tiles[keep]
-        scores_tiles = scores_tiles[keep]
-
-    labels = torch.cat([labels_global, labels_tiles], dim=0)
-    values = torch.cat([values_global, values_tiles], dim=0)
-    scores = torch.cat([scores_global, scores_tiles], dim=0)
-    return labels, values, scores
-
-
-def _class_aware_nms(
-    labels: Tensor,
-    scores: Tensor,
-    ious: Tensor,
-    iou_threshold: float,
-) -> Tensor:
-    """Returns indices of kept predictions sorted by decreasing score."""
-    # Greedy loop on CPU to avoid a device sync per iteration.
-    suppresses = (labels[:, None] == labels[None, :]) & (ious > iou_threshold)
-    suppresses = suppresses.cpu()
-    suppressed = torch.zeros(len(labels), dtype=torch.bool)
-    keep: list[int] = []
-    for i in scores.argsort(descending=True).tolist():
-        if suppressed[i]:
-            continue
-        keep.append(i)
-        suppressed |= suppresses[i]
-    return torch.tensor(keep, dtype=torch.long, device=scores.device)
 
 
 def _tile_starts(size: int, tile_size: int, step: int) -> list[int]:
