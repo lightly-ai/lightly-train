@@ -173,6 +173,9 @@ onnxruntime = [
 onnxslim = [
     "onnxslim>=0.1.67",
 ]
+openvino = [
+    "openvino>=2025.4.0; python_version>='3.10'",
+]
 [project.scripts]
 lightly-train = "lightly_train._cli:_cli_entrypoint"
 
@@ -207,6 +210,7 @@ module = [
     "transformers.*",
     "ultralytics.*",
     "onnxruntime.*",
+    "openvino.*",
 ]
 ignore_missing_imports = true
  
