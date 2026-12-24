@@ -69,6 +69,9 @@ class ObjectDetectionBackend(ABC):
         self.input_dtype = input_dtype
         self.threshold = threshold
         self.sahi_config = sahi_config
+        # Fixed number of input rows of the runtime. None if the batch size is
+        # dynamic. Smaller batches are padded.
+        self.static_batch_size: int | None = None
 
     @property
     @abstractmethod
@@ -122,6 +125,13 @@ class ObjectDetectionBackend(ABC):
             sahi_config=self.sahi_config,
         )
         images = images.to(self.input_dtype)
+        num_rows = images.shape[0]
+        if self.static_batch_size is not None and num_rows < self.static_batch_size:
+            # The partial last batch of a static batch size export.
+            padding = images.new_zeros(
+                (self.static_batch_size - num_rows, *images.shape[1:])
+            )
+            images = torch.cat([images, padding])
         # Runtimes that bind the input by data pointer need a contiguous tensor.
         images = images.contiguous()
         self.setup_forward(images)
@@ -142,6 +152,10 @@ class ObjectDetectionBackend(ABC):
             raw_outputs = self(images)
             _synchronize(self.device)
             time_forward = time.perf_counter() - start_forward
+        if raw_outputs.logits.shape[0] != num_rows:
+            raw_outputs = ObjectDetectionBatchOutput(
+                **{name: value[:num_rows] for name, value in raw_outputs.items()}
+            )
         predictions = self.postprocessor.postprocess(
             # Decode in fp32 for every runtime precision.
             raw=raw_outputs.to(torch.float32),
@@ -233,7 +247,8 @@ class ONNXBackend(ObjectDetectionBackend):
         )
         export_kwargs.setdefault("verify", False)
         export_kwargs["precision"] = backend_args.precision.export_precision()
-        if not export_kwargs.get("dynamic_batch_size", True):
+        static_batch = not export_kwargs.get("dynamic_batch_size", True)
+        if static_batch:
             export_kwargs["batch_size"] = batch_size
         # export_onnx is defined on subclasses, not on the base TaskModel.
         model.export_onnx(out=out_dir / "model.onnx", **export_kwargs)  # type: ignore[operator]
@@ -247,6 +262,8 @@ class ONNXBackend(ObjectDetectionBackend):
             threshold=threshold,
             sahi_config=sahi_config,
         )
+        if static_batch:
+            self.static_batch_size = batch_size
 
         providers = backend_args.provider.execution_providers()
         available = set(ort.get_available_providers())
@@ -408,6 +425,7 @@ class TensorRTBackend(ObjectDetectionBackend):
             export_kwargs["min_batchsize"] = batch_size
             export_kwargs["opt_batchsize"] = batch_size
             export_kwargs["max_batchsize"] = batch_size
+            self.static_batch_size = batch_size
         export_kwargs["onnx_args"] = onnx_args
         if not isinstance(model, TensorRTExportMixin):
             raise TypeError(f"{type(model).__name__} does not support TensorRT export.")
