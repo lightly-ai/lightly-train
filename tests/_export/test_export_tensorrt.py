@@ -62,8 +62,8 @@ class _Model(TaskModel, TensorRTExportMixin):
     def forward(self, images: Tensor) -> _Output:
         return _Output(scores=images.mean(dim=(1, 2, 3)) * self.weight)
 
-    def verify_onnx_export_outputs(
-        self, *, torch_outputs: BaseModelOutput, onnx_outputs: BaseModelOutput
+    def verify_export_outputs(
+        self, *, torch_outputs: BaseModelOutput, exported_outputs: BaseModelOutput
     ) -> None:
         pass
 
@@ -84,7 +84,7 @@ class _StronglyTypedFP16Model(_Model):
 
 class _ModelWithoutPolicy(TaskModel, TensorRTExportMixin):
     model_input_spec = _Model.model_input_spec
-    verify_onnx_export_outputs = _Model.verify_onnx_export_outputs
+    verify_export_outputs = _Model.verify_export_outputs
 
 
 class TestTensorRTExportMixin:

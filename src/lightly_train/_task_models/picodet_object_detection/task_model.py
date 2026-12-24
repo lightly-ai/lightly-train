@@ -613,32 +613,34 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin):
             raw=self(batch), metadata=metadata, threshold=threshold
         )
 
-    def verify_onnx_export_outputs(
+    def verify_export_outputs(
         self,
         *,
         torch_outputs: BaseModelOutput,
-        onnx_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
     ) -> None:
         if not isinstance(torch_outputs, ObjectDetectionBatchOutput) or not isinstance(
-            onnx_outputs, ObjectDetectionBatchOutput
+            exported_outputs, ObjectDetectionBatchOutput
         ):
             raise TypeError(
-                "PicoDet ONNX verification expects ObjectDetectionBatchOutput instances."
+                "PicoDet export verification expects ObjectDetectionBatchOutput instances."
             )
         # Rounding can flip which anchors pass the peak filter. Compare scores only on
         # anchors that both outputs keep. fp16 clamps the suppression logit to the
         # fp16 minimum or -inf.
-        onnx_logits = onnx_outputs.logits.float().to(torch_outputs.logits.device)
+        exported_logits = exported_outputs.logits.float().to(
+            torch_outputs.logits.device
+        )
         torch_logits = torch_outputs.logits
         suppressed_max = torch.finfo(torch.float16).min
-        kept = (onnx_logits > suppressed_max).any(dim=-1) & (
+        kept = (exported_logits > suppressed_max).any(dim=-1) & (
             torch_logits > suppressed_max
         ).any(dim=-1)
         torch.testing.assert_close(
-            onnx_logits[kept].sigmoid(),
+            exported_logits[kept].sigmoid(),
             torch_logits[kept].sigmoid(),
             msg=lambda message: (
-                f'ONNX validation failed for output "logits": {message}'
+                f'Export validation failed for output "logits": {message}'
             ),
             equal_nan=True,
             check_device=False,
@@ -649,9 +651,11 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin):
         )
         # Boxes do not depend on the peak filter, so compare them per anchor.
         torch.testing.assert_close(
-            onnx_outputs.boxes.float(),
+            exported_outputs.boxes.float(),
             torch_outputs.boxes,
-            msg=lambda message: f'ONNX validation failed for output "boxes": {message}',
+            msg=lambda message: (
+                f'Export validation failed for output "boxes": {message}'
+            ),
             equal_nan=True,
             check_device=False,
             check_dtype=False,
