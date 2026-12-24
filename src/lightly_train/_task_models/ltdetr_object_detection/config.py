@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from abc import abstractmethod
 from typing import Any, Literal
 
 import torch
@@ -695,10 +696,10 @@ class DetectorConfig(PydanticConfig):
             },
         )
 
+    @abstractmethod
     def tensorrt_export_policy(
         self, *, precision: Literal["fp32", "fp16"]
-    ) -> TensorRTExportPolicy:
-        return TensorRTExportPolicy()
+    ) -> TensorRTExportPolicy: ...
 
 
 class LTDETRBaseConfig(ConfigsNamespace):
@@ -713,6 +714,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=CNNBackboneWrapperConfig
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class CNNBase(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.CNNBase
@@ -723,6 +731,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
         backbone_wrapper: CNNBackboneWrapperConfig = Field(
             default_factory=CNNBackboneWrapperConfig
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
     class CNNSmall(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -735,6 +750,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=CNNBackboneWrapperConfig
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class CNNTiny(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.CNNTiny
@@ -746,6 +768,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=CNNBackboneWrapperConfig
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class ViTTest(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTTest
@@ -753,6 +782,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.ViTTest
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
     class ViTTiny(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -762,6 +798,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=LTDETRPostProcessorConfig.Generic
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class ViTTinyPlus(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTTinyPlus
@@ -769,6 +812,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.Generic
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
     class ViTSmall(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -786,6 +836,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=LTDETRPostProcessorConfig.Generic
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class ViTBase(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTBase
@@ -793,6 +850,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.Generic
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
     class ViTLarge(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -802,6 +866,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
             default_factory=LTDETRPostProcessorConfig.Generic
         )
 
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
+
     class ViTGiant(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTGiant
@@ -809,6 +880,13 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.Generic
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
 
 class LTDETRConfigRegistry(ConfigsNamespace):
@@ -998,7 +1076,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         ) -> TensorRTExportPolicy:
             # DINOv3 ViT-S overflows in FP16 attention. A strongly-typed network
             # keeps the FP32 attention scores from the ONNX export.
-            return TensorRTExportPolicy(strongly_typed=precision == "fp16")
+            return TensorRTExportPolicy(
+                strongly_typed=precision == "fp16", fp32_attention_scores=False
+            )
 
     @LTDETR_MODEL_REGISTRY.register("dinov3/vits16-notpretrained-ltdetr")
     class DINOv3ViTSmallNotPretrained(DINOv3ViTSmall):
@@ -1075,6 +1155,13 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            return TensorRTExportPolicy(
+                strongly_typed=False, fp32_attention_scores=False
+            )
 
     @LTDETR_MODEL_REGISTRY.register("dinov2/vits14-notpretrained-ltdetr")
     class DINOv2ViTSmallNotPretrained(DINOv2ViTSmall):

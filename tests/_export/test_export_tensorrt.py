@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import pytest
 import torch
 from pytest_mock import MockerFixture
 from torch import Tensor
@@ -69,83 +70,93 @@ class _Model(TaskModel, TensorRTExportMixin):
     def tensorrt_export_policy(
         self, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
-        return TensorRTExportPolicy()
+        return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
 
 
 class _StronglyTypedFP16Model(_Model):
     def tensorrt_export_policy(
         self, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
-        return TensorRTExportPolicy(strongly_typed=precision == "fp16")
+        return TensorRTExportPolicy(
+            strongly_typed=precision == "fp16", fp32_attention_scores=False
+        )
 
 
-def test_tensorrt_export_mixin__forwards_arguments(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    export = mocker.patch(
-        "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
-    )
-    model = _Model()
-
-    model.export_tensorrt(
-        tmp_path / "model.engine",
-        max_batchsize=8,
-        opt_batchsize=4,
-        min_batchsize=2,
-        verbose=True,
-    )
-
-    export.assert_called_once_with(
-        export_onnx_fn=model.export_onnx,
-        out=tmp_path / "model.engine",
-        precision="fp32",
-        model_dtype=torch.float32,
-        onnx_args={"precision": "fp32"},
-        max_batchsize=8,
-        opt_batchsize=4,
-        min_batchsize=2,
-        fp32_attention_scores=False,
-        strongly_typed=False,
-        verbose=True,
-    )
+class _ModelWithoutPolicy(TaskModel, TensorRTExportMixin):
+    model_input_spec = _Model.model_input_spec
+    verify_onnx_export_outputs = _Model.verify_onnx_export_outputs
 
 
-def test_tensorrt_export_mixin__defaults_onnx_precision(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    export = mocker.patch(
-        "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
-    )
-    model = _Model()
-    onnx_args = {"verify": False}
+class TestTensorRTExportMixin:
+    def test_tensorrt_export_policy__is_abstract(self) -> None:
+        with pytest.raises(TypeError, match="tensorrt_export_policy"):
+            _ModelWithoutPolicy(init_args={})  # type: ignore[abstract]
 
-    model.export_tensorrt(
-        tmp_path / "model.engine", precision="fp16", onnx_args=onnx_args
-    )
-    model.export_tensorrt(
-        tmp_path / "model.engine",
-        precision="fp16",
-        onnx_args={"precision": "fp32"},
-    )
+    def test_export_tensorrt__forwards_arguments(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        model = _Model()
 
-    assert export.call_args_list[0].kwargs["onnx_args"] == {
-        "verify": False,
-        "precision": "fp16",
-    }
-    assert export.call_args_list[1].kwargs["onnx_args"] == {"precision": "fp32"}
-    assert onnx_args == {"verify": False}
+        model.export_tensorrt(
+            tmp_path / "model.engine",
+            max_batchsize=8,
+            opt_batchsize=4,
+            min_batchsize=2,
+            verbose=True,
+        )
 
+        export.assert_called_once_with(
+            export_onnx_fn=model.export_onnx,
+            out=tmp_path / "model.engine",
+            precision="fp32",
+            model_dtype=torch.float32,
+            onnx_args={"precision": "fp32"},
+            max_batchsize=8,
+            opt_batchsize=4,
+            min_batchsize=2,
+            fp32_attention_scores=False,
+            strongly_typed=False,
+            verbose=True,
+        )
 
-def test_tensorrt_export_mixin__uses_policy(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    export = mocker.patch(
-        "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
-    )
-    model = _StronglyTypedFP16Model()
+    def test_export_tensorrt__defaults_onnx_precision(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        model = _Model()
+        onnx_args = {"verify": False}
 
-    model.export_tensorrt(tmp_path / "model.engine", precision="fp32")
-    model.export_tensorrt(tmp_path / "model.engine", precision="fp16")
+        model.export_tensorrt(
+            tmp_path / "model.engine", precision="fp16", onnx_args=onnx_args
+        )
+        model.export_tensorrt(
+            tmp_path / "model.engine",
+            precision="fp16",
+            onnx_args={"precision": "fp32"},
+        )
 
-    assert export.call_args_list[0].kwargs["strongly_typed"] is False
-    assert export.call_args_list[1].kwargs["strongly_typed"] is True
+        assert export.call_args_list[0].kwargs["onnx_args"] == {
+            "verify": False,
+            "precision": "fp16",
+        }
+        assert export.call_args_list[1].kwargs["onnx_args"] == {"precision": "fp32"}
+        assert onnx_args == {"verify": False}
+
+    def test_export_tensorrt__uses_policy(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        model = _StronglyTypedFP16Model()
+
+        model.export_tensorrt(tmp_path / "model.engine", precision="fp32")
+        model.export_tensorrt(tmp_path / "model.engine", precision="fp16")
+
+        assert export.call_args_list[0].kwargs["strongly_typed"] is False
+        assert export.call_args_list[1].kwargs["strongly_typed"] is True

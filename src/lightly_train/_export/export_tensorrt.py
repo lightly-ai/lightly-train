@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 class TensorRTExportPolicy:
     """Task-specific TensorRT engine build settings."""
 
-    strongly_typed: bool = False
-    fp32_attention_scores: bool = False
+    strongly_typed: bool
+    fp32_attention_scores: bool
 
 
 class TensorRTExportMixin(ONNXExportMixin):

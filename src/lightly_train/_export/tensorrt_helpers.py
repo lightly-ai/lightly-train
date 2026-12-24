@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 import torch
-from lightning_utilities.core.imports import RequirementCache
 
 from lightly_train import _logging
 from lightly_train.types import PathLike
@@ -21,14 +20,6 @@ if TYPE_CHECKING:
     import tensorrt as trt  # type: ignore[import-untyped,import-not-found]
 
 logger = logging.getLogger(__name__)
-
-# TensorRT 11 removed weakly-typed networks and per-layer precision overrides, which
-# export_tensorrt relies on. TensorRT ships under several distribution names.
-TENSORRT_GEQ_11 = (
-    RequirementCache("tensorrt>=11"),
-    RequirementCache("tensorrt-cu12>=11"),
-    RequirementCache("tensorrt-cu13>=11"),
-)
 
 
 @torch.no_grad()
@@ -123,7 +114,9 @@ def export_tensorrt(
             "Install TensorRT for your system by following NVIDIA's guide:\n"
             "https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html"
         ) from e
-    if any(TENSORRT_GEQ_11):
+    # TensorRT 11 removed weakly-typed networks and per-layer precision overrides.
+    # Check the imported module because several distributions provide it.
+    if int(trt.__version__.split(".")[0]) >= 11:
         raise RuntimeError(
             f"TensorRT>=11 is not supported yet, found TensorRT {trt.__version__}. "
             'Install TensorRT 10, e.g. `pip install "tensorrt-cu12<11"`.'

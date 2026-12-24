@@ -65,7 +65,7 @@ class PicoDetObjectDetectionConfig(PydanticConfig):
     def tensorrt_export_policy(
         self, *, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
-        return TensorRTExportPolicy()
+        return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
 
 
 PICODET_OBJECT_DETECTION_MODEL_REGISTRY: ModelRegistry[PicoDetObjectDetectionConfig] = (
