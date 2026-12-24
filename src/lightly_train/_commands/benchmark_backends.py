@@ -25,6 +25,7 @@ from lightly_train._commands.benchmark_types import (
     TimingMethod,
     TorchBackendArgs,
 )
+from lightly_train._export.export_tensorrt import TensorRTExportMixin
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionPostprocessor,
@@ -408,8 +409,10 @@ class TensorRTBackend(ObjectDetectionBackend):
             export_kwargs["opt_batchsize"] = batch_size
             export_kwargs["max_batchsize"] = batch_size
         export_kwargs["onnx_args"] = onnx_args
+        if not isinstance(model, TensorRTExportMixin):
+            raise TypeError(f"{type(model).__name__} does not support TensorRT export.")
         model.to(device)
-        model.export_tensorrt(out=engine_path, **export_kwargs)  # type: ignore[operator]
+        model.export_tensorrt(out=engine_path, **export_kwargs)
 
         trt_logger = trt.Logger(trt.Logger.INFO)
         with open(engine_path, "rb") as f:
