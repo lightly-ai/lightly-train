@@ -7,25 +7,56 @@
 #
 from __future__ import annotations
 
+import copy
+import json
 from abc import ABC, abstractmethod
+from typing import Callable
 
 import torch
+from torch import Tensor
 from torch.export import ExportedProgram
 
-from lightly_train._export.onnx_helpers import (
-    check_model_input_spec_requirements,
-    check_onnx_dynamo_requirements,
-)
+import lightly_train
+from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
+from lightly_train._license import LICENSE_INFO
+from lightly_train._task_models import task_model_io
 from lightly_train._task_models.task_model import TaskModel
-from lightly_train._task_models.task_model_io import ModelInputSpec
+from lightly_train._task_models.task_model_io import BaseModelOutput, ModelInputSpec
 
 
-class ExportMixin(ABC):
-    """Shared torch.export support for task models with a declared I/O spec."""
+class DynamoExportMixin(ABC):
+    """Shared torch.export (Dynamo) support for task models with a declared I/O spec."""
 
     @property
     @abstractmethod
     def model_input_spec(self) -> ModelInputSpec: ...
+
+    @abstractmethod
+    def verify_export_outputs(
+        self,
+        *,
+        torch_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
+    ) -> None:
+        """Raise an AssertionError if the exported model outputs are not close."""
+
+    def export_metadata(self) -> dict[str, str]:
+        """Return standard metadata embedded in the exported model."""
+        metadata = {
+            "lightly_train_version": lightly_train.__version__,
+            "license_info": LICENSE_INFO,
+        }
+        image_normalize = getattr(self, "image_normalize", None)
+        if image_normalize is not None:
+            metadata["image_normalize"] = json.dumps(image_normalize, sort_keys=True)
+        classes = getattr(self, "classes", None)
+        if classes is not None:
+            # Task models use insertion order to assign internal class indices.
+            metadata["classes"] = json.dumps(classes)
+        model_name = getattr(self, "init_args", {}).get("model_name")
+        if model_name is not None:
+            metadata["model_name"] = str(model_name)
+        return metadata
 
     def export(
         self,
@@ -35,10 +66,11 @@ class ExportMixin(ABC):
         shape_overrides: dict[str, tuple[int | None, ...]] | None = None,
     ) -> ExportedProgram:
         """Capture the model with the strict torch.export API."""
-        check_onnx_dynamo_requirements()
         check_model_input_spec_requirements()
         if not isinstance(self, TaskModel):
-            raise TypeError("ExportMixin can only be used with TaskModel subclasses.")
+            raise TypeError(
+                "DynamoExportMixin can only be used with TaskModel subclasses."
+            )
 
         module: TaskModel = self
         module.eval()
@@ -63,4 +95,60 @@ class ExportMixin(ABC):
                 dynamic_batch_size=dynamic_batch_size
             ),
             strict=True,
+        )
+
+    def _prepare_for_export(self) -> TaskModel:
+        """Switch the model to eval, float32, and deploy mode."""
+        if not isinstance(self, TaskModel):
+            raise TypeError(
+                f"{type(self).__name__} must be a TaskModel subclass to be exported."
+            )
+        module: TaskModel = self
+        module.eval()
+        # Trace in FP32: LT-DETR contains FP32 decoder regions and converts to FP16
+        # safely after export.
+        module.to(torch.float32)
+        module.deploy()
+        return module
+
+    def _verify_export(
+        self,
+        *,
+        example_inputs: dict[str, Tensor],
+        run_exported: Callable[[dict[str, Tensor]], list[Tensor]],
+    ) -> None:
+        """Compare the exported model against a float32 CPU reference.
+
+        ``run_exported`` receives the example inputs on CPU and returns the outputs of
+        the exported model in the field order of the task model output.
+        """
+        if not isinstance(self, TaskModel):
+            raise TypeError(
+                f"{type(self).__name__} must be a TaskModel subclass to be exported."
+            )
+        cpu_inputs = {
+            name: tensor.detach().cpu() for name, tensor in example_inputs.items()
+        }
+        reference_model = copy.deepcopy(self).cpu().to(torch.float32).eval()
+        reference_model.deploy()
+        reference_output = reference_model(
+            **{
+                name: tensor.to(torch.float32) if tensor.is_floating_point() else tensor
+                for name, tensor in cpu_inputs.items()
+            }
+        )
+        reference_values, context = task_model_io._model_output_flatten(
+            reference_output
+        )
+        exported_values = run_exported(cpu_inputs)
+        if len(exported_values) != len(reference_values):
+            raise AssertionError(
+                f"Number of exported outputs should be {len(reference_values)} but is "
+                f"{len(exported_values)}"
+            )
+        exported_output = task_model_io._model_output_unflatten(
+            exported_values, context, output_type=type(reference_output)
+        )
+        self.verify_export_outputs(
+            torch_outputs=reference_output, exported_outputs=exported_output
         )
