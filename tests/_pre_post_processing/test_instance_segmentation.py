@@ -382,24 +382,6 @@ class TestInstanceSegmentationPrediction:
 
         assert kept.num_rows == 1
 
-    def test_concat(self) -> None:
-        first = InstanceSegmentationPrediction(
-            labels=torch.tensor([1]),
-            masks=torch.ones(1, 2, 2, dtype=torch.bool),
-            scores=torch.tensor([0.3]),
-        )
-        second = InstanceSegmentationPrediction(
-            labels=torch.tensor([0]),
-            masks=torch.zeros(1, 2, 2, dtype=torch.bool),
-            scores=torch.tensor([0.9]),
-        )
-
-        merged = InstanceSegmentationPrediction.concat([first, second])
-
-        torch.testing.assert_close(merged.labels, torch.tensor([1, 0]))
-        torch.testing.assert_close(merged.scores, torch.tensor([0.3, 0.9]))
-        torch.testing.assert_close(merged.masks, torch.cat([first.masks, second.masks]))
-
 
 def test__mask_iou() -> None:
     generator = torch.Generator().manual_seed(0)

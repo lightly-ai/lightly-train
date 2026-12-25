@@ -91,6 +91,27 @@ def tile_image(
     return torch.stack(tiles), torch.stack(tiles_coordinates)
 
 
+def same_label_overlaps(
+    labels: Tensor, other_labels: Tensor, ious: Tensor, iou_threshold: float
+) -> Tensor:
+    """Returns which rows overlap a row with the same label in ``other_labels``.
+
+    Args:
+        labels: Shape ``(N,)``.
+        other_labels: Shape ``(M,)``.
+        ious: Shape ``(N, M)``.
+        iou_threshold: IoU above which two same-label rows overlap.
+
+    Returns:
+        Shape ``(N,)``, ``bool``.
+    """
+    # The same-label check must be applied before reducing over ``other``: reducing
+    # first (e.g. via the single max-IoU row) would miss a same-label overlap that is
+    # not the strongest one.
+    same_label = labels[:, None] == other_labels[None, :]
+    return (same_label & (ious > iou_threshold)).any(dim=1)
+
+
 def _tile_starts(size: int, tile_size: int, step: int) -> list[int]:
     if size <= tile_size:
         return [0]

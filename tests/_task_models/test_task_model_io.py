@@ -224,6 +224,24 @@ class TestRowIndexableOutput:
         assert selected.boxes.shape == (0, 4)
         assert selected.num_rows == 0
 
+    def test_concat__keeps_order_and_type(self) -> None:
+        output = _row_output()
+
+        combined = _RowOutput.concat([output[1:], output[:1]])
+
+        assert isinstance(combined, _RowOutput)
+        torch.testing.assert_close(combined.scores, torch.tensor([0.4, 0.8, 0.9]))
+        torch.testing.assert_close(combined.boxes, output.boxes[[1, 2, 0]])
+
+    def test_concat__handles_empty(self) -> None:
+        empty = _row_output()[[]]
+
+        combined = _RowOutput.concat([empty, empty])
+
+        assert combined.scores.shape == (0,)
+        assert combined.boxes.shape == (0, 4)
+        assert combined.boxes.dtype == torch.float32
+
     def test_num_rows__differs_from_len(self) -> None:
         output = _row_output()
 
