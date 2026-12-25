@@ -1242,6 +1242,37 @@ def test_export_onnx__fp16(
     assert has_fp16
 
 
+class TestLTDETRObjectDetection:
+    @pytest.mark.parametrize(
+        ("model_name", "precision", "expected_strongly_typed"),
+        [
+            ("dinov3/vits16-ltdetr", "fp16", True),
+            ("dinov3/vits16-notpretrained-ltdetr", "fp16", True),
+            ("dinov3/vits16-eupe-ltdetr", "fp16", True),
+            ("dinov3/vits16-ltdetr", "fp32", False),
+            ("dinov3/vitt16-notpretrained-ltdetr", "fp16", False),
+            ("dinov2/vits14-notpretrained-ltdetr", "fp16", False),
+        ],
+    )
+    def test_tensorrt_export_policy__strongly_typed(
+        self,
+        model_name: str,
+        precision: Literal["fp32", "fp16"],
+        expected_strongly_typed: bool,
+    ) -> None:
+        model = LTDETRObjectDetection(
+            model_name=model_name,
+            classes={0: "car", 1: "person"},
+            image_size=(256, 256),
+            load_weights=False,
+        )
+
+        policy = model.tensorrt_export_policy(precision)
+
+        assert policy.strongly_typed is expected_strongly_typed
+        assert policy.fp32_attention_scores is False
+
+
 # ---------------------------------------------------------------------------
 # EdgeCrafter (ECViT) backbone tests
 # ---------------------------------------------------------------------------

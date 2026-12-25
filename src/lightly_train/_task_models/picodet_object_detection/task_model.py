@@ -21,8 +21,10 @@ from torchvision.ops import box_convert
 from typing_extensions import Self
 
 from lightly_train import _torch_helpers
-from lightly_train._export import tensorrt_helpers
-from lightly_train._export.export_onnx import ONNXExportMixin
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
+)
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
@@ -47,7 +49,7 @@ from lightly_train.types import PathLike
 logger = logging.getLogger(__name__)
 
 
-class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
+class PicoDetObjectDetection(TaskModel, TensorRTExportMixin):
     """PicoDet-S object detection model.
 
     PicoDet is a lightweight anchor-free object detector designed for
@@ -208,6 +210,11 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             image_size=self.image_size,
             input_channels=self._expected_input_channels,
         )
+
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return self._config.tensorrt_export_policy(precision=precision)
 
     @property
     def is_deploy_mode(self) -> bool:
@@ -606,32 +613,34 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
             raw=self(batch), metadata=metadata, threshold=threshold
         )
 
-    def verify_onnx_export_outputs(
+    def verify_export_outputs(
         self,
         *,
         torch_outputs: BaseModelOutput,
-        onnx_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
     ) -> None:
         if not isinstance(torch_outputs, ObjectDetectionBatchOutput) or not isinstance(
-            onnx_outputs, ObjectDetectionBatchOutput
+            exported_outputs, ObjectDetectionBatchOutput
         ):
             raise TypeError(
-                "PicoDet ONNX verification expects ObjectDetectionBatchOutput instances."
+                "PicoDet export verification expects ObjectDetectionBatchOutput instances."
             )
         # Rounding can flip which anchors pass the peak filter. Compare scores only on
         # anchors that both outputs keep. fp16 clamps the suppression logit to the
         # fp16 minimum or -inf.
-        onnx_logits = onnx_outputs.logits.float().to(torch_outputs.logits.device)
+        exported_logits = exported_outputs.logits.float().to(
+            torch_outputs.logits.device
+        )
         torch_logits = torch_outputs.logits
         suppressed_max = torch.finfo(torch.float16).min
-        kept = (onnx_logits > suppressed_max).any(dim=-1) & (
+        kept = (exported_logits > suppressed_max).any(dim=-1) & (
             torch_logits > suppressed_max
         ).any(dim=-1)
         torch.testing.assert_close(
-            onnx_logits[kept].sigmoid(),
+            exported_logits[kept].sigmoid(),
             torch_logits[kept].sigmoid(),
             msg=lambda message: (
-                f'ONNX validation failed for output "logits": {message}'
+                f'Export validation failed for output "logits": {message}'
             ),
             equal_nan=True,
             check_device=False,
@@ -642,9 +651,11 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
         )
         # Boxes do not depend on the peak filter, so compare them per anchor.
         torch.testing.assert_close(
-            onnx_outputs.boxes.float(),
+            exported_outputs.boxes.float(),
             torch_outputs.boxes,
-            msg=lambda message: f'ONNX validation failed for output "boxes": {message}',
+            msg=lambda message: (
+                f'Export validation failed for output "boxes": {message}'
+            ),
             equal_nan=True,
             check_device=False,
             check_dtype=False,
@@ -724,75 +735,4 @@ class PicoDetObjectDetection(TaskModel, ONNXExportMixin):
                 if num_channels is not None
                 else None
             ),
-        )
-
-    @torch.no_grad()
-    def export_tensorrt(
-        self,
-        out: PathLike,
-        *,
-        precision: Literal["fp32", "fp16"] = "fp32",
-        onnx_args: dict[str, Any] | None = None,
-        max_batchsize: int = 1,
-        opt_batchsize: int = 1,
-        min_batchsize: int = 1,
-        verbose: bool = False,
-    ) -> None:
-        """Build a TensorRT engine from an ONNX model.
-
-        .. note::
-            TensorRT is not part of LightlyTrain’s dependencies and must be installed separately.
-            Installation depends on your OS, Python version, GPU, and NVIDIA driver/CUDA setup.
-            See the [TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html) for more details.
-            On CUDA 12.x systems you can often install the Python package via `pip install tensorrt-cu12`.
-
-        This loads the ONNX file, parses it with TensorRT, infers the static input
-        shape (C, H, W) from the `"images"` input, and creates an engine with a
-        dynamic batch dimension in the range `[min_batchsize, opt_batchsize, max_batchsize]`.
-        Spatial dimensions must be static in the ONNX model (dynamic H/W are not yet supported).
-
-        The engine is serialized and written to `out`.
-
-        Args:
-            out:
-                Path where the TensorRT engine will be saved.
-            precision:
-                Precision for ONNX export and TensorRT engine building. Either
-                "fp32" or "fp16".
-            onnx_args:
-                Optional arguments to pass to `export_onnx` when exporting
-                the ONNX model prior to building the TensorRT engine. If None,
-                default arguments are used and the ONNX file is saved alongside
-                the TensorRT engine with the same name but `.onnx` extension.
-            max_batchsize:
-                Maximum supported batch size.
-            opt_batchsize:
-                Batch size TensorRT optimizes for.
-            min_batchsize:
-                Minimum supported batch size.
-            verbose:
-                Enable verbose TensorRT logging.
-
-        Raises:
-            FileNotFoundError: If the ONNX file does not exist.
-            RuntimeError: If the ONNX cannot be parsed or engine building fails.
-            ValueError: If batch size constraints are invalid or H/W are dynamic.
-        """
-        model_dtype = next(self.parameters()).dtype
-
-        onnx_args = dict(onnx_args) if onnx_args is not None else {}
-        onnx_args.setdefault("precision", precision)
-
-        tensorrt_helpers.export_tensorrt(
-            export_onnx_fn=self.export_onnx,
-            out=out,
-            precision=precision,
-            model_dtype=model_dtype,
-            onnx_args=onnx_args,
-            max_batchsize=max_batchsize,
-            opt_batchsize=opt_batchsize,
-            min_batchsize=min_batchsize,
-            fp32_attention_scores=False,
-            strongly_typed=False,
-            verbose=verbose,
         )

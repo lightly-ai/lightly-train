@@ -17,9 +17,12 @@ from PIL.Image import Image as PILImage
 from torch import Tensor
 from typing_extensions import Self, override
 
-from lightly_train._export import tensorrt_helpers
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
+)
 from lightly_train._models import package_helpers
 from lightly_train._models.dinov2_vit.dinov2_vit import DINOv2ViTModelWrapper
 from lightly_train._models.dinov2_vit.dinov2_vit_package import DINOV2_VIT_PACKAGE
@@ -27,7 +30,6 @@ from lightly_train._models.dinov2_vit.dinov2_vit_src.models.vision_transformer i
     DinoVisionTransformer as DINOv2VisionTransformer,
 )
 from lightly_train._models.dinov3.dinov3_convnext import DINOv3VConvNeXtModelWrapper
-from lightly_train._models.dinov3.dinov3_package import DINOV3_PACKAGE
 from lightly_train._models.dinov3.dinov3_src.models.convnext import ConvNeXt
 from lightly_train._models.dinov3.dinov3_src.models.vision_transformer import (
     DinoVisionTransformer as DINOv3VisionTransformer,
@@ -112,7 +114,7 @@ def _resolve_transformer_config(
     return config_factory()
 
 
-class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
+class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin):
     model_suffix = "ltdetr"
 
     def __init__(
@@ -173,8 +175,6 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         self.image_size = image_size
         self.classes = classes
         self.backbone_freeze = backbone_freeze
-        self._backbone_package_name = package_name
-        self._backbone_name = short_backbone
 
         if backbone_freeze:
             config.backbone_wrapper.finetune = False
@@ -342,30 +342,35 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         # we should move it to individual model configs in the future.
         return ONNXExportPrecisionPolicy(fp32_onnx_op_types=("Softmax", "MatMul"))
 
-    def verify_onnx_export_outputs(
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return self._config.tensorrt_export_policy(precision=precision)
+
+    def verify_export_outputs(
         self,
         *,
         torch_outputs: BaseModelOutput,
-        onnx_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
     ) -> None:
         if not isinstance(torch_outputs, ObjectDetectionBatchOutput) or not isinstance(
-            onnx_outputs, ObjectDetectionBatchOutput
+            exported_outputs, ObjectDetectionBatchOutput
         ):
             raise TypeError(
-                "LTDETRObjectDetection ONNX verification expects "
+                "LTDETRObjectDetection export verification expects "
                 "ObjectDetectionBatchOutput instances."
             )
         for output_name in ("logits", "boxes"):
             output_model = getattr(torch_outputs, output_name).sum(dim=1)
-            output_onnx = getattr(onnx_outputs, output_name)
-            if output_onnx.is_floating_point():
-                output_onnx = output_onnx.float()
-            output_onnx = output_onnx.sum(dim=1)
+            output_exported = getattr(exported_outputs, output_name)
+            if output_exported.is_floating_point():
+                output_exported = output_exported.float()
+            output_exported = output_exported.sum(dim=1)
             torch.testing.assert_close(
-                output_onnx,
+                output_exported,
                 output_model,
                 msg=lambda message: (
-                    f'ONNX validation failed for output "{output_name}": {message}'
+                    f'Export validation failed for output "{output_name}": {message}'
                 ),
                 equal_nan=True,
                 check_device=False,
@@ -666,92 +671,6 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
                 if num_channels is not None
                 else None
             ),
-        )
-
-    def export_tensorrt(
-        self,
-        out: PathLike,
-        *,
-        precision: Literal["fp32", "fp16"] = "fp32",
-        onnx_args: dict[str, Any] | None = None,
-        max_batchsize: int = 1,
-        opt_batchsize: int = 1,
-        min_batchsize: int = 1,
-        verbose: bool = False,
-    ) -> None:
-        """Build a TensorRT engine from an ONNX model.
-
-        .. note::
-            TensorRT is not part of LightlyTrain’s dependencies and must be installed separately.
-            Installation depends on your OS, Python version, GPU, and NVIDIA driver/CUDA setup.
-            See the [TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html) for more details.
-            On CUDA 12.x systems you can often install the Python package via `pip install tensorrt-cu12`.
-
-        This loads the ONNX file, parses it with TensorRT, infers the static input
-        shape (C, H, W) from the `"images"` input, and creates an engine with a
-        dynamic batch dimension in the range `[min_batchsize, opt_batchsize, max_batchsize]`.
-        Spatial dimensions must be static in the ONNX model (dynamic H/W are not yet supported).
-
-        The engine is serialized and written to `out`.
-
-        Args:
-            out:
-                Path where the TensorRT engine will be saved.
-            precision:
-                Precision for ONNX export and TensorRT engine building. Either
-                "fp32" or "fp16".
-            onnx_args:
-                Optional arguments to pass to `export_onnx` when exporting
-                the ONNX model prior to building the TensorRT engine. If None,
-                default arguments are used and the ONNX file is saved alongside
-                the TensorRT engine with the same name but `.onnx` extension.
-            max_batchsize:
-                Maximum supported batch size.
-            opt_batchsize:
-                Batch size TensorRT optimizes for.
-            min_batchsize:
-                Minimum supported batch size.
-            verbose:
-                Enable verbose TensorRT logging.
-
-        Raises:
-            FileNotFoundError: If the ONNX file does not exist.
-            RuntimeError: If the ONNX cannot be parsed or engine building fails.
-            ValueError: If batch size constraints are invalid or H/W are dynamic.
-        """
-        model_dtype = next(self.parameters()).dtype
-
-        onnx_args = dict(onnx_args) if onnx_args is not None else {}
-        onnx_args.setdefault("precision", precision)
-
-        strongly_typed = (
-            precision == "fp16"
-            and self._backbone_package_name == DINOV3_PACKAGE.name
-            and self._backbone_name == "vits16"
-        )
-        if strongly_typed:
-            logger.info(
-                "Using a strongly-typed TensorRT network for DINOv3 ViT-S to "
-                "preserve FP32 attention scores and prevent FP16 overflow."
-            )
-        else:
-            logger.info(
-                "Using a weakly-typed TensorRT network so TensorRT can optimize "
-                "layer precision."
-            )
-
-        tensorrt_helpers.export_tensorrt(
-            export_onnx_fn=self.export_onnx,
-            out=out,
-            precision=precision,
-            model_dtype=model_dtype,
-            onnx_args=onnx_args,
-            max_batchsize=max_batchsize,
-            opt_batchsize=opt_batchsize,
-            min_batchsize=min_batchsize,
-            fp32_attention_scores=False,
-            strongly_typed=strongly_typed,
-            verbose=verbose,
         )
 
 

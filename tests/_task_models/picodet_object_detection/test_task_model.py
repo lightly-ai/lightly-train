@@ -232,7 +232,7 @@ def test_model_input_spec__uses_channels_and_image_size() -> None:
     assert spec.input_specs["images"].is_batched is True
 
 
-def test_onnx_export_metadata() -> None:
+def test_export_metadata() -> None:
     model = PicoDetObjectDetection(
         model_name="picodet/s-416",
         image_size=(256, 320),
@@ -242,7 +242,7 @@ def test_onnx_export_metadata() -> None:
         load_weights=False,
     )
 
-    metadata = model.onnx_export_metadata()
+    metadata = model.export_metadata()
 
     assert metadata["lightly_train_version"] == __version__
     assert metadata["license_info"] == LICENSE_INFO

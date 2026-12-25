@@ -40,8 +40,8 @@ def test_model_input_spec__uses_channels_and_image_size() -> None:
     assert spec.input_specs["images"].is_batched is True
 
 
-def test_onnx_export_metadata() -> None:
-    metadata = _model().onnx_export_metadata()
+def test_export_metadata() -> None:
+    metadata = _model().export_metadata()
     assert metadata["lightly_train_version"] == __version__
     assert metadata["license_info"] == LICENSE_INFO
     assert json.loads(metadata["image_normalize"]) == {

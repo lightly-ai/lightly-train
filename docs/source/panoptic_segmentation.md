@@ -443,10 +443,11 @@ the
 [TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
 for more details.
 
-On CUDA 12.x systems you can often install the Python package via:
+TensorRT 11 is not supported yet. On CUDA 12.x systems you can often install the Python
+package via:
 
 ```bash
-pip install tensorrt-cu12
+pip install "tensorrt-cu12<11"
 ```
 
 ```python
