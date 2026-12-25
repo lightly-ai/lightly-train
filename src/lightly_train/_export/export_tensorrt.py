@@ -50,7 +50,7 @@ class TensorRTExportMixin(ONNXExportMixin):
         opt_batchsize: int = 1,
         min_batchsize: int = 1,
         verbose: bool = False,
-        verify: bool | None = None,
+        verify: bool = True,
     ) -> None:
         """Build a TensorRT engine from an ONNX model.
 
@@ -89,9 +89,8 @@ class TensorRTExportMixin(ONNXExportMixin):
                 Enable verbose TensorRT logging.
             verify:
                 If True, compare the outputs of the ONNX model and of the TensorRT
-                engine to the PyTorch model. If None, use `verify` from `onnx_args`
-                if set, otherwise True. Set `verify` in `onnx_args` to control the
-                ONNX check separately.
+                engine to the PyTorch model. Set `verify` in `onnx_args` to control
+                the ONNX check separately.
 
         Raises:
             AssertionError: If the verification fails.
@@ -107,8 +106,6 @@ class TensorRTExportMixin(ONNXExportMixin):
 
         onnx_args = dict(onnx_args) if onnx_args is not None else {}
         onnx_args.setdefault("precision", precision)
-        if verify is None:
-            verify = onnx_args.get("verify", True)
         onnx_args.setdefault("verify", verify)
 
         policy = self.tensorrt_export_policy(precision)
@@ -132,10 +129,12 @@ class TensorRTExportMixin(ONNXExportMixin):
         if verify:
             # A static ONNX batch size fixes the batch size of the engine.
             dynamic_batch_size = onnx_args.get("dynamic_batch_size", True)
+            # Batch size 1 would not detect outputs that are only wrong for batches.
+            dynamic_verify_batch_size = min(max_batchsize, max(min_batchsize, 2))
             self._verify_tensorrt_export(
                 out=out,
                 batch_size=(
-                    min_batchsize
+                    dynamic_verify_batch_size
                     if dynamic_batch_size
                     else onnx_args.get("batch_size", 1)
                 ),
