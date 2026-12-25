@@ -21,6 +21,7 @@ from lightly_train._commands import common_helpers, train_task_helpers
 from lightly_train._commands.benchmark_backends import (
     ObjectDetectionBackend,
     ONNXBackend,
+    OpenVINOBackend,
     TensorRTBackend,
     TorchBackend,
 )
@@ -38,6 +39,7 @@ from lightly_train._commands.benchmark_types import (
     DeviceInfo,
     MpsDeviceInfo,
     ONNXBackendArgs,
+    OpenVINOBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
     TorchPrecision,
@@ -131,9 +133,9 @@ def benchmark_object_detection(
             configuration.
         backend_args:
             Backend configuration. Use ``format`` to select the backend:
-            ``"torch"`` (default), ``"onnx"``, or ``"tensorrt"``. ONNX and
-            TensorRT backends accept an optional ``export_args`` dict
-            forwarded to ``model.export_onnx()``.
+            ``"torch"`` (default), ``"onnx"``, ``"openvino"``, or ``"tensorrt"``.
+            All backends except ``"torch"`` accept an optional ``export_args`` dict
+            forwarded to the model's export method.
         sahi_args:
             If given, benchmark Slicing Aided Hyper Inference instead of plain
             inference: every image is tiled and the tile predictions are merged back
@@ -220,6 +222,18 @@ def _benchmark_object_detection_from_config(
     backend: ObjectDetectionBackend
     if isinstance(backend_args, ONNXBackendArgs):
         backend = ONNXBackend(
+            model=model,
+            backend_args=backend_args,
+            batch_size=config.batch_size,
+            out_dir=out_dir,
+            device=device,
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
+            threshold=config.threshold,
+            sahi_config=sahi_config,
+        )
+    elif isinstance(backend_args, OpenVINOBackendArgs):
+        backend = OpenVINOBackend(
             model=model,
             backend_args=backend_args,
             batch_size=config.batch_size,
@@ -409,10 +423,10 @@ def _validate_sahi_backend(
 
     export_args = getattr(backend_args, "export_args", None) or {}
 
-    if isinstance(backend_args, ONNXBackendArgs):
+    if isinstance(backend_args, (ONNXBackendArgs, OpenVINOBackendArgs)):
         if not export_args.get("dynamic_batch_size", True):
             raise ValueError(
-                "sahi_args requires the ONNX backend to keep a dynamic batch "
+                f"sahi_args requires the {backend_args.format} backend to keep a dynamic batch "
                 "dimension, but export_args sets dynamic_batch_size=False. Tiling "
                 "makes the number of model input rows differ from batch to batch."
             )
@@ -595,6 +609,9 @@ def _resolve_device(
     if isinstance(backend_args, TensorRTBackendArgs):
         supported_types = ("cuda",)
         reason = "TensorRT backend requires a CUDA device."
+    elif isinstance(backend_args, OpenVINOBackendArgs):
+        supported_types = ("cpu",)
+        reason = "OpenVINO backend requires the CPU device."
     elif isinstance(backend_args, ONNXBackendArgs):
         if backend_args.provider.uses_cuda():
             supported_types = ("cuda",)
@@ -626,10 +643,12 @@ def _resolve_device(
 
     # Auto-detect device.
     if supported_types is not None:
-        if torch.cuda.is_available():
+        if "cuda" in supported_types and torch.cuda.is_available():
             return torch.device("cuda")
         if "mps" in supported_types and torch.backends.mps.is_available():
             return torch.device("mps")
+        if "cpu" in supported_types:
+            return torch.device("cpu")
         raise ValueError(f"No supported device is available. {reason}")
 
     # Default: prefer CUDA if available.

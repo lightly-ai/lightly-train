@@ -19,6 +19,7 @@ from typing_extensions import Self, override
 
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
+from lightly_train._export.export_openvino import OpenVINOExportMixin
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
@@ -114,7 +115,9 @@ def _resolve_transformer_config(
     return config_factory()
 
 
-class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin):
+class LTDETRObjectDetection(
+    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+):
     model_suffix = "ltdetr"
 
     def __init__(

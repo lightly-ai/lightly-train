@@ -21,6 +21,7 @@ from torch.optim.lr_scheduler import LinearLR
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._metrics.detection.task_metric import ObjectDetectionTaskMetricArgs
 from lightly_train._models.dinov2_vit.dinov2_vit_src.configs import (
     MODELS as DINOV2_MODELS,
@@ -1139,6 +1140,49 @@ def test_export_onnx__rejects_shape_overrides(tmp_path: Path) -> None:
             out=tmp_path / "model.onnx",
             shape_overrides={"images": (3, None, None)},
         )
+
+
+@pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
+@pytest.mark.parametrize(
+    "model_name, precision, dynamic_batch_size",
+    [
+        ("dinov3/vitt16-notpretrained-ltdetr", "fp32", True),
+        ("dinov3/vitt16-notpretrained-ltdetr", "fp32", False),
+        ("dinov3/vitt16-notpretrained-ltdetr", "fp16", True),
+        ("ltdetrv2-s", "fp32", True),
+    ],
+)
+def test_export_openvino(
+    tmp_path: Path,
+    model_name: str,
+    precision: Literal["fp32", "fp16"],
+    dynamic_batch_size: bool,
+) -> None:
+    import openvino as ov
+
+    model = LTDETRObjectDetection(
+        model_name=model_name,
+        classes={0: "car", 1: "person"},
+        image_size=(256, 256),
+        load_weights=False,
+    )
+
+    out = tmp_path / "model.xml"
+    # verify=True compares the outputs to the PyTorch model.
+    model.export_openvino(
+        out=out,
+        precision=precision,
+        batch_size=3,
+        dynamic_batch_size=dynamic_batch_size,
+        verify=True,
+    )
+
+    compiled_model = ov.Core().compile_model(out, "CPU")
+    batch_size = 1 if dynamic_batch_size else 3
+    outputs = compiled_model({"images": torch.rand(batch_size, 3, 256, 256).numpy()})
+    assert outputs["logits"].shape[0] == batch_size
+    assert outputs["logits"].shape[2] == 2
+    assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
 
 
 # migraphx is installed with apt and has no package metadata.
