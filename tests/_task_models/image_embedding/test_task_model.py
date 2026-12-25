@@ -8,17 +8,25 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import torch
+from lightning_utilities.core.imports import RequirementCache
 
 import lightly_train
 from lightly_train._checkpoint import Checkpoint
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._models import package_helpers
 from lightly_train._models.embedding_model import EmbeddingModel
+from lightly_train._pre_post_processing.image_embedding import (
+    ImageEmbeddingBatchOutput,
+)
 from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
 
 from ... import helpers
+
+_EXPORT_MODELS = ["torchvision/resnet18", "dinov3/vitt16", "dinov3/convnext-tiny"]
 
 
 class TestImageEmbedding:
@@ -69,6 +77,127 @@ class TestImageEmbedding:
         model.train()
         model.predict(torch.rand(3, 32, 32))
         assert not model.training
+
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
+    def test_model_input_spec(self) -> None:
+        model = _get_model("dinov3/vitt16", num_channels=4)
+        spec = model.model_input_spec
+        assert list(spec.input_specs) == ["images"]
+        assert spec.input_specs["images"].shape == (4, 224, 224)
+
+    def test_verify_export_outputs(self) -> None:
+        model = _get_model("torchvision/resnet18")
+        embeddings = torch.rand(2, 512)
+        model.verify_export_outputs(
+            torch_outputs=ImageEmbeddingBatchOutput(embeddings),
+            exported_outputs=ImageEmbeddingBatchOutput(
+                (embeddings + 0.01 * torch.rand(2, 512)).half()
+            ),
+        )
+
+    @pytest.mark.parametrize("case", ["reordered", "one_image_wrong", "nan"])
+    def test_verify_export_outputs__fails(self, case: str) -> None:
+        model = _get_model("torchvision/resnet18")
+        embeddings = torch.rand(2, 512)
+        exported = embeddings.clone()
+        if case == "reordered":
+            exported = exported.flip(1)
+        elif case == "one_image_wrong":
+            exported[1] = torch.rand(512)
+        else:
+            exported[1, 0] = float("nan")
+        with pytest.raises(AssertionError, match="Export validation failed"):
+            model.verify_export_outputs(
+                torch_outputs=ImageEmbeddingBatchOutput(embeddings),
+                exported_outputs=ImageEmbeddingBatchOutput(exported),
+            )
+
+    @pytest.mark.requires("onnx", "onnxruntime", "onnxslim", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize("model_name", _EXPORT_MODELS)
+    def test_export_onnx(self, model_name: str, tmp_path: Path) -> None:
+        import onnx
+        import onnxruntime as ort
+
+        model = _get_model(model_name, embed_dim=16)
+        out = tmp_path / "model.onnx"
+        model.export_onnx(out)
+
+        # Not supported by MIGraphX.
+        op_types = {node.op_type for node in onnx.load(out).graph.node}
+        assert op_types.isdisjoint({"Loop", "SequenceEmpty"})
+
+        session = ort.InferenceSession(str(out), providers=["CPUExecutionProvider"])
+        assert [output.name for output in session.get_outputs()] == ["embeddings"]
+        # Use a different batch size than the one used for tracing.
+        images = torch.rand(3, 3, 224, 224)
+        embeddings = session.run(None, {"images": images.numpy()})[0]
+        with torch.no_grad():
+            expected = model(images).embeddings
+        torch.testing.assert_close(
+            torch.from_numpy(embeddings), expected, atol=5e-3, rtol=1e-1
+        )
+
+    @pytest.mark.requires("onnx", "onnxruntime", TORCH_DIM_HINTS_AVAILABLE)
+    def test_export_onnx__static_batch_size(self, tmp_path: Path) -> None:
+        import onnx
+
+        out = tmp_path / "model.onnx"
+        _get_model("torchvision/resnet18").export_onnx(
+            out, batch_size=3, dynamic_batch_size=False, simplify=False
+        )
+        shape = onnx.load(out).graph.input[0].type.tensor_type.shape
+        assert [dim.dim_value for dim in shape.dim] == [3, 3, 224, 224]
+
+    @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize("model_name", _EXPORT_MODELS)
+    @pytest.mark.parametrize("precision", ["fp32", "fp16"])
+    def test_export_openvino(
+        self, model_name: str, precision: Literal["fp32", "fp16"], tmp_path: Path
+    ) -> None:
+        import openvino as ov
+
+        out = tmp_path / "model.xml"
+        # verify=True compares the outputs to the PyTorch model.
+        _get_model(model_name, embed_dim=16).export_openvino(
+            out, precision=precision, verify=True
+        )
+        compiled_model = ov.Core().compile_model(out, "CPU")
+        outputs = compiled_model({"images": torch.rand(3, 3, 224, 224).numpy()})
+        assert outputs["embeddings"].shape == (3, 16)
+
+    # migraphx is installed with apt and has no package metadata.
+    @pytest.mark.requires(RequirementCache(module="migraphx"), "onnx", "onnxruntime")
+    @pytest.mark.gpu
+    @pytest.mark.parametrize("model_name", _EXPORT_MODELS)
+    @pytest.mark.parametrize("precision", ["fp32", "fp16"])
+    def test_export_migraphx(
+        self, model_name: str, precision: Literal["fp32", "fp16"], tmp_path: Path
+    ) -> None:
+        import migraphx  # type: ignore[import-not-found]
+        import numpy as np
+
+        model = _get_model(model_name, embed_dim=16)
+        out = tmp_path / "model.mxr"
+        model.export_migraphx(out, precision=precision, batch_size=2)
+
+        images = torch.rand(2, 3, 224, 224)
+        with torch.no_grad():
+            expected = model.cpu()(images).embeddings
+        program = migraphx.load(str(out))
+        outputs = program.run({"images": migraphx.argument(images.numpy())})
+        assert len(outputs) == 1
+        torch.testing.assert_close(
+            torch.from_numpy(np.array(outputs[0])).float(),
+            expected,
+            atol=2e-2,
+            rtol=1e-1,
+        )
+
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
+    def test_export__dinov2_not_supported(self) -> None:
+        model = _get_model("dinov2/_vittest14")
+        with pytest.raises(NotImplementedError, match="DINOv2"):
+            model.export()
 
 
 def test_load_model__after_pretrain(tmp_path: Path) -> None:

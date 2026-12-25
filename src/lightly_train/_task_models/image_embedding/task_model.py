@@ -8,13 +8,22 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 from PIL.Image import Image as PILImage
 from torch import Tensor
+from torch.nn import functional as F
 
 from lightly_train._checkpoint import CheckpointLightlyTrain
+from lightly_train._export.export_migraphx import MIGraphXExportMixin
+from lightly_train._export.export_openvino import OpenVINOExportMixin
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
+)
+from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
+from lightly_train._models.dinov2_vit.dinov2_vit import DINOv2ViTModelWrapper
 from lightly_train._models.embedding_model import EmbeddingModel
 from lightly_train._pre_post_processing.image_embedding import (
     ImageEmbeddingBatchOutput,
@@ -23,14 +32,27 @@ from lightly_train._pre_post_processing.image_embedding import (
     ImageEmbeddingPreprocessor,
 )
 from lightly_train._task_models.task_model import TaskModel
+from lightly_train._task_models.task_model_io import (
+    BaseModelOutput,
+    ModelInputSpec,
+    TensorSpec,
+)
 from lightly_train.types import PathLike
+
+if TYPE_CHECKING:
+    from torch.export import ExportedProgram
 
 # TODO(Lionel, 12/2026): Make the image size configurable. Pretraining checkpoints do not
 # contain an image size, so the default of the embed command is used.
 IMAGE_SIZE = (224, 224)
 
+# Minimum similarity between the embeddings of the exported and the PyTorch model.
+MIN_EXPORT_COSINE_SIMILARITY = 0.999
 
-class ImageEmbedding(TaskModel):
+
+class ImageEmbedding(
+    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+):
     """Embeds images with a pretrained model."""
 
     model_suffix = "embedding"
@@ -76,10 +98,93 @@ class ImageEmbedding(TaskModel):
         """Dimension of the embeddings."""
         return self.embedding_model.embed_dim
 
-    def forward(self, images: Tensor) -> ImageEmbeddingBatchOutput:
-        return ImageEmbeddingBatchOutput(
-            embeddings=self.embedding_model(images).flatten(start_dim=1)
+    @property
+    def model_input_spec(self) -> ModelInputSpec:
+        check_model_input_spec_requirements()
+        from torch.export import Dim
+
+        return ModelInputSpec(
+            input_specs={
+                "images": TensorSpec(
+                    shape=(len(self.image_normalize["mean"]), *self.image_size),
+                    dtype=torch.float32,
+                    is_batched=True,
+                )
+            },
+            input_dynamic_shapes={
+                "images": (
+                    Dim("batch_size", min=1, max=128),
+                    Dim.STATIC,
+                    Dim.STATIC,
+                    Dim.STATIC,
+                )
+            },
         )
+
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        # TODO(Lionel, 12/2026): Let users select the layers that stay in FP32.
+        return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
+
+    def verify_export_outputs(
+        self,
+        *,
+        torch_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
+    ) -> None:
+        if not isinstance(torch_outputs, ImageEmbeddingBatchOutput) or not isinstance(
+            exported_outputs, ImageEmbeddingBatchOutput
+        ):
+            raise TypeError(
+                "ImageEmbedding export verification expects ImageEmbeddingBatchOutput "
+                "instances."
+            )
+        similarity = F.cosine_similarity(
+            exported_outputs.embeddings.float().cpu(),
+            torch_outputs.embeddings.float().cpu(),
+            dim=-1,
+        )
+        # The comparison is False for NaN.
+        if not bool((similarity >= MIN_EXPORT_COSINE_SIMILARITY).all()):
+            raise AssertionError(
+                'Export validation failed for output "embeddings": Expected a cosine '
+                f"similarity of at least {MIN_EXPORT_COSINE_SIMILARITY} to the PyTorch "
+                f"model, got {similarity.tolist()}."
+            )
+
+    def export(
+        self,
+        *,
+        batch_size: int = 1,
+        dynamic_batch_size: bool = True,
+        shape_overrides: dict[str, tuple[int | None, ...]] | None = None,
+    ) -> ExportedProgram:
+        """Capture the model with the strict torch.export API.
+
+        Raises:
+            NotImplementedError: If the model has a DINOv2 backbone.
+        """
+        if isinstance(self.embedding_model.wrapped_model, DINOv2ViTModelWrapper):
+            raise NotImplementedError(
+                "Exporting image embedding models with a DINOv2 backbone is not "
+                "supported yet."
+            )
+        return super().export(
+            batch_size=batch_size,
+            dynamic_batch_size=dynamic_batch_size,
+            shape_overrides=shape_overrides,
+        )
+
+    def forward(self, images: Tensor) -> ImageEmbeddingBatchOutput:
+        wrapped_model = self.embedding_model.wrapped_model
+        features = wrapped_model.forward_features(images)
+        # Pooling channels-last features is exported to ONNX as a loop over a sequence,
+        # which MIGraphX does not support.
+        features["features"] = features["features"].contiguous()
+        x = wrapped_model.forward_pool(features)["pooled_features"]
+        x = self.embedding_model.embed_head(x)
+        return ImageEmbeddingBatchOutput(embeddings=x.flatten(start_dim=1))
 
     @torch.no_grad()
     def predict(

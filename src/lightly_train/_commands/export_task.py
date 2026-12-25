@@ -135,7 +135,8 @@ def _export_task_from_config(config: ExportTaskConfig) -> None:
     task_model = task_model_helpers.load_model(model=checkpoint_path)
     if isinstance(task_model, ImageEmbedding):
         raise ValueError(
-            "Image embedding models are not supported by `lightly_train.export_onnx`."
+            "Image embedding models are not supported by `lightly_train.export_onnx`. "
+            "Use `lightly_train.load_model(checkpoint).export_onnx(out)` instead."
         )
     task_model.eval()
 
