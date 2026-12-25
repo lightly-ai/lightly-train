@@ -115,17 +115,27 @@ class TaskAlignedTop1Assigner:
             best_scores, best_preds = metric_work[:, remaining].max(dim=0)
             gt_indices = torch.nonzero(remaining, as_tuple=False).squeeze(1)
 
-            unique_preds, inv = torch.unique(best_preds, return_inverse=True)
-            for idx, pred_idx in enumerate(unique_preds):
-                gt_mask = inv == idx
-                if not bool(gt_mask.any()):
-                    continue
-                best_local = torch.argmax(best_scores[gt_mask])
-                gt_global = gt_indices[gt_mask][best_local]
-                assigned_gt[pred_idx] = gt_global
-                assigned_ious[pred_idx] = ious[pred_idx, gt_global]
-                gt_assigned[gt_global] = True
-                metric_work[pred_idx, :] = 0
+            unique_preds, pred_groups = torch.unique(best_preds, return_inverse=True)
+            max_scores = best_scores.new_zeros(unique_preds.shape)
+            max_scores.scatter_reduce_(0, pred_groups, best_scores, reduce="amax")
+
+            # Keep the lowest GT index when scores tie, as argmax did.
+            best_score_gts = torch.where(
+                best_scores == max_scores[pred_groups], gt_indices, num_gt
+            )
+            # Use int32 because MPS does not support int64 scatter_reduce with torch<2.13.
+            winning_gts = torch.full_like(unique_preds, num_gt, dtype=torch.int32)
+            winning_gts.scatter_reduce_(
+                0, pred_groups, best_score_gts.int(), reduce="amin"
+            )
+            winning_gts = winning_gts.long()
+
+            assigned_gt[unique_preds] = winning_gts
+            assigned_ious[unique_preds] = ious[unique_preds, winning_gts].to(
+                dtype=assigned_ious.dtype
+            )
+            gt_assigned[winning_gts] = True
+            metric_work[unique_preds, :] = 0
 
         assigned_labels = torch.full((num_preds,), -1, device=device, dtype=torch.long)
         pos_mask = assigned_gt >= 0
