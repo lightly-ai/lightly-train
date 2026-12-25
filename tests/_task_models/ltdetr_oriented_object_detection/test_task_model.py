@@ -32,6 +32,7 @@ from lightly_train._task_models.ltdetr_oriented_object_detection.task_model impo
     LTDETROrientedObjectDetection,
 )
 
+from ... import helpers
 from ...helpers import assert_onnx_outputs_close
 
 
@@ -221,6 +222,31 @@ class TestLTDETROrientedObjectDetection:
         outputs = compiled_model({"images": images})
         assert outputs["logits"].shape == (batch_size, 20, 2)
         assert outputs["boxes"].shape == (batch_size, 20, 5)
+
+    @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+    # run=False because the crash kills the pytest process.
+    @pytest.mark.xfail(
+        sys.platform.startswith("win"),
+        reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+        run=False,
+    )
+    def test_export_openvino__int8(
+        self, model: LTDETROrientedObjectDetection, tmp_path: Path
+    ) -> None:
+        import openvino as ov
+
+        helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+        out = tmp_path / "model.xml"
+        model.export_openvino(
+            out=out, precision="int8", calibration_data=tmp_path / "images"
+        )
+
+        ov_model = ov.Core().read_model(out)
+        assert "FakeQuantize" in [op.get_type_name() for op in ov_model.get_ops()]
+        outputs = ov.Core().compile_model(ov_model, "CPU")(
+            {"images": torch.rand(1, 3, 128, 128).numpy()}
+        )
+        assert outputs["boxes"].shape == (1, 20, 5)
 
     # migraphx is installed with apt and has no package metadata.
     @pytest.mark.requires(RequirementCache(module="migraphx"), "onnx", "onnxruntime")
