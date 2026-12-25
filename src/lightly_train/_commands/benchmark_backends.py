@@ -18,6 +18,7 @@ from torch import Tensor
 from torch.nn import Module
 from typing_extensions import override
 
+from lightly_train import _torch_helpers
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
     ONNXBackendArgs,
@@ -208,11 +209,12 @@ class TorchBackend(ObjectDetectionBackend):
 
     @override
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
-        with torch.autocast(
-            device_type=self.device.type,
-            dtype=self.autocast_dtype,
-            enabled=self.autocast_dtype is not None,
-        ):
+        autocast = (
+            _torch_helpers.autocast_disabled(self.device.type)
+            if self.autocast_dtype is None
+            else torch.autocast(device_type=self.device.type, dtype=self.autocast_dtype)
+        )
+        with autocast:
             raw_outputs = self.model(images)
         return cast(ObjectDetectionBatchOutput, raw_outputs)
 

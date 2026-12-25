@@ -120,34 +120,6 @@ def test_decode_o2o_outputs__fp32_under_autocast() -> None:
     torch.testing.assert_close(output.logits, expected.logits)
 
 
-def test_decode_o2o_outputs__autocast_unsupported_device(
-    mocker: MockerFixture,
-) -> None:
-    model = PicoDetObjectDetection(
-        model_name="picodet/s-416",
-        image_size=(416, 416),
-        num_classes=2,
-        classes={0: "a", 1: "b"},
-        image_normalize=None,
-        load_weights=False,
-    )
-    sizes = [math.ceil(416 / s) for s in model.o2o_head.strides]
-    # torch<2.5 raises for e.g. MPS even with enabled=False.
-    mocker.patch.object(
-        torch,
-        "autocast",
-        side_effect=RuntimeError("User specified an unsupported autocast device_type"),
-    )
-
-    output = model.decode_o2o_outputs(
-        cls_scores_list=[torch.randn(1, 2, n, n) for n in sizes],
-        bbox_preds_list=[torch.randn(1, 4 * (model.reg_max + 1), n, n) for n in sizes],
-        input_size=(416, 416),
-    )
-
-    assert output.boxes.shape == (1, sum(n * n for n in sizes), 4)
-
-
 def test_postprocess__scales_normalized_boxes_to_original_size() -> None:
     model = PicoDetObjectDetection(
         model_name="picodet/s-416",

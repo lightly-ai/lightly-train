@@ -368,7 +368,7 @@ class TransformerDecoder(nn.Module):
             # hotspot in RTDETR-style decoders, especially with EMA weights
             # that can drift into regions where the MLP output exceeds fp16's
             # ~65K range.
-            with torch.amp.autocast(device_type=output.device.type, enabled=False):
+            with _torch_helpers.autocast_disabled(output.device.type):
                 output_fp32 = output.float()
                 ref_points_detach_fp32 = ref_points_detach.float()
                 bbox_delta_fp32 = bbox_head[i](output_fp32)
@@ -384,9 +384,7 @@ class TransformerDecoder(nn.Module):
                 if i == 0:
                     dec_out_bboxes.append(inter_ref_bbox_fp32)
                 else:
-                    with torch.amp.autocast(
-                        device_type=output.device.type, enabled=False
-                    ):
+                    with _torch_helpers.autocast_disabled(output.device.type):
                         dec_out_bboxes.append(
                             F.sigmoid(
                                 bbox_delta_fp32 + inverse_sigmoid(inter_ref_bbox_fp32)
