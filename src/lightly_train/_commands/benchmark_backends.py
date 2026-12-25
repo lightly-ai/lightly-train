@@ -404,6 +404,9 @@ class OpenVINOBackend(ObjectDetectionBackend):
             raise TypeError(f"{type(model).__name__} does not support OpenVINO export.")
         import openvino as ov
 
+        # Keep the whole model on one device. super().__init__() moves the
+        # postprocessor, a submodule of the model, to the CPU.
+        model.to("cpu")
         export_kwargs = (
             dict(backend_args.export_args) if backend_args.export_args else {}
         )

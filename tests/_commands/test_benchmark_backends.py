@@ -38,6 +38,9 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPreprocessor,
     ObjectDetectionSAHIConfig,
 )
+from lightly_train._task_models.picodet_object_detection.task_model import (
+    PicoDetObjectDetection,
+)
 from lightly_train._task_models.task_model import TaskModel
 
 
@@ -296,6 +299,45 @@ class TestOpenVINOBackend:
                 preprocessor=_preprocessor(),
                 postprocessor=_RecordingPostprocessor(),
             )
+
+    @pytest.mark.requires("openvino")
+    @pytest.mark.parametrize(
+        "device",
+        [
+            pytest.param("cuda", marks=pytest.mark.gpu),
+            pytest.param(
+                "mps",
+                marks=pytest.mark.skipif(
+                    not torch.backends.mps.is_available(), reason="MPS not available"
+                ),
+            ),
+        ],
+    )
+    def test_init__keeps_model_on_one_device(
+        self, tmp_path: Path, mocker: MockerFixture, device: str
+    ) -> None:
+        mocker.patch("openvino.Core")
+        mocker.patch.object(PicoDetObjectDetection, "export_openvino")
+        model = PicoDetObjectDetection(
+            model_name="picodet/s-416",
+            image_size=(128, 128),
+            num_classes=2,
+            classes={0: "class_0", 1: "class_1"},
+            load_weights=False,
+        ).to(device)
+
+        OpenVINOBackend(
+            model=model,
+            backend_args=OpenVINOBackendArgs(),
+            batch_size=1,
+            out_dir=tmp_path,
+            device=torch.device("cpu"),
+            preprocessor=_preprocessor(),
+            postprocessor=model.postprocessor,
+        )
+
+        tensors = [*model.parameters(), *model.buffers()]
+        assert {tensor.device.type for tensor in tensors} == {"cpu"}
 
     def test_forward(self) -> None:
         def compiled_model(inputs: dict[str, Any]) -> dict[str, Any]:
