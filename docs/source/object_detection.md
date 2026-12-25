@@ -836,6 +836,62 @@ exporting to TensorRT.
 You can also learn more about exporting LTDETR to TensorRT using our Colab notebook:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/object_detection_export.ipynb)
 
+(object-detection-openvino)=
+
+## Exporting a Checkpoint to OpenVINO
+
+[OpenVINO](https://docs.openvino.ai) runs models on Intel hardware. The export is tested
+on CPU.
+
+### Requirements
+
+OpenVINO export requires Python 3.10 or newer and PyTorch 2.6 or newer:
+
+```bash
+pip install "lightly-train[openvino]"
+```
+
+```python
+import lightly_train
+
+# Instantiate the model from a checkpoint.
+model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
+
+# Export to OpenVINO. Writes model.xml and model.bin.
+model.export_openvino(
+    out="out/my_experiment/exported_models/model.xml",
+    # precision="fp16", # Store FP16 weights for a smaller file.
+)
+```
+
+See {py:meth}`~.LTDETRObjectDetection.export_openvino` for all available options when
+exporting to OpenVINO.
+
+The exported model has one input, `images`, and two outputs: `logits` and `boxes`. Boxes
+are normalized and in `cxcywh` format. Pre- and postprocessing are not included. Class
+names and image normalization are stored in the model:
+
+```python
+import json
+
+import openvino as ov
+
+core = ov.Core()
+model = core.read_model("out/my_experiment/exported_models/model.xml")
+classes = json.loads(model.get_rt_info(["model_info", "classes"]).value)
+# Prepare the model for the target device. The exported file is device-independent.
+compiled_model = core.compile_model(model, "CPU")
+outputs = compiled_model({"images": images})  # (batch_size, 3, height, width)
+logits, boxes = outputs["logits"], outputs["boxes"]
+```
+
+```{note}
+`precision` only sets how the weights are stored. OpenVINO selects the inference
+precision when the model is loaded, depending on the device. An FP16 model can still run
+in FP32 on a CPU and is not necessarily faster. Request a specific precision with
+`core.compile_model(model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"})`.
+```
+
 (object-detection-benchmark)=
 
 ## Benchmarking

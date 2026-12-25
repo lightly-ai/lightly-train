@@ -19,6 +19,7 @@ from typing_extensions import Self, override
 
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
+from lightly_train._export.export_openvino import OpenVINOExportMixin
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
@@ -114,7 +115,9 @@ def _resolve_transformer_config(
     return config_factory()
 
 
-class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin):
+class LTDETRObjectDetection(
+    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+):
     model_suffix = "ltdetr"
 
     def __init__(
@@ -347,30 +350,30 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin, TensorRTExportMixin)
     ) -> TensorRTExportPolicy:
         return self._config.tensorrt_export_policy(precision=precision)
 
-    def verify_onnx_export_outputs(
+    def verify_export_outputs(
         self,
         *,
         torch_outputs: BaseModelOutput,
-        onnx_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
     ) -> None:
         if not isinstance(torch_outputs, ObjectDetectionBatchOutput) or not isinstance(
-            onnx_outputs, ObjectDetectionBatchOutput
+            exported_outputs, ObjectDetectionBatchOutput
         ):
             raise TypeError(
-                "LTDETRObjectDetection ONNX verification expects "
+                "LTDETRObjectDetection export verification expects "
                 "ObjectDetectionBatchOutput instances."
             )
         for output_name in ("logits", "boxes"):
             output_model = getattr(torch_outputs, output_name).sum(dim=1)
-            output_onnx = getattr(onnx_outputs, output_name)
-            if output_onnx.is_floating_point():
-                output_onnx = output_onnx.float()
-            output_onnx = output_onnx.sum(dim=1)
+            output_exported = getattr(exported_outputs, output_name)
+            if output_exported.is_floating_point():
+                output_exported = output_exported.float()
+            output_exported = output_exported.sum(dim=1)
             torch.testing.assert_close(
-                output_onnx,
+                output_exported,
                 output_model,
                 msg=lambda message: (
-                    f'ONNX validation failed for output "{output_name}": {message}'
+                    f'Export validation failed for output "{output_name}": {message}'
                 ),
                 equal_nan=True,
                 check_device=False,

@@ -63,16 +63,16 @@ class _Model(TaskModel, ONNXExportMixin):
     def forward(self, images: Tensor) -> _Output:
         return _Output(scores=images.mean(dim=(1, 2, 3)) * self.weight)
 
-    def verify_onnx_export_outputs(
-        self, *, torch_outputs: BaseModelOutput, onnx_outputs: BaseModelOutput
+    def verify_export_outputs(
+        self, *, torch_outputs: BaseModelOutput, exported_outputs: BaseModelOutput
     ) -> None:
         assert isinstance(torch_outputs, _Output)
-        assert isinstance(onnx_outputs, _Output)
-        torch.testing.assert_close(torch_outputs.scores, onnx_outputs.scores)
+        assert isinstance(exported_outputs, _Output)
+        torch.testing.assert_close(torch_outputs.scores, exported_outputs.scores)
 
 
 @pytest.mark.requires(TORCH_ONNX_DYNAMO_AVAILABLE, TORCH_DIM_HINTS_AVAILABLE)
-def test_export_mixin__creates_strict_exported_program() -> None:
+def test_dynamo_export_mixin__creates_strict_exported_program() -> None:
     model = _Model()
 
     program = model.export()

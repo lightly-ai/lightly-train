@@ -144,6 +144,19 @@ class TestObjectDetectionBackend:
         assert raw.logits.shape[0] == sum(item.num_rows for item in metadata)
         assert raw.logits.shape[0] > 2
 
+    def test_run_batch__pads_static_batch(self, mocker: MockerFixture) -> None:
+        model = _FakeModel()
+        backend = _torch_backend(model)
+        backend.static_batch_size = 4
+        forward = mocker.spy(model, "forward")
+
+        backend.run_batch(_batch((8, 8), (8, 8), (8, 8)))
+
+        assert forward.call_args.args[0].shape[0] == 4
+        (raw,) = _postprocessor(backend).raw_inputs
+        assert raw.logits.shape[0] == 3
+        assert raw.boxes.shape[0] == 3
+
     def test_run_batch__decodes_in_fp32(self) -> None:
         backend = _torch_backend(_FakeModel(output_dtype=torch.bfloat16))
 
