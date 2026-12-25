@@ -167,31 +167,49 @@ class TestTensorRTExportMixin:
         assert export.call_args_list[1].kwargs["strongly_typed"] is True
 
     @pytest.mark.parametrize(
-        ("verify", "onnx_args", "expected_onnx_verify"),
+        ("verify", "onnx_args", "expected_onnx_verify", "expected_engine_verify"),
         [
+            pytest.param(
+                None,
+                None,
+                True,
+                True,
+                marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
+            ),
+            (None, {"verify": False}, False, False),
+            pytest.param(
+                None,
+                {"verify": True},
+                True,
+                True,
+                marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
+            ),
             pytest.param(
                 True,
                 None,
                 True,
+                True,
                 marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
             ),
-            (False, None, False),
+            (False, None, False, False),
             pytest.param(
                 True,
                 {"verify": False},
                 False,
+                True,
                 marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
             ),
-            (False, {"verify": True}, True),
+            (False, {"verify": True}, True, False),
         ],
     )
     def test_export_tensorrt__verify(
         self,
         tmp_path: Path,
         mocker: MockerFixture,
-        verify: bool,
+        verify: bool | None,
         onnx_args: dict[str, Any] | None,
         expected_onnx_verify: bool,
+        expected_engine_verify: bool,
     ) -> None:
         export = mocker.patch(
             "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
@@ -206,7 +224,7 @@ class TestTensorRTExportMixin:
         )
 
         assert export.call_args.kwargs["onnx_args"]["verify"] is expected_onnx_verify
-        assert run_engine.called is verify
+        assert run_engine.called is expected_engine_verify
 
     @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
     def test_export_tensorrt__verify_raises_on_different_outputs(
@@ -227,7 +245,7 @@ class TestTensorRTExportMixin:
     @pytest.mark.parametrize(
         ("onnx_args", "expected_batch_size"),
         [
-            (None, 4),
+            (None, 2),
             ({"dynamic_batch_size": False}, 1),
             ({"dynamic_batch_size": False, "batch_size": 3}, 3),
         ],
@@ -252,6 +270,7 @@ class TestTensorRTExportMixin:
             onnx_args=onnx_args,
             max_batchsize=8,
             opt_batchsize=4,
+            min_batchsize=2,
         )
 
         images = run_engine.call_args.kwargs["inputs"]["images"]

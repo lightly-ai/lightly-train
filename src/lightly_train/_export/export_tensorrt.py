@@ -50,7 +50,7 @@ class TensorRTExportMixin(ONNXExportMixin):
         opt_batchsize: int = 1,
         min_batchsize: int = 1,
         verbose: bool = False,
-        verify: bool = True,
+        verify: bool | None = None,
     ) -> None:
         """Build a TensorRT engine from an ONNX model.
 
@@ -89,8 +89,9 @@ class TensorRTExportMixin(ONNXExportMixin):
                 Enable verbose TensorRT logging.
             verify:
                 If True, compare the outputs of the ONNX model and of the TensorRT
-                engine to the PyTorch model. Set `verify` in `onnx_args` to control
-                the ONNX check separately.
+                engine to the PyTorch model. If None, use `verify` from `onnx_args`
+                if set, otherwise True. Set `verify` in `onnx_args` to control the
+                ONNX check separately.
 
         Raises:
             AssertionError: If the verification fails.
@@ -106,6 +107,8 @@ class TensorRTExportMixin(ONNXExportMixin):
 
         onnx_args = dict(onnx_args) if onnx_args is not None else {}
         onnx_args.setdefault("precision", precision)
+        if verify is None:
+            verify = onnx_args.get("verify", True)
         onnx_args.setdefault("verify", verify)
 
         policy = self.tensorrt_export_policy(precision)
@@ -132,7 +135,7 @@ class TensorRTExportMixin(ONNXExportMixin):
             self._verify_tensorrt_export(
                 out=out,
                 batch_size=(
-                    opt_batchsize
+                    min_batchsize
                     if dynamic_batch_size
                     else onnx_args.get("batch_size", 1)
                 ),
@@ -151,13 +154,23 @@ class TensorRTExportMixin(ONNXExportMixin):
                 "TensorRTExportMixin can only be used with TaskModel subclasses."
             )
         logger.info("Verifying TensorRT engine")
+        device = next(self.parameters()).device
+        # The output names do not depend on the batch size.
+        output = self(
+            **self.model_input_spec.example_inputs(
+                batch_size=1,
+                device=device,
+                dtype=torch.float32,
+                shape_overrides=shape_overrides,
+            )
+        )
+        output_names = [field.name for field in fields(output)]
         example_inputs = self.model_input_spec.example_inputs(
             batch_size=batch_size,
-            device=next(self.parameters()).device,
+            device=device,
             dtype=torch.float32,
             shape_overrides=shape_overrides,
         )
-        output_names = [field.name for field in fields(self(**example_inputs))]
 
         def run_tensorrt(inputs: dict[str, Tensor]) -> list[Tensor]:
             outputs = tensorrt_helpers.run_tensorrt_engine(
