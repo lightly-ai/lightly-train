@@ -660,6 +660,30 @@ def test_dinov2_vits14_ltdetr__constructs_and_runs_forward() -> None:
     assert output.boxes.shape == (1, 300, 4)
 
 
+@pytest.mark.parametrize("decoder_name", ["rtdetrv2", "dfine"])
+def test_forward__autocast_unsupported_device(
+    decoder_name: Literal["rtdetrv2", "dfine"], mocker: MockerFixture
+) -> None:
+    model = LTDETRObjectDetection(
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        classes={0: "class_0", 1: "class_1"},
+        image_size=(256, 256),
+        decoder_name=decoder_name,
+        load_weights=False,
+    )
+    model.eval()
+    model.deploy()
+    # torch<2.5 raises for e.g. MPS even with enabled=False.
+    error = RuntimeError("User specified an unsupported autocast device_type")
+    mocker.patch("torch.autocast", side_effect=error)
+    mocker.patch("torch.amp.autocast", side_effect=error)
+
+    with torch.no_grad():
+        output = model(torch.zeros(1, 3, 256, 256))
+
+    assert output.boxes.shape == (1, 300, 4)
+
+
 @pytest.mark.parametrize(
     ("patch_size", "expected_image_size"),
     [

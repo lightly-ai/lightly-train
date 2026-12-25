@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 from typing_extensions import Self
 
+from lightly_train import _torch_helpers
 from lightly_train._pre_post_processing.tiling import same_label_overlaps
 from lightly_train._task_models.task_model_io import RowIndexableOutput
 
@@ -98,7 +99,7 @@ def _mask_iou(masks1: Tensor, masks2: Tensor) -> Tensor:
     # matmul in fp16/bf16, which miscounts large masks.
     masks1_flat = masks1.flatten(1).float()
     masks2_flat = masks2.flatten(1).float()
-    with torch.autocast(device_type=masks1.device.type, enabled=False):
+    with _torch_helpers.autocast_disabled(masks1.device.type):
         intersection = masks1_flat @ masks2_flat.T
     union = (
         masks1_flat.sum(dim=1)[:, None] + masks2_flat.sum(dim=1)[None, :] - intersection
