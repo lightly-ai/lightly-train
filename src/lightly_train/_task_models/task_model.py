@@ -89,7 +89,10 @@ class TaskModel(Module):
         return False
 
     def deploy(self) -> Self:
-        """Optimize the model in place for inference when supported."""
+        """Put the model in eval mode and optimize it in place for inference when
+        supported.
+        """
+        self.eval()
         return self
 
     def predict(self, image: PathLike | PILImage | Tensor) -> Any:
@@ -122,6 +125,8 @@ class TaskModel(Module):
         """
         raise NotImplementedError()
 
+    # TODO(Lionel, 12/2026): Remove once every task model's forward returns raw
+    # outputs, as the object detection models already do.
     def forward_backend(self, x: Tensor) -> Any:
         """Run the model on a batched input and return raw outputs (pre-postprocess)."""
         raise NotImplementedError()
@@ -129,7 +134,7 @@ class TaskModel(Module):
     def postprocess(
         self,
         raw_outputs: Any,
-        metadata: Sequence[dict[str, Any]],
+        metadata: Sequence[object],
         **kwargs: Any,
     ) -> list[Any]:
         """Map raw outputs and per-image metadata into one result dict per image."""

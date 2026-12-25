@@ -10,16 +10,15 @@ from __future__ import annotations
 import gc
 import statistics
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import torch
-from albumentations import BboxParams
-from pydantic import Field
+from lightning_utilities.core.imports import RequirementCache
 from torch import Tensor
 from torch.utils.data import DataLoader
 
-from lightly_train._commands import common_helpers
+from lightly_train._commands import common_helpers, train_task_helpers
 from lightly_train._commands.benchmark_backends import (
     ObjectDetectionBackend,
     ONNXBackend,
@@ -28,18 +27,21 @@ from lightly_train._commands.benchmark_backends import (
 )
 from lightly_train._commands.benchmark_types import (
     BenchmarkBackendArgs,
+    BenchmarkObjectDetectionBatch,
     BenchmarkObjectDetectionConfig,
     BenchmarkResult,
+    BenchmarkSAHIArgs,
     BenchmarkStatistics,
     BenchmarkTimingResult,
     CpuDeviceInfo,
     CudaDeviceInfo,
     DescriptiveStatistics,
     DeviceInfo,
-    ObjectDetectionPrediction,
+    MpsDeviceInfo,
     ONNXBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
+    TorchPrecision,
 )
 from lightly_train._configs import validate
 from lightly_train._data import data_helpers as data_arg_helpers
@@ -54,26 +56,26 @@ from lightly_train._metrics.detection.task_metric import (
     ObjectDetectionTaskMetric,
     ObjectDetectionTaskMetricArgs,
 )
+from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionPostprocessor,
+    ObjectDetectionPreprocessor,
+    targets_to_torchmetrics,
+)
 from lightly_train._task_models import task_model_helpers
-from lightly_train._task_models.object_detection_components.utils import (
-    _denormalize_xyxy_boxes,
-    _yolo_to_xyxy,
-)
 from lightly_train._task_models.task_model import TaskModel
-from lightly_train._transforms.albumentations_helpers import (
-    ALBUMENTATIONS_GEQ_1_4_5,
-    ALBUMENTATIONS_GEQ_2_0_1,
+from lightly_train._transforms.task_transform import (
+    TaskTransform,
+    TaskTransformArgs,
 )
-from lightly_train._transforms.ltdetr_transforms.object_detection import (
-    LTDETRObjectDetectionCollateFunction,
-    LTDETRObjectDetectionTransform,
-    LTDETRObjectDetectionTransformArgs,
-)
-from lightly_train._transforms.transform import NormalizeArgs, ResizeArgs
 from lightly_train.types import (
     ObjectDetectionDatasetItem,
     PathLike,
 )
+
+# Autocast on MPS for the Torch backend with 16-mixed precision.
+TORCH_MPS_AUTOCAST_AVAILABLE = RequirementCache("torch>=2.5.0")
+# Autocast on MPS for the Torch backend with bf16-mixed precision.
+TORCH_MPS_AUTOCAST_BF16_AVAILABLE = RequirementCache("torch>=2.6.0")
 
 
 def benchmark_object_detection(
@@ -90,6 +92,8 @@ def benchmark_object_detection(
     overwrite: bool = False,
     device: str | None = None,
     backend_args: dict[str, Any] | BenchmarkBackendArgs | None = None,
+    sahi_args: dict[str, Any] | None = None,
+    metric_args: dict[str, Any] | None = None,
 ) -> BenchmarkResult:
     """Benchmark an object detection model on a validation dataset.
 
@@ -112,7 +116,10 @@ def benchmark_object_detection(
             Number of images to process at once.
         threshold:
             Score threshold for filtering detections. Predictions with scores
-            at or below this value are discarded.
+            at or below this value are discarded. With ``sahi_args`` a non-zero threshold
+            is strongly recommended: merging tiles runs non-maximum suppression over
+            the surviving detections of every tile, which is slow when nothing is
+            filtered out first.
         warmup_steps:
             Number of warmup batches to run before the benchmark. Warmup
             results are discarded. The dataloader restarts from the beginning
@@ -133,12 +140,24 @@ def benchmark_object_detection(
             ``"torch"`` (default), ``"onnx"``, or ``"tensorrt"``. ONNX and
             TensorRT backends accept an optional ``export_args`` dict
             forwarded to ``model.export_onnx()``.
+        sahi_args:
+            If given, benchmark Slicing Aided Hyper Inference instead of plain
+            inference: every image is tiled and the tile predictions are merged back
+            the same way ``model.predict_sahi()`` does. Accepts ``overlap``,
+            ``nms_iou_threshold``, and ``global_local_iou_threshold``, defaulting to
+            the values ``predict_sahi()`` uses, so ``{}`` enables tiling with those
+            defaults. ``None`` (default) disables tiling.
+        metric_args:
+            Metric arguments, same as in ``train_object_detection``. For example
+            ``{"classwise": True}`` adds per-class mAP.
 
     Returns:
         BenchmarkResult containing metric values and timing statistics.
     """
     if backend_args is None:
         backend_args = {"format": "torch"}
+    if metric_args is None:
+        metric_args = {}
     config = validate.pydantic_model_validate(BenchmarkObjectDetectionConfig, locals())
     return _benchmark_object_detection_from_config(config=config)
 
@@ -147,7 +166,9 @@ def _benchmark_object_detection_from_config(
     config: BenchmarkObjectDetectionConfig,
 ) -> BenchmarkResult:
     # Set up output directory.
-    out_dir = _get_out_dir(out=config.out, overwrite=config.overwrite)
+    out_dir = common_helpers.get_out_dir(
+        out=config.out, resume_interrupted=False, overwrite=config.overwrite
+    )
 
     # Load model if a path is given.
     model: TaskModel
@@ -157,9 +178,12 @@ def _benchmark_object_detection_from_config(
         model = task_model_helpers.load_model(model=config.model)
 
     backend_args = config.backend_args
+    _validate_sahi_backend(sahi_args=config.sahi_args, backend_args=backend_args)
 
-    # Build val transform args from the model.
-    transform_args = _build_val_transform_args(model=model)
+    preprocessor, postprocessor = _get_pre_post_processors(model)
+    sahi_config = (
+        None if config.sahi_args is None else config.sahi_args.to_sahi_config()
+    )
 
     # Set up validation data.
     data_arg_helpers.resolve_data_paths(config.data)
@@ -184,20 +208,19 @@ def _benchmark_object_detection_from_config(
         data_args=data_args,
         batch_size=config.batch_size,
         num_workers=num_workers,
-        transform_args=transform_args,
     )
     num_batches = len(val_dataloader)
-    if num_batches == 0:
+    dataset_size = len(val_dataloader.dataset)  # type: ignore[arg-type]
+    # Only full batches are timed.
+    if dataset_size < config.batch_size:
         raise ValueError(
             f"Not enough images in the dataset for batch_size={config.batch_size}. "
-            f"The dataset has {len(val_dataloader.dataset)} images."  # type: ignore[arg-type]
+            f"The dataset has {dataset_size} images."
         )
-    dataset_size = len(val_dataloader.dataset)  # type: ignore[arg-type]
-    total_images = min(num_batches, config.steps or num_batches) * config.batch_size
 
     # Set up metric.
     class_names = list(data_args.included_classes.values())
-    metric = _create_metric(class_names=class_names)
+    metric = _create_metric(class_names=class_names, metric_args=config.metric_args)
 
     device = _resolve_device(device=config.device, backend_args=backend_args)
     backend: ObjectDetectionBackend
@@ -207,8 +230,11 @@ def _benchmark_object_detection_from_config(
             backend_args=backend_args,
             batch_size=config.batch_size,
             out_dir=out_dir,
-            device=str(device),
+            device=device,
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
             threshold=config.threshold,
+            sahi_config=sahi_config,
         )
     elif isinstance(backend_args, TensorRTBackendArgs):
         backend = TensorRTBackend(
@@ -216,29 +242,37 @@ def _benchmark_object_detection_from_config(
             backend_args=backend_args,
             batch_size=config.batch_size,
             out_dir=out_dir,
-            device=str(device),
+            device=device,
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
             threshold=config.threshold,
+            sahi_config=sahi_config,
         )
     elif isinstance(backend_args, TorchBackendArgs):
         backend = TorchBackend(
             model=model,
             backend_args=backend_args,
             device=device,
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
             threshold=config.threshold,
+            sahi_config=sahi_config,
         )
     else:
         raise ValueError(f"Unsupported backend: {type(backend_args).__name__}")
 
-    # Warmup. Cycle through the dataloader if warmup_steps exceeds the
-    # number of batches.
+    # Warmup. Cycle through the dataloader if warmup_steps exceeds the number of full
+    # batches. A partial last batch is skipped because it has a different shape.
     if config.warmup_steps > 0:
         print(f"Running {config.warmup_steps} warmup steps...")
         step = 0
-        with torch.no_grad():
+        with torch.inference_mode():
             while step < config.warmup_steps:
                 for batch in val_dataloader:
                     if step >= config.warmup_steps:
                         break
+                    if len(batch["image"]) < config.batch_size:
+                        continue
                     backend.run_batch(batch)
                     step += 1
         print("Warmup complete.")
@@ -257,43 +291,39 @@ def _benchmark_object_detection_from_config(
     print_every = max(1, min(10, total_batches // 10))
 
     batch_times: list[float] = []
-    with torch.no_grad():
+    total_images = 0
+    with torch.inference_mode():
         for step, batch in enumerate(val_dataloader):
             if step >= total_batches:
                 break
 
             predictions, t_infer = backend.run_batch(batch=batch)
-            batch_times.append(t_infer)
-            predictions_cpu = _to_cpu(predictions)
+            total_images += len(batch["image"])
+            # Only full batches are timed. The partial last batch has a different
+            # shape and is not representative.
+            if len(batch["image"]) == config.batch_size:
+                batch_times.append(t_infer)
 
-            # Convert predictions from "bboxes" to "boxes" for torchmetrics and
-            # map labels to internal dataset class ids. Drop predictions for model
+            # Map labels to internal dataset class ids. Drop predictions for model
             # classes that are not in the dataset.
-            metric_preds: list[dict[str, Tensor]] = []
-            for p in predictions_cpu:
-                labels = model_class_to_data_internal_class[p["labels"]]
-                keep = labels >= 0
-                metric_preds.append(
-                    {
-                        "boxes": p["bboxes"][keep],
-                        "scores": p["scores"][keep],
-                        "labels": labels[keep],
-                    }
+            metric_preds = []
+            for prediction in predictions:
+                prediction = prediction.to(device="cpu").map_labels(
+                    model_class_to_data_internal_class
                 )
-            # Convert ground truth boxes from YOLO format to denormalized xyxy.
-            boxes_xyxy = _yolo_to_xyxy(batch["bboxes"])
-            boxes_denorm = _denormalize_xyxy_boxes(boxes_xyxy, batch["original_size"])
-            targets = [
-                {"boxes": boxes, "labels": classes}
-                for boxes, classes in zip(boxes_denorm, batch["classes"])
-            ]
+                metric_preds.append(
+                    prediction[prediction.labels >= 0].to_torchmetrics()
+                )
+            targets = targets_to_torchmetrics(
+                bboxes=batch["bboxes"],
+                classes=batch["classes"],
+                original_sizes=batch["original_size"],
+            )
             metric.update_with_predictions(metric_preds, targets)
 
             if step % print_every == 0 or step == total_batches - 1:
-                processed = min((step + 1) * config.batch_size, total_images)
                 print(
-                    f"Step {step + 1}/{total_batches} "
-                    f"({processed}/{total_images} images)",
+                    f"Step {step + 1}/{total_batches} ({total_images} images)",
                     flush=True,
                 )
 
@@ -305,6 +335,7 @@ def _benchmark_object_detection_from_config(
     tput_img = [bs / t for t in batch_times if t > 0]
     tput_batch = [1.0 / t for t in batch_times if t > 0]
     timing = BenchmarkTimingResult(
+        method=backend.timing_method,
         batch_times_s=batch_times,
         total_s=sum(batch_times),
         statistics=BenchmarkStatistics(
@@ -318,7 +349,8 @@ def _benchmark_object_detection_from_config(
     model_name: str | None = getattr(model, "model_name", None)
     model_class = type(model).__name__
 
-    device_info = _get_device_info(device=device)
+    # The ONNX CPU provider runs on the CPU, whatever the resolved device.
+    device_info = _get_device_info(device=backend.device)
 
     result = BenchmarkResult(
         out=str(out_dir),
@@ -332,6 +364,8 @@ def _benchmark_object_detection_from_config(
         batch_size=config.batch_size,
         warmup_steps=config.warmup_steps,
         steps=config.steps,
+        sahi_args=config.sahi_args,
+        metric_args=config.metric_args,
         metric_values=metric_values,
         timing=timing,
     )
@@ -350,123 +384,129 @@ def _benchmark_object_detection_from_config(
     return result
 
 
-def _make_val_bbox_params() -> BboxParams:
-    """Create standard YOLO bbox params matching training val transforms."""
-    return BboxParams(
-        format="yolo",
-        label_fields=["class_labels"],
-        min_width=0.0,
-        min_height=0.0,
-        **(dict(filter_invalid_bboxes=True) if ALBUMENTATIONS_GEQ_2_0_1 else {}),
-        **(dict(clip=True) if ALBUMENTATIONS_GEQ_1_4_5 else {}),
-    )
-
-
-class _BenchmarkValTransformArgs(LTDETRObjectDetectionTransformArgs):
-    """Val transform args that mirror the training validation pipeline.
-
-    All augmentations are disabled. Only resize and normalize (plus bbox params)
-    are applied so that the collate function produces images at the model's
-    expected size with the correct normalization.
-    """
-
-    channel_drop: None = None
-    num_channels: int = 3
-    photometric_distort: None = None
-    random_zoom_out: None = None
-    random_iou_crop: None = None
-    random_flip: None = None
-    random_rotate_90: None = None
-    random_rotate: None = None
-    image_size: tuple[int, int] = (640, 640)
-    resize: ResizeArgs = Field(
-        default_factory=lambda: ResizeArgs(height=640, width=640)
-    )
-    normalize: NormalizeArgs | None = None
-    bbox_params: BboxParams = Field(default_factory=_make_val_bbox_params)
-
-
-def _build_val_transform_args(model: TaskModel) -> _BenchmarkValTransformArgs:
-    """Build val transform args from the model's ``init_args``.
-
-    Uses ``image_size`` and ``image_normalize`` stored in the model to
-    construct a transform that matches the training validation pipeline.
-
-    Args:
-        model: A loaded task model instance.
-
-    Returns:
-        Transform args configured for the model.
-    """
-    init_args = model.init_args
-    if "image_size" not in init_args:
+def _get_pre_post_processors(
+    model: TaskModel,
+) -> tuple[ObjectDetectionPreprocessor, ObjectDetectionPostprocessor]:
+    """Return the pre- and postprocessor that the model's ``predict()`` uses."""
+    preprocessor = getattr(model, "preprocessor", None)
+    postprocessor = getattr(model, "postprocessor", None)
+    if not isinstance(preprocessor, ObjectDetectionPreprocessor) or not isinstance(
+        postprocessor, ObjectDetectionPostprocessor
+    ):
         raise ValueError(
-            "Model does not specify 'image_size' in init_args. Cannot build "
-            "validation transforms without a known image size."
+            f"Model '{type(model).__name__}' does not expose an "
+            "ObjectDetectionPreprocessor and an ObjectDetectionPostprocessor and "
+            "cannot be benchmarked."
         )
-    image_size: tuple[int, int] = tuple(init_args["image_size"])  # type: ignore[assignment]
-    height, width = image_size
+    return preprocessor, postprocessor
 
-    # Resolve normalize the same way training val transforms do.
-    normalize: NormalizeArgs | None
-    raw_normalize = init_args.get("image_normalize", "none")
-    if raw_normalize is None:
-        normalize = None
-    elif raw_normalize == "none":
-        normalize = NormalizeArgs()
-    else:
-        if not isinstance(raw_normalize, dict):
+
+def _validate_sahi_backend(
+    *, sahi_args: BenchmarkSAHIArgs | None, backend_args: BenchmarkBackendArgs
+) -> None:
+    """Reject SAHI on backends that cannot run a varying number of input rows.
+
+    Raises:
+        ValueError: If the export has a static batch size, or if TensorRT has no
+            explicit ``max_batchsize``.
+    """
+    if sahi_args is None:
+        return
+
+    export_args = getattr(backend_args, "export_args", None) or {}
+
+    if isinstance(backend_args, ONNXBackendArgs):
+        if not export_args.get("dynamic_batch_size", True):
             raise ValueError(
-                f"Expected 'image_normalize' to be a dict, got {type(raw_normalize).__name__}."
+                "sahi_args requires the ONNX backend to keep a dynamic batch "
+                "dimension, but export_args sets dynamic_batch_size=False. Tiling "
+                "makes the number of model input rows differ from batch to batch."
             )
-        normalize = NormalizeArgs.from_dict(raw_normalize)
+    elif isinstance(backend_args, TensorRTBackendArgs):
+        onnx_args = export_args.get("onnx_args") or {}
+        if not onnx_args.get("dynamic_batch_size", True):
+            raise ValueError(
+                "sahi_args requires the TensorRT backend to keep a dynamic batch "
+                "dimension, but export_args['onnx_args'] sets "
+                "dynamic_batch_size=False. Tiling makes the number of model input "
+                "rows differ from batch to batch."
+            )
+        if "max_batchsize" not in export_args:
+            raise ValueError(
+                "sahi_args requires an explicit export_args['max_batchsize'] for the "
+                "TensorRT backend. It otherwise defaults to batch_size, which is an "
+                "upper bound only without tiling: with tiling each image contributes "
+                "one row plus one row per tile. Set it to at least "
+                "batch_size * (1 + the largest tile count in the dataset)."
+            )
 
-    num_channels = 3 if normalize is None else len(normalize.mean)
 
-    return _BenchmarkValTransformArgs(
-        image_size=image_size,
-        resize=ResizeArgs(height=height, width=width),
-        normalize=normalize,
-        num_channels=num_channels,
-    )
+class _BenchmarkTransformArgs(TaskTransformArgs):
+    pass
+
+
+class _BenchmarkTransform(TaskTransform):
+    """Decode-only transform. Boxes stay in normalized YOLO format."""
+
+    transform_args_cls = _BenchmarkTransformArgs
+
+    def __init__(self) -> None:
+        super().__init__(transform_args=_BenchmarkTransformArgs())
+
+    def __call__(self, input: dict[str, Any]) -> dict[str, Any]:
+        image = torch.from_numpy(np.ascontiguousarray(input["image"]))
+        if image.ndim == 2:
+            image = image.unsqueeze(-1)
+        return {
+            "image": image.permute(2, 0, 1),
+            "bboxes": input["bboxes"],
+            "class_labels": input["class_labels"],
+        }
+
+
+class _BenchmarkCollateFunction:
+    """Collect decoded images and targets. Preprocessing runs in the backend."""
+
+    def __call__(
+        self, batch: list[ObjectDetectionDatasetItem]
+    ) -> BenchmarkObjectDetectionBatch:
+        return BenchmarkObjectDetectionBatch(
+            image_path=[item["image_path"] for item in batch],
+            # ObjectDetectionDatasetItem declares "image" as a numpy array, but it
+            # holds what _BenchmarkTransform returns, a (C, H, W) uint8 tensor.
+            image=[item["image"] for item in batch],  # type: ignore[misc]
+            bboxes=[
+                torch.from_numpy(item["bboxes"]).float().reshape(-1, 4)
+                for item in batch
+            ],
+            classes=[torch.from_numpy(item["classes"]).long() for item in batch],
+            original_size=[item["original_size"] for item in batch],
+        )
 
 
 def _create_val_dataloader(
     data_args: COCOObjectDetectionDataArgs | YOLOObjectDetectionDataArgs,
     batch_size: int,
     num_workers: int,
-    transform_args: _BenchmarkValTransformArgs,
 ) -> DataLoader[ObjectDetectionDatasetItem]:
     val_dataset_args = data_args.get_val_args()
     dataset_cls = val_dataset_args.get_dataset_cls()
     image_info = list(val_dataset_args.list_image_info())
-    transform = LTDETRObjectDetectionTransform(transform_args=transform_args)
     dataset = dataset_cls(
         dataset_args=val_dataset_args,
         image_info=image_info,
-        transform=transform,
+        transform=_BenchmarkTransform(),
     )
 
-    return DataLoader(
-        # ObjectDetectionDataset inherits Dataset[TaskDatasetItem] from
-        # TaskDataset, so the type checker sees a type mismatch even though the
-        # dataset actually yields ObjectDetectionDatasetItem at runtime.
-        dataset=dataset,  # type: ignore[arg-type]
+    dataloader = train_task_helpers.get_val_dataloader(
+        dataset=dataset,
         batch_size=batch_size,
-        shuffle=False,
         num_workers=num_workers,
-        drop_last=True,
-        collate_fn=LTDETRObjectDetectionCollateFunction(
-            split="val",
-            transform_args=transform_args,
-        ),
     )
-
-
-def _to_cpu(
-    predictions: list[ObjectDetectionPrediction],
-) -> list[ObjectDetectionPrediction]:
-    return [{k: v.detach().cpu() for k, v in p.items()} for p in predictions]  # type: ignore[attr-defined,misc]
+    dataloader.collate_fn = _BenchmarkCollateFunction()
+    # ObjectDetectionDataset yields ObjectDetectionDatasetItem, but TaskDataset is
+    # typed as Dataset[TaskDatasetItem].
+    return dataloader  # type: ignore[return-value]
 
 
 def _get_model_class_to_data_internal_class(
@@ -514,9 +554,10 @@ def _get_model_class_to_data_internal_class(
 def _create_metric(
     *,
     class_names: Sequence[str],
+    metric_args: ObjectDetectionTaskMetricArgs,
 ) -> ObjectDetectionTaskMetric:
     return ObjectDetectionTaskMetric(
-        task_metric_args=ObjectDetectionTaskMetricArgs(),
+        task_metric_args=metric_args,
         split="val",
         class_names=class_names,
         box_format="xyxy",
@@ -536,20 +577,6 @@ def _compute_statistics(values: list[float]) -> DescriptiveStatistics:
     )
 
 
-def _get_out_dir(out: PathLike, overwrite: bool) -> Path:
-    out_dir = Path(out).resolve()
-    if out_dir.exists():
-        if not out_dir.is_dir():
-            raise ValueError(f"Output '{out_dir}' is not a directory!")
-        if any(out_dir.iterdir()) and not overwrite:
-            raise ValueError(
-                f"Output '{out_dir}' is not empty! Set overwrite=True to overwrite "
-                "the directory."
-            )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    return out_dir
-
-
 def _resolve_device(
     *, device: str | torch.device | None, backend_args: BenchmarkBackendArgs
 ) -> torch.device:
@@ -567,30 +594,55 @@ def _resolve_device(
     Raises:
         ValueError: If the device is incompatible with the backend configuration.
     """
-    requires_cuda = False
+    # Device types the backend configuration supports, or None for any device.
+    supported_types: tuple[str, ...] | None = None
     reason = ""
 
     if isinstance(backend_args, TensorRTBackendArgs):
-        requires_cuda = True
+        supported_types = ("cuda",)
         reason = "TensorRT backend requires a CUDA device."
     elif isinstance(backend_args, ONNXBackendArgs):
-        if backend_args.provider in ("cuda", "tensorrt"):
-            requires_cuda = True
+        if backend_args.provider.uses_cuda():
+            supported_types = ("cuda",)
             reason = (
-                f"ONNX backend with provider '{backend_args.provider}' requires a "
+                f"ONNX backend with provider '{backend_args.provider.value}' requires a "
                 "CUDA device."
             )
     elif isinstance(backend_args, TorchBackendArgs):
-        if backend_args.precision in ("fp16", "bf16"):
-            requires_cuda = True
+        # fp16 on CPU is either slow or silently disabled, depending on the torch
+        # version. bf16 on CPU is a real deployment target.
+        if backend_args.precision in (
+            TorchPrecision.F16_TRUE,
+            TorchPrecision.F16_MIXED,
+        ):
+            if (
+                backend_args.precision == TorchPrecision.F16_MIXED
+                and not TORCH_MPS_AUTOCAST_AVAILABLE
+            ):
+                supported_types = ("cuda",)
+                reason = (
+                    f"Torch backend with precision '{backend_args.precision.value}' "
+                    "requires a CUDA device, or an MPS device with torch>=2.5."
+                )
+            else:
+                supported_types = ("cuda", "mps")
+                reason = (
+                    f"Torch backend with precision '{backend_args.precision.value}' "
+                    "requires a CUDA or MPS device."
+                )
+        elif (
+            backend_args.precision == TorchPrecision.BF16_MIXED
+            and not TORCH_MPS_AUTOCAST_BF16_AVAILABLE
+        ):
+            supported_types = ("cuda", "cpu")
             reason = (
-                f"Torch backend with precision '{backend_args.precision}' requires a "
-                "CUDA device."
+                f"Torch backend with precision '{backend_args.precision.value}' "
+                "requires a CUDA or CPU device, or an MPS device with torch>=2.6."
             )
 
     if device is not None:
         resolved = torch.device(device)
-        if requires_cuda and resolved.type != "cuda":
+        if supported_types is not None and resolved.type not in supported_types:
             raise ValueError(
                 f"Device '{resolved}' is incompatible with the backend "
                 f"configuration. {reason}"
@@ -598,10 +650,14 @@ def _resolve_device(
         return resolved
 
     # Auto-detect device.
-    if requires_cuda:
-        if not torch.cuda.is_available():
-            raise ValueError(f"CUDA is not available but is required. {reason}")
-        return torch.device("cuda")
+    if supported_types is not None:
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if "mps" in supported_types and torch.backends.mps.is_available():
+            return torch.device("mps")
+        if "cpu" in supported_types:
+            return torch.device("cpu")
+        raise ValueError(f"No supported device is available. {reason}")
 
     # Default: prefer CUDA if available.
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -640,6 +696,12 @@ def _get_device_info(device: torch.device) -> DeviceInfo:
             gpu_memory_gb=gpu_memory_gb,
             cuda_version=cuda_version,
             cudnn_version=cudnn_version,
+            cpu_model=cpu_model,
+            cpu_threads=cpu_threads,
+            ram_gb=ram_gb,
+        )
+    elif device.type == "mps":
+        return MpsDeviceInfo(
             cpu_model=cpu_model,
             cpu_threads=cpu_threads,
             ram_gb=ram_gb,

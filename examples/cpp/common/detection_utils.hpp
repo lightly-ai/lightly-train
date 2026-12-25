@@ -86,8 +86,8 @@ struct Detection {
   float score;
 };
 
-// Ports ObjectDetectionPostprocessor.decode() + postprocess() verbatim
-// (src/lightly_train/_pre_post_processing/object_detection.py:135-171):
+// Ports decode_object_detection_output() verbatim
+// (src/lightly_train/_pre_post_processing/object_detection.py):
 //
 //   scores = sigmoid(logits)
 //   (scores, index) = topk(flatten(scores, num_queries * num_classes), num_top_queries)

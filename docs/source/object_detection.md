@@ -150,14 +150,22 @@ import lightly_train
 
 model = lightly_train.load_model("ltdetrv2-s-coco")
 results = model.predict("image.jpg")
-results["labels"]   # Class labels, tensor of shape (num_boxes,)
-results["bboxes"]   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
-                    # coordinates of the original image. Tensor of shape (num_boxes, 4).
-results["scores"]   # Confidence scores, tensor of shape (num_boxes,)
+results.labels   # Class labels, tensor of shape (num_boxes,)
+results.bboxes   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
+                 # coordinates of the original image. Tensor of shape (num_boxes, 4).
+results.scores   # Confidence scores, tensor of shape (num_boxes,)
 ```
 
 Any other LTDETR model name (e.g. a `dinov3/...` model from the same family) works the
 same way.
+
+Predictions can be filtered by indexing them with a boolean mask.
+
+```python skip_ruff
+confident = results[results.scores > 0.8]   # Keep only high-confidence detections
+people = results[results.labels == 0]       # Keep only one class
+confident.num_detections                    # Number of remaining detections
+```
 
 ### Visualize the Result
 
@@ -176,8 +184,8 @@ results = model.predict("image.jpg")
 # Visualize predictions.
 image_with_boxes = utils.draw_bounding_boxes(
     image=io.read_image("image.jpg"),
-    boxes=results["bboxes"],
-    labels=[model.classes[i.item()] for i in results["labels"]],
+    boxes=results.bboxes,
+    labels=[model.classes[i.item()] for i in results.labels],
 )
 
 fig, ax = plt.subplots(figsize=(30, 30))
@@ -188,6 +196,8 @@ fig.savefig("predictions.png")
 The predicted boxes are in the absolute `(x_min, y_min, x_max, y_max)` format, i.e.
 represent the size of the dimension of the bounding boxes in pixels of the original
 image.
+
+(object-detection-sahi)=
 
 ### Improving Small Objects Detection
 
@@ -204,10 +214,10 @@ import lightly_train
 
 model = lightly_train.load_model("ltdetrv2-s-coco")
 results = model.predict_sahi(image="image.jpg")
-results["labels"]   # Class labels, tensor of shape (num_boxes,)
-results["bboxes"]   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
-                    # coordinates of the original image. Tensor of shape (num_boxes, 4).
-results["scores"]   # Confidence scores, tensor of shape (num_boxes,)
+results.labels   # Class labels, tensor of shape (num_boxes,)
+results.bboxes   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
+                 # coordinates of the original image. Tensor of shape (num_boxes, 4).
+results.scores   # Confidence scores, tensor of shape (num_boxes,)
 ```
 
 You can customize the behavior of {py:meth}`~.LTDETRObjectDetection.predict_sahi` via
@@ -216,8 +226,8 @@ the following parameters:
 - `overlap`: Fraction of overlap between neighboring tiles. Higher values increase
   small-object recall but also increase computation.
 - `threshold`: Minimum confidence score required to keep a predicted box.
-- `nms_iou_threshold`: IoU threshold used for non-maximum suppression when merging
-  predictions coming from different tiles.
+- `nms_iou_threshold`: IoU threshold used for class-aware non-maximum suppression when
+  merging predictions coming from different tiles.
 - `global_local_iou_threshold`: Our SAHI-style inference combines predictions from both
   the *global* (full-image) view and the *local* tiles. To avoid duplicate detections,
   tile predictions are suppressed when they significantly overlap
@@ -240,8 +250,8 @@ urllib.request.urlretrieve(img, "/tmp/image.jpg")
 image = decode_image("/tmp/image.jpg")
 image_with_boxes = draw_bounding_boxes(
     image,
-    boxes=results["bboxes"],
-    labels=[model.classes[label.item()] for label in results["labels"]],
+    boxes=results.bboxes,
+    labels=[model.classes[label.item()] for label in results.labels],
 )
 fig, ax = plt.subplots(1, 1, figsize=(12, 8))
 ax.imshow(image_with_boxes.permute(1, 2, 0))
@@ -774,6 +784,12 @@ preprocess an image and interpret the outputs straight from the file with `onnx`
 `onnxruntime`, and run inference without installing LightlyTrain. The Colab notebook
 below demonstrates this.
 
+Object detection graphs return two outputs: `logits`, the raw pre-sigmoid class scores
+of shape `(batch_size, num_predictions, num_classes)`, and `boxes`, normalized `cxcywh`
+boxes of shape `(batch_size, num_predictions, 4)` relative to the model input. Top-k
+selection, score thresholding, and rescaling to original image coordinates run outside
+the graph.
+
 The following notebook shows how to export a model to ONNX in Colab:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/object_detection_export.ipynb)
 
@@ -794,10 +810,11 @@ the
 [TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
 for more details.
 
-On CUDA 12.x systems you can often install the Python package via:
+TensorRT 11 is not supported yet. On CUDA 12.x systems you can often install the Python
+package via:
 
 ```bash
-pip install tensorrt-cu12
+pip install "tensorrt-cu12<11"
 ```
 
 ```python
@@ -818,6 +835,62 @@ exporting to TensorRT.
 
 You can also learn more about exporting LTDETR to TensorRT using our Colab notebook:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/object_detection_export.ipynb)
+
+(object-detection-openvino)=
+
+## Exporting a Checkpoint to OpenVINO
+
+[OpenVINO](https://docs.openvino.ai) runs models on Intel hardware. The export is tested
+on CPU.
+
+### Requirements
+
+OpenVINO export requires Python 3.10 or newer and PyTorch 2.6 or newer:
+
+```bash
+pip install "lightly-train[openvino]"
+```
+
+```python
+import lightly_train
+
+# Instantiate the model from a checkpoint.
+model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
+
+# Export to OpenVINO. Writes model.xml and model.bin.
+model.export_openvino(
+    out="out/my_experiment/exported_models/model.xml",
+    # precision="fp16", # Store FP16 weights for a smaller file.
+)
+```
+
+See {py:meth}`~.LTDETRObjectDetection.export_openvino` for all available options when
+exporting to OpenVINO.
+
+The exported model has one input, `images`, and two outputs: `logits` and `boxes`. Boxes
+are normalized and in `cxcywh` format. Pre- and postprocessing are not included. Class
+names and image normalization are stored in the model:
+
+```python
+import json
+
+import openvino as ov
+
+core = ov.Core()
+model = core.read_model("out/my_experiment/exported_models/model.xml")
+classes = json.loads(model.get_rt_info(["model_info", "classes"]).value)
+# Prepare the model for the target device. The exported file is device-independent.
+compiled_model = core.compile_model(model, "CPU")
+outputs = compiled_model({"images": images})  # (batch_size, 3, height, width)
+logits, boxes = outputs["logits"], outputs["boxes"]
+```
+
+```{note}
+`precision` only sets how the weights are stored. OpenVINO selects the inference
+precision when the model is loaded, depending on the device. An FP16 model can still run
+in FP32 on a CPU and is not necessarily faster. Request a specific precision with
+`core.compile_model(model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"})`.
+```
 
 (object-detection-benchmark)=
 
@@ -879,7 +952,7 @@ device info, performance metrics, and a throughput & latency table, for example:
 
 ## Run Config
 - Model: out/my_experiment/exported_models/exported_best.pt
-- Backend: torch, fp32
+- Backend: torch, 32-true
 - Dataset: My Dataset (5000/5000 images)
 ...
 
@@ -908,8 +981,15 @@ full list):
 - `warmup_steps`: Number of warmup batches run before measuring. Warmup results are
   discarded. Recommended when benchmarking GPU backends. Default `0`.
 - `steps`: Maximum number of batches to process. `None` (default) processes the whole
-  validation split.
+  validation split. Metrics include every processed image, including a smaller last
+  batch.
 - `threshold`: Score threshold below which detections are discarded. Default `0.0`.
+- `sahi_args`: Benchmark tiled inference instead of plain inference. `None` (default)
+  disables tiling. See [SAHI](object-detection-benchmark-sahi).
+- `metric_args`: Metric arguments, same as
+  [`metric_args`](settings/train_settings.md#metric_args) in
+  {py:func}`train_object_detection <lightly_train.train_object_detection>`. For example
+  `{"classwise": True}` adds per-class mAP to the report. Default `None`.
 - `num_workers`: Number of data loading workers. Default `"auto"`.
 - `device`: Device to run on, e.g. `"cpu"` or `"cuda"`. If `None` (default), the device
   is auto-detected based on the backend.
@@ -922,7 +1002,9 @@ backends are supported via the `format` key:
 
 #### Torch (default)
 
-Runs inference with PyTorch. Supports `torch.compile` and mixed precision.
+Runs inference with PyTorch. Supports `torch.compile`, mixed precision (`"16-mixed"`,
+`"bf16-mixed"`), and pure half precision (`"16-true"`, `"bf16-true"`). Runs on CPU,
+CUDA, and MPS devices. `"16-true"` and `"16-mixed"` require a CUDA or MPS device.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -930,7 +1012,8 @@ result = lightly_train.benchmark_object_detection(
     backend_args={
         "format": "torch",
         "compile": False,            # Set True to compile the model with torch.compile.
-        "precision": "fp32",         # One of "fp32", "fp16-mixed", "bf16-mixed".
+        "precision": "32-true",      # One of "32-true", "16-true", "bf16-true",
+                                     # "16-mixed", "bf16-mixed".
     },
     device="cuda",
 )
@@ -940,7 +1023,8 @@ result = lightly_train.benchmark_object_detection(
 
 Runs inference through ONNX Runtime. The model is exported to ONNX internally (see
 [Exporting a Checkpoint to ONNX](object-detection-onnx)). Choose the execution provider
-with `provider`.
+with `provider`. With the `"cuda"` and `"tensorrt"` providers, inputs and outputs stay
+on the GPU.
 
 ```python
 result = lightly_train.benchmark_object_detection(
@@ -948,7 +1032,7 @@ result = lightly_train.benchmark_object_detection(
     backend_args={
         "format": "onnx",
         "provider": "cuda",          # One of "cpu", "cuda", "tensorrt".
-        "precision": "fp16",         # One of "fp32", "fp16".
+        "precision": "16-true",      # One of "32-true", "16-true".
         # "export_args": {...},      # Optional, forwarded to model.export_onnx().
     },
     device="cuda",
@@ -965,7 +1049,7 @@ result = lightly_train.benchmark_object_detection(
     ...,
     backend_args={
         "format": "tensorrt",
-        "precision": "fp16",         # One of "fp32", "fp16".
+        "precision": "16-true",      # One of "32-true", "16-true".
         # "export_args": {...},      # Optional, forwarded to model.export_tensorrt().
     },
     device="cuda",
@@ -974,3 +1058,56 @@ result = lightly_train.benchmark_object_detection(
 
 The ONNX and TensorRT backends require their respective optional dependencies to be
 installed (see the export sections above).
+
+### Timing
+
+Only the forward pass is timed. Preprocessing and postprocessing are not included. Only
+full batches are timed. The method is stored in `result.timing.method`:
+
+- `"cuda_event"`: All backends on CUDA. Measures GPU time between two CUDA events. GPU
+  idle time while the CPU launches work is included, device synchronization is not.
+- `"wall_clock"`: CPU and MPS. Measures the time between two device synchronizations on
+  the host.
+
+Only compare timings that use the same method.
+
+(object-detection-benchmark-sahi)=
+
+### SAHI
+
+Passing `sahi_args` benchmarks [Slicing Aided Hyper Inference](object-detection-sahi)
+instead of plain inference: every image is tiled and the tile predictions are merged
+back exactly the way {py:meth}`~.LTDETRObjectDetection.predict_sahi` does, so the
+reported mAP and timings describe the tiled pipeline.
+
+```python
+result = lightly_train.benchmark_object_detection(
+    ...,
+    threshold=0.5,
+    sahi_args={
+        "overlap": 0.2,                     # Fractional overlap between tiles.
+        "nms_iou_threshold": 0.3,           # IoU used for NMS of tile predictions.
+        "global_local_iou_threshold": 0.1,  # IoU above which a tile box is dropped.
+    },
+)
+```
+
+The defaults match {py:meth}`~.LTDETRObjectDetection.predict_sahi`, so `sahi_args={}`
+enables tiling with the same settings a user gets from the model.
+
+Things to keep in mind:
+
+- A non-zero `threshold` is strongly recommended. Merging tiles runs non-maximum
+  suppression over the surviving detections of every tile, which is slow when nothing is
+  filtered out first.
+- Latency is still reported per input image, but an image now costs one forward pass row
+  per tile plus one for the global view, so it is not comparable to an untiled run.
+- The ONNX and TensorRT backends need a dynamic export batch size because the number of
+  tiles depends on the image size.
+- The TensorRT backend requires `export_args={"max_batchsize": ...}`. It must cover the
+  largest batch: `batch_size * (1 + tiles per image)`. The benchmark raises an error if
+  `max_batchsize` is missing or too small. Set `opt_batchsize` to the typical number of
+  rows for best performance.
+- With images of different sizes, the number of rows changes between batches. New shapes
+  can trigger recompilation (`torch.compile`) or engine rebuilds (ONNX Runtime TensorRT
+  provider). Use enough `warmup_steps` to cover the different shapes.

@@ -135,18 +135,16 @@ add-header:
 	# Apply the Apache 2.0 license header to RT-DETR derived files
 	uv run --frozen licenseheaders -t dev_tools/rtdetr_licenseheader.tmpl \
 		-d src/lightly_train/_task_models/object_detection_components/ \
-		-x src/lightly_train/_task_models/object_detection_components/tiling_utils.py \
-		   src/lightly_train/_task_models/object_detection_components/dfine_decoder.py \
+		-x src/lightly_train/_task_models/object_detection_components/dfine_decoder.py \
 		   src/lightly_train/_task_models/object_detection_components/dfine_utils.py \
 		   src/lightly_train/_task_models/object_detection_components/dfine_criterion.py \
 		   src/lightly_train/_task_models/object_detection_components/ltdetr_schedule.py \
 		   src/lightly_train/_task_models/object_detection_components/ltdetr_geometry.py \
 		-E py
 
-	# Apply Lightly's header to tiling_utils.py and LT-DETR files
+	# Apply Lightly's header LT-DETR files
 	uv run --frozen licenseheaders -t dev_tools/licenseheader.tmpl \
-		-f src/lightly_train/_task_models/object_detection_components/tiling_utils.py \
-		src/lightly_train/_task_models/object_detection_components/ltdetr_schedule.py \
+		-f src/lightly_train/_task_models/object_detection_components/ltdetr_schedule.py \
 		src/lightly_train/_task_models/object_detection_components/ltdetr_geometry.py \
 		-E py
 
@@ -299,12 +297,12 @@ EXTRAS_PY38 := [dicom,mlflow,onnx,tensorboard,timm,ultralytics,wandb]
 # absent from EXTRAS_PY38 above.
 # faster-coco-eval is added so CI exercises the faster mAP backend; it requires
 # Python>=3.9, so it is deliberately absent from EXTRAS_PY38 above.
-EXTRAS_PY313 := [bitsandbytes,dicom,faster-coco-eval,mlflow,notebook,onnx,onnxruntime,onnxslim,rfdetr,tensorboard,timm,ultralytics,wandb]
+EXTRAS_PY313 := [bitsandbytes,dicom,faster-coco-eval,mlflow,notebook,onnx,onnxruntime,onnxslim,openvino,rfdetr,tensorboard,timm,ultralytics,wandb]
 
 # SuperGradients is excluded as it is not compatible with Python>=3.10.
 # bitsandbytes: see EXTRAS_PY313 above (exercised in dev/CI; no Python 3.8 wheel).
 # faster-coco-eval: see EXTRAS_PY313 above (exercised in dev/CI; requires Python>=3.9).
-EXTRAS_DEV := [bitsandbytes,dicom,faster-coco-eval,mlflow,notebook,onnx,onnxruntime,onnxslim,rfdetr,tensorboard,timm,ultralytics,wandb]
+EXTRAS_DEV := [bitsandbytes,dicom,faster-coco-eval,mlflow,notebook,onnx,onnxruntime,onnxslim,openvino,rfdetr,tensorboard,timm,ultralytics,wandb]
 
 # Exclude ultralytics from docker extras as it has an AGPL license and we should not
 # distribute it with the docker image.

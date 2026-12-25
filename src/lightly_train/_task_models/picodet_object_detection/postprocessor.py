@@ -56,11 +56,6 @@ class PicoDetPostProcessor(nn.Module):
         self.nms_pre = nms_pre
 
         self.integral = Integral(reg_max)
-        self.deploy_mode = False
-
-    def deploy(self) -> None:
-        """Set deploy mode for inference."""
-        self.deploy_mode = True
 
     def _generate_grid_points(
         self,
@@ -171,18 +166,11 @@ class PicoDetPostProcessor(nn.Module):
         scores = torch.cat(per_level_scores, dim=0)
         labels = torch.cat(per_level_labels, dim=0)
 
-        if self.deploy_mode:
-            scores_sorted, idxs = scores.sort(descending=True)
-            idxs = idxs[: self.max_detections]
-            boxes = boxes[idxs]
-            labels = labels[idxs]
-            scores = scores_sorted[: self.max_detections]
-        else:
-            keep = batched_nms(boxes, scores, labels, self.iou_threshold)
-            keep = keep[: self.max_detections]
-            boxes = boxes[keep]
-            scores = scores[keep]
-            labels = labels[keep]
+        keep = batched_nms(boxes, scores, labels, self.iou_threshold)
+        keep = keep[: self.max_detections]
+        boxes = boxes[keep]
+        scores = scores[keep]
+        labels = labels[keep]
 
         scale_x = orig_w / float(in_w)
         scale_y = orig_h / float(in_h)

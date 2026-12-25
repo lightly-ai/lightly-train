@@ -45,7 +45,8 @@ def export_tensorrt(
         TensorRT is not part of LightlyTrain’s dependencies and must be installed separately.
         Installation depends on your OS, Python version, GPU, and NVIDIA driver/CUDA setup.
         See the `TensorRT documentation <https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html>`_ for more details.
-        On CUDA 12.x systems you can often install the Python package via `pip install tensorrt-cu12`.
+        TensorRT 11 is not supported yet. On CUDA 12.x systems you can often install
+        the Python package via `pip install "tensorrt-cu12<11"`.
 
     This loads the ONNX file, parses it with TensorRT, infers the static input
     shape (C, H, W) from the `"images"` input, and creates an engine with a
@@ -113,6 +114,13 @@ def export_tensorrt(
             "Install TensorRT for your system by following NVIDIA's guide:\n"
             "https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html"
         ) from e
+    # TensorRT 11 removed weakly-typed networks and per-layer precision overrides.
+    # Check the imported module because several distributions provide it.
+    if int(trt.__version__.split(".")[0]) >= 11:
+        raise RuntimeError(
+            f"TensorRT>=11 is not supported yet, found TensorRT {trt.__version__}. "
+            'Install TensorRT 10, e.g. `pip install "tensorrt-cu12<11"`.'
+        )
 
     # TODO(Guarin, 12/25): Move warnings module out of commands subpackage and
     # move import to the top of the file.

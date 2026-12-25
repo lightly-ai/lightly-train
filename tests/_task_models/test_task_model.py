@@ -136,3 +136,10 @@ def test_track_inference__never_crashes(
 
     # No events should be recorded since track_inference_started failed
     assert len(tracker._events) == 0
+
+
+def test_deploy__sets_eval_mode() -> None:
+    model = MockObjectDetectionModel().train()
+
+    assert model.deploy() is model
+    assert not model.training

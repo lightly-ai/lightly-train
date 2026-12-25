@@ -173,6 +173,9 @@ onnxruntime = [
 onnxslim = [
     "onnxslim>=0.1.67",
 ]
+openvino = [
+    "openvino>=2025.4.0; python_version>='3.10'",
+]
 [project.scripts]
 lightly-train = "lightly_train._cli:_cli_entrypoint"
 
@@ -207,6 +210,7 @@ module = [
     "transformers.*",
     "ultralytics.*",
     "onnxruntime.*",
+    "openvino.*",
 ]
 ignore_missing_imports = true
  
@@ -272,6 +276,10 @@ conflicts = [
     [ # super-gradients requires onnx==1.15.0 which is incompatible with onnx>=1.18.0 for Python>=3.9
         { extra = "super-gradients" },
         { extra = "onnx" },
+    ],
+    [ # not needed together, resolving them separately keeps the lock file small
+        { extra = "super-gradients" },
+        { extra = "openvino" },
     ],
     [ # conflicting pinned versions of torch and torchvision for Python 3.8
         { group = "pinned-torch-minimal" },

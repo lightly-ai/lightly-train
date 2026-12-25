@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, Literal, Union, cast
 
@@ -17,9 +17,13 @@ from PIL.Image import Image as PILImage
 from torch import Tensor
 from typing_extensions import Self, override
 
-from lightly_train._export import tensorrt_helpers
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
+from lightly_train._export.export_openvino import OpenVINOExportMixin
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
+)
 from lightly_train._models import package_helpers
 from lightly_train._models.dinov2_vit.dinov2_vit import DINOv2ViTModelWrapper
 from lightly_train._models.dinov2_vit.dinov2_vit_package import DINOV2_VIT_PACKAGE
@@ -27,7 +31,6 @@ from lightly_train._models.dinov2_vit.dinov2_vit_src.models.vision_transformer i
     DinoVisionTransformer as DINOv2VisionTransformer,
 )
 from lightly_train._models.dinov3.dinov3_convnext import DINOv3VConvNeXtModelWrapper
-from lightly_train._models.dinov3.dinov3_package import DINOV3_PACKAGE
 from lightly_train._models.dinov3.dinov3_src.models.convnext import ConvNeXt
 from lightly_train._models.dinov3.dinov3_src.models.vision_transformer import (
     DinoVisionTransformer as DINOv3VisionTransformer,
@@ -36,10 +39,12 @@ from lightly_train._models.dinov3.dinov3_vit import DINOv3ViTModelWrapper
 from lightly_train._models.ecvit.ecvit import ECViTModelWrapper
 from lightly_train._models.ecvit.ecvit_package import EDGE_CRAFTER_PACKAGE
 from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
-    ObjectDetectionOutput,
     ObjectDetectionPostprocessor,
+    ObjectDetectionPrediction,
     ObjectDetectionPreprocessor,
+    ObjectDetectionSAHIConfig,
 )
 from lightly_train._task_models.ltdetr_object_detection.config import (
     LTDETR_MODEL_REGISTRY,
@@ -110,7 +115,9 @@ def _resolve_transformer_config(
     return config_factory()
 
 
-class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
+class LTDETRObjectDetection(
+    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+):
     model_suffix = "ltdetr"
 
     def __init__(
@@ -171,8 +178,6 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         self.image_size = image_size
         self.classes = classes
         self.backbone_freeze = backbone_freeze
-        self._backbone_package_name = package_name
-        self._backbone_name = short_backbone
 
         if backbone_freeze:
             config.backbone_wrapper.finetune = False
@@ -185,10 +190,13 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         config.resolve_auto(patch_size=patch_size)
 
         # Internally, the model processes classes as contiguous integers starting at 0.
-        # The postprocessor owns the mapping back to user-facing class ids.
-        internal_class_to_class = torch.tensor(
-            list(self.classes.keys()), dtype=torch.long
+        self.internal_class_to_class: Tensor
+        self.register_buffer(
+            "internal_class_to_class",
+            torch.tensor(list(self.classes.keys()), dtype=torch.long),
+            persistent=False,
         )
+        self.num_top_queries = config.rtdetr_postprocessor.num_top_queries
         self.included_classes: dict[int, str] = {
             internal_class_id: class_name
             for internal_class_id, class_name in enumerate(self.classes.values())
@@ -288,9 +296,8 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
             expected_input_channels=self._expected_input_channels,
         )
         self.postprocessor = ObjectDetectionPostprocessor(
-            num_classes=len(self.classes),
-            num_top_queries=config.rtdetr_postprocessor.num_top_queries,
-            internal_class_to_class=internal_class_to_class,
+            num_top_queries=self.num_top_queries,
+            internal_class_to_class=self.internal_class_to_class,
         )
         self._deployed = False
 
@@ -338,30 +345,35 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         # we should move it to individual model configs in the future.
         return ONNXExportPrecisionPolicy(fp32_onnx_op_types=("Softmax", "MatMul"))
 
-    def verify_onnx_export_outputs(
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return self._config.tensorrt_export_policy(precision=precision)
+
+    def verify_export_outputs(
         self,
         *,
         torch_outputs: BaseModelOutput,
-        onnx_outputs: BaseModelOutput,
+        exported_outputs: BaseModelOutput,
     ) -> None:
-        if not isinstance(torch_outputs, ObjectDetectionOutput) or not isinstance(
-            onnx_outputs, ObjectDetectionOutput
+        if not isinstance(torch_outputs, ObjectDetectionBatchOutput) or not isinstance(
+            exported_outputs, ObjectDetectionBatchOutput
         ):
             raise TypeError(
-                "LTDETRObjectDetection ONNX verification expects "
-                "ObjectDetectionOutput instances."
+                "LTDETRObjectDetection export verification expects "
+                "ObjectDetectionBatchOutput instances."
             )
         for output_name in ("logits", "boxes"):
             output_model = getattr(torch_outputs, output_name).sum(dim=1)
-            output_onnx = getattr(onnx_outputs, output_name)
-            if output_onnx.is_floating_point():
-                output_onnx = output_onnx.float()
-            output_onnx = output_onnx.sum(dim=1)
+            output_exported = getattr(exported_outputs, output_name)
+            if output_exported.is_floating_point():
+                output_exported = output_exported.float()
+            output_exported = output_exported.sum(dim=1)
             torch.testing.assert_close(
-                output_onnx,
+                output_exported,
                 output_model,
                 msg=lambda message: (
-                    f'ONNX validation failed for output "{output_name}": {message}'
+                    f'Export validation failed for output "{output_name}": {message}'
                 ),
                 equal_nan=True,
                 check_device=False,
@@ -371,14 +383,13 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
                 rtol=1e-1,
             )
 
-    def forward_backend(self, x: Tensor) -> Any:
-        x = self.backbone(x)
+    def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
+        x = self.backbone(images)
         x = self.encoder(x)
-        return self.decoder(x)
-
-    def forward(self, images: Tensor) -> ObjectDetectionOutput:
-        raw = self.forward_backend(images)
-        return ObjectDetectionOutput(logits=raw["pred_logits"], boxes=raw["pred_boxes"])
+        raw = self.decoder(x)
+        return ObjectDetectionBatchOutput(
+            logits=raw["pred_logits"], boxes=raw["pred_boxes"]
+        )
 
     def _forward_train(self, x: Tensor, targets):  # type: ignore[no-untyped-def]
         x = self.backbone(x)
@@ -388,18 +399,19 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
 
     def postprocess(  # type: ignore[override]
         self,
-        raw_outputs: Any | dict[str, Tensor],
-        metadata: Sequence[dict[str, Any]],
+        raw_outputs: ObjectDetectionBatchOutput | Mapping[str, Tensor],
+        metadata: Sequence[ObjectDetectionMetadata],
         threshold: float,
-    ) -> list[dict[str, Tensor]]:
-        if isinstance(raw_outputs, dict):
-            raw = ObjectDetectionOutput(
+    ) -> list[ObjectDetectionPrediction]:
+        if isinstance(raw_outputs, ObjectDetectionBatchOutput):
+            raw = raw_outputs
+        else:
+            raw = ObjectDetectionBatchOutput(
                 logits=raw_outputs["pred_logits"], boxes=raw_outputs["pred_boxes"]
             )
-        else:
-            raw = cast(ObjectDetectionOutput, raw_outputs)
-        typed_metadata = cast(Sequence[ObjectDetectionMetadata], metadata)
-        return self.postprocessor.postprocess(raw, typed_metadata, threshold)
+        return self.postprocessor.postprocess(
+            raw=raw, metadata=metadata, threshold=threshold
+        )
 
     def freeze_backbone(self) -> None:
         self.backbone.eval()
@@ -461,7 +473,7 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         self,
         images: Sequence[PathLike | PILImage | Tensor],
         threshold: float = 0.6,
-    ) -> list[dict[str, Tensor]]:
+    ) -> list[ObjectDetectionPrediction]:
         """Run inference on a batch of images and return per-image predictions.
 
         Args:
@@ -473,27 +485,23 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
                 with scores <= threshold are discarded.
 
         Returns:
-            A list with one prediction dict per input image.
+            A list with one :class:`ObjectDetectionPrediction` per input image.
         """
+        first_param = next(self.parameters())
+        batch, metadata = self.preprocessor.preprocess(
+            images, device=first_param.device, dtype=first_param.dtype
+        )
         self._track_inference()
         if self.training or not self.is_deploy_mode:
             self.deploy()
-        first_param = next(self.parameters())
-        tensors: list[Tensor] = []
-        metadata: list[ObjectDetectionMetadata] = []
-        for image in images:
-            x, meta = self.preprocessor.preprocess_image(
-                image, device=first_param.device, dtype=first_param.dtype
-            )
-            tensors.append(x)
-            metadata.append(meta)
-        batch = self.preprocessor.preprocess_batch(torch.stack(tensors, dim=0))
-        return self.postprocessor.postprocess(self(batch), metadata, threshold)
+        return self.postprocessor.postprocess(
+            raw=self(batch), metadata=metadata, threshold=threshold
+        )
 
     @torch.no_grad()
     def predict(
         self, image: PathLike | PILImage | Tensor, threshold: float = 0.6
-    ) -> dict[str, Tensor]:
+    ) -> ObjectDetectionPrediction:
         """Run inference on a single image and return task-specific predictions.
 
         Args:
@@ -504,17 +512,9 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
                 scores <= threshold are discarded.
 
         Returns:
-            A task-specific prediction dictionary.
+            An :class:`ObjectDetectionPrediction`.
         """
-        self._track_inference()
-        if self.training or not self.is_deploy_mode:
-            self.deploy()
-        first_param = next(self.parameters())
-        x, metadata = self.preprocessor.preprocess_image(
-            image, device=first_param.device, dtype=first_param.dtype
-        )
-        batch = self.preprocessor.preprocess_batch(x.unsqueeze(0))
-        return self.postprocessor.postprocess(self(batch), [metadata], threshold)[0]
+        return self.predict_batch([image], threshold=threshold)[0]
 
     @torch.no_grad()
     def predict_sahi(
@@ -524,7 +524,7 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         overlap: float = 0.2,
         nms_iou_threshold: float = 0.3,
         global_local_iou_threshold: float = 0.1,
-    ) -> dict[str, Tensor]:
+    ) -> ObjectDetectionPrediction:
         """Run Slicing Aided Hyper Inference (SAHI) inference on the input image.
 
         The image is first converted to a tensor, then:
@@ -545,40 +545,25 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
             overlap:
                 Fractional overlap between tiles in [0, 1). 0.0 means no overlap.
             nms_iou_threshold:
-                IoU threshold used for non-maximum suppression when merging
-                predictions from tiles and global image. A lower nms_iou_threshold
-                value yields less predictions.
+                IoU threshold used for class-aware non-maximum suppression when
+                merging predictions from tiles. A lower value yields fewer
+                predictions.
             global_local_iou_threshold:
                 Minimum IoU required to consider a tile prediction
                 as matching a global prediction when combining them. A lower
                 global_local_iou_threshold yields less predictions.
 
         Returns:
-            A dictionary with:
-                - "labels": Tensor of shape (N,) with predicted class indices.
-                - "bboxes": Tensor of shape (N, 4) with bounding boxes in (x_min, y_min, x_max, y_max)
-                  in the coordinates of the original image.
-                - "scores": Tensor of shape (N,) with confidence scores for each prediction.
+            An :class:`ObjectDetectionPrediction` in original-image coordinates.
         """
 
-        if self.training or not self.is_deploy_mode:
-            self.deploy()
-        first_param = next(self.parameters())
-        batch, metadata = self.preprocessor.preprocess_sahi_image(
-            image,
-            device=first_param.device,
-            dtype=first_param.dtype,
-            overlap=overlap,
-        )
-        raw = self(self.preprocessor.preprocess_sahi_batch(batch))
-        return self.postprocessor.postprocess_sahi(
-            raw,
-            metadata,
+        return self.predict_sahi_batch(
+            [image],
             threshold=threshold,
+            overlap=overlap,
             nms_iou_threshold=nms_iou_threshold,
             global_local_iou_threshold=global_local_iou_threshold,
-            tile_size=self.image_size,
-        )
+        )[0]
 
     @torch.no_grad()
     def predict_sahi_batch(
@@ -588,47 +573,30 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
         overlap: float = 0.2,
         nms_iou_threshold: float = 0.3,
         global_local_iou_threshold: float = 0.1,
-    ) -> list[dict[str, Tensor]]:
-        """Run Slicing Aided Hyper Inference on a batch of images."""
+    ) -> list[ObjectDetectionPrediction]:
+        """Run Slicing Aided Hyper Inference on a batch of images.
+
+        All tiles of all images go through the model in a single forward pass. The
+        postprocessor maps each image back to its own slice of the raw output.
+        """
+        sahi_config = ObjectDetectionSAHIConfig(
+            overlap=overlap,
+            nms_iou_threshold=nms_iou_threshold,
+            global_local_iou_threshold=global_local_iou_threshold,
+        )
+        first_param = next(self.parameters())
+        batch, metadata = self.preprocessor.preprocess(
+            images,
+            device=first_param.device,
+            dtype=first_param.dtype,
+            sahi_config=sahi_config,
+        )
         self._track_inference()
-        if not images:
-            raise ValueError("images must contain at least one image.")
         if self.training or not self.is_deploy_mode:
             self.deploy()
-        first_param = next(self.parameters())
-        batches: list[Tensor] = []
-        metadata: list[ObjectDetectionMetadata] = []
-        batch_sizes: list[int] = []
-        for image in images:
-            image_batch, image_metadata = self.preprocessor.preprocess_sahi_image(
-                image,
-                device=first_param.device,
-                dtype=first_param.dtype,
-                overlap=overlap,
-            )
-            batches.append(image_batch)
-            metadata.append(image_metadata)
-            batch_sizes.append(len(image_batch))
-        raw = self(self.preprocessor.preprocess_sahi_batch(torch.cat(batches, dim=0)))
-        out: list[dict[str, Tensor]] = []
-        start = 0
-        for image_metadata, batch_size in zip(metadata, batch_sizes):
-            end = start + batch_size
-            raw_image = ObjectDetectionOutput(
-                logits=raw.logits[start:end], boxes=raw.boxes[start:end]
-            )
-            out.append(
-                self.postprocessor.postprocess_sahi(
-                    raw_image,
-                    image_metadata,
-                    threshold=threshold,
-                    nms_iou_threshold=nms_iou_threshold,
-                    global_local_iou_threshold=global_local_iou_threshold,
-                    tile_size=self.image_size,
-                )
-            )
-            start = end
-        return out
+        return self.postprocessor.postprocess(
+            raw=self(batch), metadata=metadata, threshold=threshold
+        )
 
     @torch.no_grad()
     def export_onnx(
@@ -706,92 +674,6 @@ class LTDETRObjectDetection(TaskModel, MIGraphXExportMixin):
                 if num_channels is not None
                 else None
             ),
-        )
-
-    def export_tensorrt(
-        self,
-        out: PathLike,
-        *,
-        precision: Literal["fp32", "fp16"] = "fp32",
-        onnx_args: dict[str, Any] | None = None,
-        max_batchsize: int = 1,
-        opt_batchsize: int = 1,
-        min_batchsize: int = 1,
-        verbose: bool = False,
-    ) -> None:
-        """Build a TensorRT engine from an ONNX model.
-
-        .. note::
-            TensorRT is not part of LightlyTrain’s dependencies and must be installed separately.
-            Installation depends on your OS, Python version, GPU, and NVIDIA driver/CUDA setup.
-            See the [TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html) for more details.
-            On CUDA 12.x systems you can often install the Python package via `pip install tensorrt-cu12`.
-
-        This loads the ONNX file, parses it with TensorRT, infers the static input
-        shape (C, H, W) from the `"images"` input, and creates an engine with a
-        dynamic batch dimension in the range `[min_batchsize, opt_batchsize, max_batchsize]`.
-        Spatial dimensions must be static in the ONNX model (dynamic H/W are not yet supported).
-
-        The engine is serialized and written to `out`.
-
-        Args:
-            out:
-                Path where the TensorRT engine will be saved.
-            precision:
-                Precision for ONNX export and TensorRT engine building. Either
-                "fp32" or "fp16".
-            onnx_args:
-                Optional arguments to pass to `export_onnx` when exporting
-                the ONNX model prior to building the TensorRT engine. If None,
-                default arguments are used and the ONNX file is saved alongside
-                the TensorRT engine with the same name but `.onnx` extension.
-            max_batchsize:
-                Maximum supported batch size.
-            opt_batchsize:
-                Batch size TensorRT optimizes for.
-            min_batchsize:
-                Minimum supported batch size.
-            verbose:
-                Enable verbose TensorRT logging.
-
-        Raises:
-            FileNotFoundError: If the ONNX file does not exist.
-            RuntimeError: If the ONNX cannot be parsed or engine building fails.
-            ValueError: If batch size constraints are invalid or H/W are dynamic.
-        """
-        model_dtype = next(self.parameters()).dtype
-
-        onnx_args = dict(onnx_args) if onnx_args is not None else {}
-        onnx_args.setdefault("precision", precision)
-
-        strongly_typed = (
-            precision == "fp16"
-            and self._backbone_package_name == DINOV3_PACKAGE.name
-            and self._backbone_name == "vits16"
-        )
-        if strongly_typed:
-            logger.info(
-                "Using a strongly-typed TensorRT network for DINOv3 ViT-S to "
-                "preserve FP32 attention scores and prevent FP16 overflow."
-            )
-        else:
-            logger.info(
-                "Using a weakly-typed TensorRT network so TensorRT can optimize "
-                "layer precision."
-            )
-
-        tensorrt_helpers.export_tensorrt(
-            export_onnx_fn=self.export_onnx,
-            out=out,
-            precision=precision,
-            model_dtype=model_dtype,
-            onnx_args=onnx_args,
-            max_batchsize=max_batchsize,
-            opt_batchsize=opt_batchsize,
-            min_batchsize=min_batchsize,
-            fp32_attention_scores=False,
-            strongly_typed=strongly_typed,
-            verbose=verbose,
         )
 
 
