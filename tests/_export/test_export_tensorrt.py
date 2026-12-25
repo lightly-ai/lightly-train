@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 import torch
@@ -65,7 +65,9 @@ class _Model(TaskModel, TensorRTExportMixin):
     def verify_export_outputs(
         self, *, torch_outputs: BaseModelOutput, exported_outputs: BaseModelOutput
     ) -> None:
-        pass
+        assert isinstance(torch_outputs, _Output)
+        assert isinstance(exported_outputs, _Output)
+        torch.testing.assert_close(torch_outputs.scores, exported_outputs.scores)
 
     def tensorrt_export_policy(
         self, precision: Literal["fp32", "fp16"]
@@ -106,6 +108,7 @@ class TestTensorRTExportMixin:
             opt_batchsize=4,
             min_batchsize=2,
             verbose=True,
+            verify=False,
         )
 
         export.assert_called_once_with(
@@ -113,7 +116,7 @@ class TestTensorRTExportMixin:
             out=tmp_path / "model.engine",
             precision="fp32",
             model_dtype=torch.float32,
-            onnx_args={"precision": "fp32"},
+            onnx_args={"precision": "fp32", "verify": False},
             max_batchsize=8,
             opt_batchsize=4,
             min_batchsize=2,
@@ -129,23 +132,24 @@ class TestTensorRTExportMixin:
             "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
         )
         model = _Model()
-        onnx_args = {"verify": False}
+        onnx_args = {"simplify": False}
 
         model.export_tensorrt(
-            tmp_path / "model.engine", precision="fp16", onnx_args=onnx_args
+            tmp_path / "model.engine",
+            precision="fp16",
+            onnx_args=onnx_args,
+            verify=False,
         )
         model.export_tensorrt(
             tmp_path / "model.engine",
             precision="fp16",
             onnx_args={"precision": "fp32"},
+            verify=False,
         )
 
-        assert export.call_args_list[0].kwargs["onnx_args"] == {
-            "verify": False,
-            "precision": "fp16",
-        }
-        assert export.call_args_list[1].kwargs["onnx_args"] == {"precision": "fp32"}
-        assert onnx_args == {"verify": False}
+        assert export.call_args_list[0].kwargs["onnx_args"]["precision"] == "fp16"
+        assert export.call_args_list[1].kwargs["onnx_args"]["precision"] == "fp32"
+        assert onnx_args == {"simplify": False}
 
     def test_export_tensorrt__uses_policy(
         self, tmp_path: Path, mocker: MockerFixture
@@ -155,8 +159,91 @@ class TestTensorRTExportMixin:
         )
         model = _StronglyTypedFP16Model()
 
-        model.export_tensorrt(tmp_path / "model.engine", precision="fp32")
-        model.export_tensorrt(tmp_path / "model.engine", precision="fp16")
+        model.export_tensorrt(tmp_path / "model.engine", precision="fp32", verify=False)
+        model.export_tensorrt(tmp_path / "model.engine", precision="fp16", verify=False)
 
         assert export.call_args_list[0].kwargs["strongly_typed"] is False
         assert export.call_args_list[1].kwargs["strongly_typed"] is True
+
+    @pytest.mark.parametrize(
+        ("verify", "onnx_args", "expected_onnx_verify"),
+        [
+            (True, None, True),
+            (False, None, False),
+            (True, {"verify": False}, False),
+            (False, {"verify": True}, True),
+        ],
+    )
+    def test_export_tensorrt__verify(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        verify: bool,
+        onnx_args: dict[str, Any] | None,
+        expected_onnx_verify: bool,
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        run_engine = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.run_tensorrt_engine",
+            side_effect=_run_model,
+        )
+
+        _Model().export_tensorrt(
+            tmp_path / "model.engine", onnx_args=onnx_args, verify=verify
+        )
+
+        assert export.call_args.kwargs["onnx_args"]["verify"] is expected_onnx_verify
+        assert run_engine.called is verify
+
+    def test_export_tensorrt__verify_raises_on_different_outputs(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.run_tensorrt_engine",
+            return_value={"scores": torch.full((1,), 100.0)},
+        )
+
+        with pytest.raises(AssertionError):
+            _Model().export_tensorrt(tmp_path / "model.engine")
+
+    @pytest.mark.parametrize(
+        ("onnx_args", "expected_batch_size"),
+        [
+            (None, 4),
+            ({"dynamic_batch_size": False}, 1),
+            ({"dynamic_batch_size": False, "batch_size": 3}, 3),
+        ],
+    )
+    def test_export_tensorrt__verify_batch_size(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        onnx_args: dict[str, Any] | None,
+        expected_batch_size: int,
+    ) -> None:
+        mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        run_engine = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.run_tensorrt_engine",
+            side_effect=_run_model,
+        )
+
+        _Model().export_tensorrt(
+            tmp_path / "model.engine",
+            onnx_args=onnx_args,
+            max_batchsize=8,
+            opt_batchsize=4,
+        )
+
+        images = run_engine.call_args.kwargs["inputs"]["images"]
+        assert images.shape == (expected_batch_size, 3, 8, 8)
+
+
+def _run_model(*, engine_path: Path, inputs: dict[str, Tensor]) -> dict[str, Tensor]:
+    return {"scores": _Model()(**inputs).scores.detach()}

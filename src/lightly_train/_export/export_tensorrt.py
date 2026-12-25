@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import logging
 from abc import abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Literal
 
 import torch
+from torch import Tensor
 
 from lightly_train._export import tensorrt_helpers
 from lightly_train._export.export_onnx import ONNXExportMixin
@@ -49,6 +50,7 @@ class TensorRTExportMixin(ONNXExportMixin):
         opt_batchsize: int = 1,
         min_batchsize: int = 1,
         verbose: bool = False,
+        verify: bool = True,
     ) -> None:
         """Build a TensorRT engine from an ONNX model.
 
@@ -85,8 +87,13 @@ class TensorRTExportMixin(ONNXExportMixin):
                 Minimum supported batch size.
             verbose:
                 Enable verbose TensorRT logging.
+            verify:
+                If True, compare the outputs of the ONNX model and of the TensorRT
+                engine to the PyTorch model. Set `verify` in `onnx_args` to control
+                the ONNX check separately.
 
         Raises:
+            AssertionError: If the verification fails.
             FileNotFoundError: If the ONNX file does not exist.
             RuntimeError: If the ONNX cannot be parsed, engine building fails, or TensorRT>=11 is installed.
             ValueError: If batch size constraints are invalid or H/W are dynamic.
@@ -99,6 +106,7 @@ class TensorRTExportMixin(ONNXExportMixin):
 
         onnx_args = dict(onnx_args) if onnx_args is not None else {}
         onnx_args.setdefault("precision", precision)
+        onnx_args.setdefault("verify", verify)
 
         policy = self.tensorrt_export_policy(precision)
         if policy.strongly_typed:
@@ -117,3 +125,44 @@ class TensorRTExportMixin(ONNXExportMixin):
             strongly_typed=policy.strongly_typed,
             verbose=verbose,
         )
+
+        if verify:
+            # A static ONNX batch size fixes the batch size of the engine.
+            dynamic_batch_size = onnx_args.get("dynamic_batch_size", True)
+            self._verify_tensorrt_export(
+                out=out,
+                batch_size=(
+                    opt_batchsize
+                    if dynamic_batch_size
+                    else onnx_args.get("batch_size", 1)
+                ),
+                shape_overrides=onnx_args.get("shape_overrides"),
+            )
+
+    def _verify_tensorrt_export(
+        self,
+        *,
+        out: PathLike,
+        batch_size: int,
+        shape_overrides: dict[str, tuple[int | None, ...]] | None,
+    ) -> None:
+        if not isinstance(self, TaskModel):
+            raise TypeError(
+                "TensorRTExportMixin can only be used with TaskModel subclasses."
+            )
+        logger.info("Verifying TensorRT engine")
+        example_inputs = self.model_input_spec.example_inputs(
+            batch_size=batch_size,
+            device=next(self.parameters()).device,
+            dtype=torch.float32,
+            shape_overrides=shape_overrides,
+        )
+        output_names = [field.name for field in fields(self(**example_inputs))]
+
+        def run_tensorrt(inputs: dict[str, Tensor]) -> list[Tensor]:
+            outputs = tensorrt_helpers.run_tensorrt_engine(
+                engine_path=out, inputs=inputs
+            )
+            return [outputs[name] for name in output_names]
+
+        self._verify_export(example_inputs=example_inputs, run_exported=run_tensorrt)

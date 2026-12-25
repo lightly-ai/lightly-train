@@ -15,6 +15,10 @@ import sys
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+import torch
+from torch import Tensor
+
 from lightly_train._export.export_onnx import ONNXExportMixin
 from lightly_train.types import PathLike
 
@@ -203,21 +207,38 @@ def _compile_migraphx(
         ) from error
 
 
+def _run_migraphx(*, program_path: Path, inputs: dict[str, Tensor]) -> list[Tensor]:
+    import migraphx  # type: ignore[import-not-found]
+
+    program = migraphx.load(str(program_path))
+    # MIGraphX arguments reference the memory of the arrays.
+    arrays = {name: tensor.contiguous().numpy() for name, tensor in inputs.items()}
+    outputs = program.run(
+        {name: migraphx.argument(array) for name, array in arrays.items()}
+    )
+    return [torch.from_numpy(np.array(output)) for output in outputs]
+
+
 class MIGraphXExportMixin(ONNXExportMixin):
     """Export ONNX-capable task models as compiled MIGraphX programs."""
 
+    @torch.no_grad()
     def export_migraphx(
         self,
         out: PathLike,
         *,
         precision: Literal["fp32", "fp16"] = "fp32",
         batch_size: int = 1,
+        verify: bool = True,
     ) -> None:
         """Export the model to a compiled MIGraphX program.
 
         The intermediate FP32 ONNX model is saved alongside ``out`` with an
         ``.onnx`` extension. For FP16 programs, MIGraphX converts that model
         before GPU compilation.
+
+        If ``verify`` is True, the outputs of the ONNX model and of the compiled
+        program are compared to the PyTorch model.
 
         MIGraphX must be installed separately from AMD's ROCm apt repository.
         See the official MIGraphX documentation for installation instructions:
@@ -245,8 +266,25 @@ class MIGraphXExportMixin(ONNXExportMixin):
             dynamic_batch_size=False,
             opset_version=19,
             simplify=False,
+            verify=verify,
         )
         _prepare_onnx_for_migraphx(onnx_out)
 
         logger.info(f"Exporting MIGraphX model to '{out}'")
         _compile_migraphx(onnx_out=onnx_out, out=Path(out), precision=precision)
+
+        if verify:
+            logger.info("Verifying MIGraphX model")
+
+            def run_migraphx(inputs: dict[str, Tensor]) -> list[Tensor]:
+                return _run_migraphx(program_path=Path(out), inputs=inputs)
+
+            self._verify_export(
+                example_inputs=self.model_input_spec.example_inputs(
+                    batch_size=batch_size,
+                    device=torch.device("cpu"),
+                    dtype=torch.float32,
+                ),
+                run_exported=run_migraphx,
+            )
+        logger.info(f"Successfully exported MIGraphX model to '{out}'")

@@ -827,6 +827,7 @@ model = lightly_train.load_model("out/my_experiment/exported_models/exported_bes
 model.export_tensorrt(
     out="out/my_experiment/exported_models/model.trt", # TensorRT engine destination.
     # precision="fp16", # Export model with FP16 weights for smaller size and faster inference.
+    # verify=False, # Skip comparing the exported model to the PyTorch model.
 )
 ```
 
