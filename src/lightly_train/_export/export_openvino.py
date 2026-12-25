@@ -103,9 +103,12 @@ class OpenVINOExportMixin(DynamoExportMixin):
                 must be finite. Use the benchmark to measure the accuracy.
 
         Raises:
-            ImportError: If OpenVINO, or NNCF for "int8", is not installed.
-            ValueError: If ``precision`` is invalid or not supported by the model, ``out`` does not end in ``.xml``, or
-                ``calibration_data`` does not match ``precision``.
+            ImportError:
+                If OpenVINO, or NNCF for "int8", is not installed.
+            ValueError:
+                If ``precision`` is invalid or not supported by the model, ``out`` does
+                not end in ``.xml``, or ``calibration_data`` does not match
+                ``precision``.
         """
         _warnings.filter_export_warnings()
         _logging.set_up_console_logging()
