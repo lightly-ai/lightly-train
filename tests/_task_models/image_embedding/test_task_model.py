@@ -88,13 +88,28 @@ class TestImageEmbedding:
     def test_verify_export_outputs(self) -> None:
         model = _get_model("torchvision/resnet18")
         embeddings = torch.rand(2, 512)
-        output = ImageEmbeddingBatchOutput(embeddings=embeddings)
-        model.verify_export_outputs(torch_outputs=output, exported_outputs=output)
+        model.verify_export_outputs(
+            torch_outputs=ImageEmbeddingBatchOutput(embeddings),
+            exported_outputs=ImageEmbeddingBatchOutput(
+                (embeddings + 0.01 * torch.rand(2, 512)).half()
+            ),
+        )
+
+    @pytest.mark.parametrize("case", ["reordered", "one_image_wrong", "nan"])
+    def test_verify_export_outputs__fails(self, case: str) -> None:
+        model = _get_model("torchvision/resnet18")
+        embeddings = torch.rand(2, 512)
+        exported = embeddings.clone()
+        if case == "reordered":
+            exported = exported.flip(1)
+        elif case == "one_image_wrong":
+            exported[1] = torch.rand(512)
+        else:
+            exported[1, 0] = float("nan")
         with pytest.raises(AssertionError, match="Export validation failed"):
             model.verify_export_outputs(
-                torch_outputs=output,
-                # Same values in a different order.
-                exported_outputs=ImageEmbeddingBatchOutput(embeddings.flip(1)),
+                torch_outputs=ImageEmbeddingBatchOutput(embeddings),
+                exported_outputs=ImageEmbeddingBatchOutput(exported),
             )
 
     @pytest.mark.requires("onnx", "onnxruntime", "onnxslim", TORCH_DIM_HINTS_AVAILABLE)

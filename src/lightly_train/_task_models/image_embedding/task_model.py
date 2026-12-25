@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import torch
 from PIL.Image import Image as PILImage
 from torch import Tensor
+from torch.nn import functional as F
 
 from lightly_train._checkpoint import CheckpointLightlyTrain
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
 # TODO(Lionel, 12/2026): Make the image size configurable. Pretraining checkpoints do not
 # contain an image size, so the default of the embed command is used.
 IMAGE_SIZE = (224, 224)
+
+# Minimum similarity between the embeddings of the exported and the PyTorch model.
+MIN_EXPORT_COSINE_SIMILARITY = 0.999
 
 
 class ImageEmbedding(
@@ -136,17 +140,18 @@ class ImageEmbedding(
                 "ImageEmbedding export verification expects ImageEmbeddingBatchOutput "
                 "instances."
             )
-        torch.testing.assert_close(
-            exported_outputs.embeddings.float(),
-            torch_outputs.embeddings,
-            msg=lambda message: (
-                f'Export validation failed for output "embeddings": {message}'
-            ),
-            equal_nan=True,
-            check_device=False,
-            atol=5e-3,
-            rtol=1e-1,
+        similarity = F.cosine_similarity(
+            exported_outputs.embeddings.float().cpu(),
+            torch_outputs.embeddings.float().cpu(),
+            dim=-1,
         )
+        # The comparison is False for NaN.
+        if not bool((similarity >= MIN_EXPORT_COSINE_SIMILARITY).all()):
+            raise AssertionError(
+                'Export validation failed for output "embeddings": Expected a cosine '
+                f"similarity of at least {MIN_EXPORT_COSINE_SIMILARITY} to the PyTorch "
+                f"model, got {similarity.tolist()}."
+            )
 
     def export(
         self,
