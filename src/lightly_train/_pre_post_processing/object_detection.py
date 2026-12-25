@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import TypedDict, cast
 
 import torch
-from lightning_utilities.core.imports import RequirementCache
 from PIL.Image import Image as PILImage
 from torch import Tensor
 from torch.nn import Module
@@ -28,15 +27,13 @@ from torchvision.transforms.v2 import functional as transforms_functional
 from typing_extensions import Self
 
 from lightly_train._data import file_helpers
+from lightly_train._pre_post_processing import image_helpers
 from lightly_train._pre_post_processing.tiling import same_label_overlaps, tile_image
 from lightly_train._task_models.task_model_io import (
     BaseModelOutput,
     RowIndexableOutput,
 )
 from lightly_train.types import PathLike
-
-# Antialiased bilinear resize on MPS.
-TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE = RequirementCache("torch>=2.7.0")
 
 
 class ObjectDetectionTorchmetricsPrediction(TypedDict):
@@ -486,11 +483,15 @@ class ObjectDetectionPreprocessor(Module):
         """
         image_tensor = file_helpers.as_image_tensor(image).to(device)
         orig_h, orig_w = image_tensor.shape[-2:]
-        image_tensor = self._to_expected_channels(image_tensor)
+        image_tensor = image_helpers.to_expected_channels(
+            image_tensor, expected_channels=self.expected_input_channels
+        )
         image_tensor = transforms_functional.to_dtype(
             image_tensor, dtype=dtype, scale=True
         )
-        global_image = _resize(image_tensor, size=self.image_size).unsqueeze(0)
+        global_image = image_helpers.resize(
+            image_tensor, size=self.image_size
+        ).unsqueeze(0)
 
         if sahi_config is None:
             rows = global_image
@@ -513,20 +514,6 @@ class ObjectDetectionPreprocessor(Module):
         return rows, ObjectDetectionMetadata(
             orig_h=orig_h, orig_w=orig_w, tiling=image_tiling
         )
-
-    def _to_expected_channels(self, image: Tensor) -> Tensor:
-        """Expand a grayscale image to ``expected_input_channels``.
-
-        Raises:
-            ValueError: If the image cannot be brought to the expected channel count.
-        """
-        if image.shape[-3] == 1 and self.expected_input_channels > 1:
-            return image.expand(self.expected_input_channels, -1, -1)
-        if image.shape[-3] != self.expected_input_channels:
-            raise ValueError(
-                f"Image has {image.shape[-3]} channels but model expects {self.expected_input_channels}."
-            )
-        return image
 
     def preprocess_batch(self, batch: Tensor) -> Tensor:
         """Normalize a stacked ``(B, C, H, W)`` batch."""
@@ -677,12 +664,3 @@ def _target_sizes(
     """Return the ``(width, height)`` of every row in the batch."""
     sizes = [size for item in metadata for size in item.row_sizes]
     return torch.tensor(sizes, dtype=torch.int64, device=device)
-
-
-def _resize(image: Tensor, size: tuple[int, int]) -> Tensor:
-    """Resizes a floating point (C, H, W) image."""
-    if image.device.type == "mps" and not TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE:
-        # Resize in fp32, fp16 is not supported on CPU by all torch versions.
-        resized = cast(Tensor, transforms_functional.resize(image.cpu().float(), size))
-        return resized.to(device=image.device, dtype=image.dtype)
-    return cast(Tensor, transforms_functional.resize(image, size))

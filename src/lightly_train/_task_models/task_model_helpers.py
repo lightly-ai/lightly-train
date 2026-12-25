@@ -17,6 +17,7 @@ from typing import Any, Literal, NoReturn
 
 import torch
 
+from lightly_train._checkpoint import CHECKPOINT_LIGHTLY_TRAIN_KEY
 from lightly_train._commands import common_helpers
 from lightly_train._configs.model_registry import ModelRegistry
 from lightly_train._env import Env
@@ -29,6 +30,7 @@ from lightly_train._task_models.dinov3_eomt_panoptic_segmentation.config import 
 from lightly_train._task_models.dinov3_eomt_semantic_segmentation.config import (
     DINOV3_EOMT_SEMANTIC_SEGMENTATION_MODEL_REGISTRY,
 )
+from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
@@ -174,6 +176,12 @@ def load_model(
     Downloaded models are cached under the location specified by the environment variable
     `LIGHTLY_TRAIN_MODEL_CACHE_DIR`.
 
+    Checkpoints from `lightly_train.pretrain` are loaded as image embedding models. Use
+    the checkpoint file `out/my_experiment/checkpoints/last.ckpt` for this. To use the
+    pretrained model with its original library, such as torchvision, timm, or
+    Ultralytics, load `out/my_experiment/exported_models/exported_last.pt` with that
+    library instead.
+
     Args:
         model:
             Either a path to the exported model/checkpoint file or the name of a model
@@ -252,6 +260,24 @@ def init_model_from_checkpoint(
     checkpoint: dict[str, Any],
     device: Literal["cpu", "cuda", "mps"] | torch.device | None = None,
 ) -> TaskModel:
+    if (
+        isinstance(checkpoint, dict)
+        and "model_class_path" not in checkpoint
+        and CHECKPOINT_LIGHTLY_TRAIN_KEY in checkpoint
+    ):
+        embedding_model = ImageEmbedding.from_pretrain_checkpoint(checkpoint)
+        embedding_model = embedding_model.to(device)
+        embedding_model.eval()
+        return embedding_model
+    if not isinstance(checkpoint, dict) or "model_class_path" not in checkpoint:
+        raise ValueError(
+            "The file does not contain a model that can be loaded with `load_model`. "
+            "To load a model trained with `lightly_train.pretrain`, use the checkpoint "
+            "in 'out/my_experiment/checkpoints/last.ckpt'. The exported model in "
+            "'out/my_experiment/exported_models/exported_last.pt' can only be loaded "
+            "with its original library, such as torchvision, timm, or Ultralytics."
+        )
+
     # Import the model class dynamically. Legacy DINOv2 LT-DETR checkpoints are
     # loaded through the generic LT-DETR implementation after the package deletion.
     model_class_path = checkpoint["model_class_path"]

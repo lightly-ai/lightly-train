@@ -239,3 +239,10 @@ def test_onnx_export__width_not_patch_size_multiple_fails(
             batch_size=1,
             overwrite=True,
         )
+
+
+def test_export_onnx__image_embedding_fails(tmp_path: Path) -> None:
+    checkpoint = tmp_path / "last.ckpt"
+    helpers.get_checkpoint().save(path=checkpoint)
+    with pytest.raises(ValueError, match="Image embedding models are not supported"):
+        lightly_train.export_onnx(out=tmp_path / "model.onnx", checkpoint=checkpoint)
