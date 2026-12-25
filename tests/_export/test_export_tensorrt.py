@@ -225,11 +225,13 @@ class TestTensorRTExportMixin:
 
     @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
     @pytest.mark.parametrize(
-        ("onnx_args", "expected_batch_size"),
+        ("onnx_args", "min_batchsize", "max_batchsize", "expected_batch_size"),
         [
-            (None, 4),
-            ({"dynamic_batch_size": False}, 1),
-            ({"dynamic_batch_size": False, "batch_size": 3}, 3),
+            (None, 1, 1, 1),
+            (None, 1, 8, 2),
+            (None, 3, 8, 3),
+            ({"dynamic_batch_size": False}, 1, 8, 1),
+            ({"dynamic_batch_size": False, "batch_size": 3}, 1, 8, 3),
         ],
     )
     def test_export_tensorrt__verify_batch_size(
@@ -237,6 +239,8 @@ class TestTensorRTExportMixin:
         tmp_path: Path,
         mocker: MockerFixture,
         onnx_args: dict[str, Any] | None,
+        min_batchsize: int,
+        max_batchsize: int,
         expected_batch_size: int,
     ) -> None:
         mocker.patch(
@@ -250,8 +254,9 @@ class TestTensorRTExportMixin:
         _Model().export_tensorrt(
             tmp_path / "model.engine",
             onnx_args=onnx_args,
-            max_batchsize=8,
-            opt_batchsize=4,
+            max_batchsize=max_batchsize,
+            opt_batchsize=max_batchsize,
+            min_batchsize=min_batchsize,
         )
 
         images = run_engine.call_args.kwargs["inputs"]["images"]

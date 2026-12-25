@@ -129,10 +129,12 @@ class TensorRTExportMixin(ONNXExportMixin):
         if verify:
             # A static ONNX batch size fixes the batch size of the engine.
             dynamic_batch_size = onnx_args.get("dynamic_batch_size", True)
+            # Batch size 1 would not detect outputs that are only wrong for batches.
+            dynamic_verify_batch_size = min(max_batchsize, max(min_batchsize, 2))
             self._verify_tensorrt_export(
                 out=out,
                 batch_size=(
-                    opt_batchsize
+                    dynamic_verify_batch_size
                     if dynamic_batch_size
                     else onnx_args.get("batch_size", 1)
                 ),
@@ -151,13 +153,23 @@ class TensorRTExportMixin(ONNXExportMixin):
                 "TensorRTExportMixin can only be used with TaskModel subclasses."
             )
         logger.info("Verifying TensorRT engine")
+        device = next(self.parameters()).device
+        # The output names do not depend on the batch size.
+        output = self(
+            **self.model_input_spec.example_inputs(
+                batch_size=1,
+                device=device,
+                dtype=torch.float32,
+                shape_overrides=shape_overrides,
+            )
+        )
+        output_names = [field.name for field in fields(output)]
         example_inputs = self.model_input_spec.example_inputs(
             batch_size=batch_size,
-            device=next(self.parameters()).device,
+            device=device,
             dtype=torch.float32,
             shape_overrides=shape_overrides,
         )
-        output_names = [field.name for field in fields(self(**example_inputs))]
 
         def run_tensorrt(inputs: dict[str, Tensor]) -> list[Tensor]:
             outputs = tensorrt_helpers.run_tensorrt_engine(
