@@ -21,6 +21,7 @@ from torchvision.ops import box_convert
 from typing_extensions import Self
 
 from lightly_train import _torch_helpers
+from lightly_train._export.export_openvino import OpenVINOExportMixin
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
@@ -49,7 +50,7 @@ from lightly_train.types import PathLike
 logger = logging.getLogger(__name__)
 
 
-class PicoDetObjectDetection(TaskModel, TensorRTExportMixin):
+class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin):
     """PicoDet-S object detection model.
 
     PicoDet is a lightweight anchor-free object detector designed for

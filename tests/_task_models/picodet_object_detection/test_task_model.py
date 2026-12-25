@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import torch
@@ -382,6 +383,49 @@ def test_export_onnx__rejects_shape_overrides(tmp_path: Path) -> None:
         model.export_onnx(
             out=tmp_path / "model.onnx", shape_overrides={"images": (3, None, None)}
         )
+
+
+@pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
+@pytest.mark.parametrize(
+    "model_name, precision, dynamic_batch_size",
+    [
+        ("picodet/s-416", "fp32", True),
+        ("picodet/s-416", "fp32", False),
+        ("picodet/s-416", "fp16", True),
+    ],
+)
+def test_export_openvino(
+    tmp_path: Path,
+    model_name: str,
+    precision: Literal["fp32", "fp16"],
+    dynamic_batch_size: bool,
+) -> None:
+    import openvino as ov
+
+    model = PicoDetObjectDetection(
+        model_name=model_name,
+        image_size=(256, 256),
+        num_classes=2,
+        classes={0: "car", 1: "person"},
+        load_weights=False,
+    )
+
+    out = tmp_path / "model.xml"
+    # verify=True compares the outputs to the PyTorch model.
+    model.export_openvino(
+        out=out,
+        precision=precision,
+        batch_size=3,
+        dynamic_batch_size=dynamic_batch_size,
+        verify=True,
+    )
+
+    compiled_model = ov.Core().compile_model(out, "CPU")
+    batch_size = 1 if dynamic_batch_size else 3
+    outputs = compiled_model({"images": torch.rand(batch_size, 3, 256, 256).numpy()})
+    assert outputs["logits"].shape[0] == batch_size
+    assert outputs["logits"].shape[2] == 2
+    assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
 
 
 def test_predict_batch__composes_stages_in_order(mocker: MockerFixture) -> None:
