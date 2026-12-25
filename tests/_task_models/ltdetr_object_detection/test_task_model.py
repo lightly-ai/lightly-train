@@ -1189,7 +1189,10 @@ def test_export_openvino(
 @pytest.mark.requires(RequirementCache(module="migraphx"), "onnx", "onnxruntime")
 @pytest.mark.gpu
 @pytest.mark.parametrize("batch_size", [1, 3])
-def test_export_migraphx(tmp_path: Path, batch_size: int) -> None:
+@pytest.mark.parametrize("precision", ["fp32", "fp16"])
+def test_export_migraphx(
+    tmp_path: Path, batch_size: int, precision: Literal["fp32", "fp16"]
+) -> None:
     import migraphx  # type: ignore[import-not-found]
     import numpy as np
     import onnx
@@ -1203,7 +1206,7 @@ def test_export_migraphx(tmp_path: Path, batch_size: int) -> None:
     )
 
     out = tmp_path / "model.mxr"
-    model.export_migraphx(out=out, batch_size=batch_size)
+    model.export_migraphx(out=out, batch_size=batch_size, precision=precision)
 
     assert out.is_file()
     assert out.with_suffix(".onnx").is_file()
