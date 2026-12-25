@@ -21,11 +21,21 @@ from lightly_train._configs.model_registry import (
     ModelAlias,
     ModelRegistry,
 )
+from lightly_train._export.export_openvino import OpenVINOExportPolicy
 from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
 
 logger = logging.getLogger(__name__)
+
+# Modules that stay in floating point in int8 OpenVINO exports.
+# The first DINOv3 ViT blocks have query and key values that are too large for int8.
+_DINOV3_VIT_INT8_FLOAT_MODULES = (
+    "backbone._model_wrapper._model.blocks.0.attn",
+    "backbone._model_wrapper._model.blocks.1.attn",
+)
+# The deformable cross-attention computes sampling locations.
+_CROSS_ATTENTION_INT8_FLOAT_MODULES = ("decoder.decoder.layers.*.cross_attn",)
 
 
 LTDETR_MODEL_REGISTRY: ModelRegistry[DetectorConfig] = ModelRegistry()
@@ -701,6 +711,9 @@ class DetectorConfig(PydanticConfig):
         self, *, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy: ...
 
+    @abstractmethod
+    def openvino_export_policy(self) -> OpenVINOExportPolicy: ...
+
 
 class LTDETRBaseConfig(ConfigsNamespace):
     class CNNLarge(DetectorConfig):
@@ -721,6 +734,9 @@ class LTDETRBaseConfig(ConfigsNamespace):
                 strongly_typed=False, fp32_attention_scores=False
             )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
+
     class CNNBase(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.CNNBase
@@ -738,6 +754,9 @@ class LTDETRBaseConfig(ConfigsNamespace):
             return TensorRTExportPolicy(
                 strongly_typed=False, fp32_attention_scores=False
             )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
 
     class CNNSmall(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -757,6 +776,9 @@ class LTDETRBaseConfig(ConfigsNamespace):
                 strongly_typed=False, fp32_attention_scores=False
             )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
+
     class CNNTiny(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.CNNTiny
@@ -774,6 +796,9 @@ class LTDETRBaseConfig(ConfigsNamespace):
             return TensorRTExportPolicy(
                 strongly_typed=False, fp32_attention_scores=False
             )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
 
     class ViTTest(DetectorConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
@@ -1013,6 +1038,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
+
     @LTDETR_MODEL_REGISTRY.register("dinov3/vitt16-notpretrained-ltdetr")
     class DINOv3ViTTinyNotPretrained(DINOv3ViTTiny):
         backbone_name: str = "dinov3/vitt16-notpretrained"
@@ -1043,6 +1074,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
 
     @LTDETR_MODEL_REGISTRY.register("dinov3/vitt16plus-notpretrained-ltdetr")
     class DINOv3ViTTinyPlusNotPretrained(DINOv3ViTTinyPlus):
@@ -1080,6 +1117,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
                 strongly_typed=precision == "fp16", fp32_attention_scores=False
             )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
+
     @LTDETR_MODEL_REGISTRY.register("dinov3/vits16-notpretrained-ltdetr")
     class DINOv3ViTSmallNotPretrained(DINOv3ViTSmall):
         backbone_name: str = "dinov3/vits16-notpretrained"
@@ -1101,6 +1144,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
 
     @LTDETR_MODEL_REGISTRY.register("dinov3/vitb16-notpretrained-ltdetr")
     class DINOv3ViTBaseNotPretrained(DINOv3ViTBase):
@@ -1124,6 +1173,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
+
     @LTDETR_MODEL_REGISTRY.register("dinov3/vitl16-notpretrained-ltdetr")
     class DINOv3ViTLargeNotPretrained(DINOv3ViTLarge):
         backbone_name: str = "dinov3/vitl16-notpretrained"
@@ -1141,6 +1196,12 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(
+                int8_float_modules=_DINOV3_VIT_INT8_FLOAT_MODULES
+                + _CROSS_ATTENTION_INT8_FLOAT_MODULES
+            )
 
     @LTDETR_MODEL_REGISTRY.register("dinov2/vits14-ltdetr")
     class DINOv2ViTSmall(LTDETRBaseConfig.ViTSmall):
@@ -1162,6 +1223,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             return TensorRTExportPolicy(
                 strongly_typed=False, fp32_attention_scores=False
             )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=None)
 
     @LTDETR_MODEL_REGISTRY.register("dinov2/vits14-notpretrained-ltdetr")
     class DINOv2ViTSmallNotPretrained(DINOv2ViTSmall):
@@ -1192,6 +1256,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=None)
+
     @LTDETR_MODEL_REGISTRY.register("dinov2/vits14-noreg-notpretrained-ltdetr")
     class DINOv2ViTSmallNoRegistersLegacyNotPretrained(DINOv2ViTSmallNoRegistersLegacy):
         backbone_name: str = "dinov2/vits14-noreg-notpretrained"
@@ -1211,6 +1278,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=None)
 
     @LTDETR_MODEL_REGISTRY.register("dinov2/vitb14-notpretrained-ltdetr")
     class DINOv2ViTBaseNotPretrained(DINOv2ViTBase):
@@ -1232,6 +1302,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=None)
+
     @LTDETR_MODEL_REGISTRY.register("dinov2/vitl14-notpretrained-ltdetr")
     class DINOv2ViTLargeNotPretrained(DINOv2ViTLarge):
         backbone_name: str = "dinov2/vitl14-notpretrained"
@@ -1252,6 +1325,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=None)
+
     @LTDETR_MODEL_REGISTRY.register("dinov2/vitg14-notpretrained-ltdetr")
     class DINOv2ViTGiantNotPretrained(DINOv2ViTGiant):
         backbone_name: str = "dinov2/vitg14-notpretrained"
@@ -1271,6 +1347,9 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 14, "drop_path_rate": 0.0}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
 
     @LTDETR_MODEL_REGISTRY.register(
         "edgecrafter/ecvitt-ltdetr",
@@ -1302,6 +1381,9 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
 
     @LTDETR_MODEL_REGISTRY.register(
         "_ltdetrv2-s-notpretrained", include_in_model_list=False
@@ -1340,6 +1422,9 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
+
     @LTDETR_MODEL_REGISTRY.register(
         "edgecrafter/ecvits-ltdetr",
         ModelAlias(
@@ -1371,6 +1456,9 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())
+
     @LTDETR_MODEL_REGISTRY.register(
         "edgecrafter/ecvitsplus-ltdetr",
         "ltdetrv2-x",
@@ -1387,3 +1475,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
         )
+
+        def openvino_export_policy(self) -> OpenVINOExportPolicy:
+            return OpenVINOExportPolicy(int8_float_modules=())

@@ -15,6 +15,7 @@ from lightly_train._commands.benchmark_types import (
     ExportPrecision,
     ONNXBackendArgs,
     ONNXProvider,
+    OpenVINOBackendArgs,
     TensorRTBackendArgs,
     TorchBackendArgs,
     TorchPrecision,
@@ -48,6 +49,7 @@ class TestExportPrecision:
         [
             (ExportPrecision.F32_TRUE, torch.float32, "fp32"),
             (ExportPrecision.F16_TRUE, torch.float16, "fp16"),
+            (ExportPrecision.INT8, torch.float32, "int8"),
         ],
     )
     def test_dtypes(
@@ -91,3 +93,16 @@ def test_backend_args__string_values() -> None:
 def test_backend_args__old_precision_name() -> None:
     with pytest.raises(ValidationError):
         TorchBackendArgs.model_validate({"precision": "fp16-mixed"})
+
+
+def test_backend_args__int8() -> None:
+    args = OpenVINOBackendArgs.model_validate({"precision": "int8"})
+    assert args.precision == ExportPrecision.INT8
+
+
+@pytest.mark.parametrize("backend_args_cls", [ONNXBackendArgs, TensorRTBackendArgs])
+def test_backend_args__int8_not_supported(
+    backend_args_cls: type[ONNXBackendArgs] | type[TensorRTBackendArgs],
+) -> None:
+    with pytest.raises(ValidationError, match="only supported by the OpenVINO backend"):
+        backend_args_cls.model_validate({"precision": "int8"})

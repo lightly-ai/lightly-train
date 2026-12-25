@@ -43,6 +43,8 @@ from lightly_train._task_models.picodet_object_detection.transforms import (
 from lightly_train._visualize import object_detection
 from lightly_train.types import ObjectDetectionBatch
 
+from ... import helpers
+
 
 def test_load_train_state_dict__from_exported() -> None:
     model_args = PicoDetObjectDetectionTrainArgs()
@@ -424,6 +426,35 @@ def test_export_openvino(
     batch_size = 1 if dynamic_batch_size else 3
     outputs = compiled_model({"images": torch.rand(batch_size, 3, 256, 256).numpy()})
     assert outputs["logits"].shape[0] == batch_size
+    assert outputs["logits"].shape[2] == 2
+    assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
+
+
+@pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+@pytest.mark.parametrize("model_name", ["picodet/s-416"])
+def test_export_openvino__int8(tmp_path: Path, model_name: str) -> None:
+    import openvino as ov
+
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    model = PicoDetObjectDetection(
+        model_name=model_name,
+        image_size=(256, 256),
+        num_classes=2,
+        classes={0: "car", 1: "person"},
+        load_weights=False,
+    )
+
+    out = tmp_path / "model.xml"
+    model.export_openvino(
+        out=out, precision="int8", calibration_data=tmp_path / "images"
+    )
+
+    ov_model = ov.Core().read_model(out)
+    op_types = [op.get_type_name() for op in ov_model.get_ops()]
+    assert "FakeQuantize" in op_types
+    outputs = ov.Core().compile_model(ov_model, "CPU")(
+        {"images": torch.rand(1, 3, 256, 256).numpy()}
+    )
     assert outputs["logits"].shape[2] == 2
     assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
 

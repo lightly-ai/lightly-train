@@ -65,6 +65,7 @@ from lightly_train._task_models.object_detection_components.rtdetrv2_decoder imp
     RTDETRTransformerv2,
 )
 
+from ... import helpers
 from ...helpers import assert_onnx_outputs_close
 
 
@@ -1205,6 +1206,41 @@ def test_export_openvino(
     batch_size = 1 if dynamic_batch_size else 3
     outputs = compiled_model({"images": torch.rand(batch_size, 3, 256, 256).numpy()})
     assert outputs["logits"].shape[0] == batch_size
+    assert outputs["logits"].shape[2] == 2
+    assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
+
+
+@pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "dinov3/convnext-tiny-notpretrained-ltdetr",
+        "dinov3/vitt16-notpretrained-ltdetr",
+        "ltdetrv2-s",
+    ],
+)
+def test_export_openvino__int8(tmp_path: Path, model_name: str) -> None:
+    import openvino as ov
+
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    model = LTDETRObjectDetection(
+        model_name=model_name,
+        image_size=(256, 256),
+        classes={0: "car", 1: "person"},
+        load_weights=False,
+    )
+
+    out = tmp_path / "model.xml"
+    model.export_openvino(
+        out=out, precision="int8", calibration_data=tmp_path / "images"
+    )
+
+    ov_model = ov.Core().read_model(out)
+    op_types = [op.get_type_name() for op in ov_model.get_ops()]
+    assert "FakeQuantize" in op_types
+    outputs = ov.Core().compile_model(ov_model, "CPU")(
+        {"images": torch.rand(1, 3, 256, 256).numpy()}
+    )
     assert outputs["logits"].shape[2] == 2
     assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
 
