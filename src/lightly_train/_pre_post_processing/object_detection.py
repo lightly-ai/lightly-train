@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TypedDict, cast
 
 import torch
+from lightning_utilities.core.imports import RequirementCache
 from PIL.Image import Image as PILImage
 from torch import Tensor
 from torch.nn import Module
@@ -33,6 +34,9 @@ from lightly_train._task_models.task_model_io import (
     RowIndexableOutput,
 )
 from lightly_train.types import PathLike
+
+# Antialiased bilinear resize on MPS.
+TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE = RequirementCache("torch>=2.7.0")
 
 
 class ObjectDetectionTorchmetricsPrediction(TypedDict):
@@ -498,9 +502,7 @@ class ObjectDetectionPreprocessor(Module):
         image_tensor = transforms_functional.to_dtype(
             image_tensor, dtype=dtype, scale=True
         )
-        global_image = transforms_functional.resize(
-            image_tensor, self.image_size
-        ).unsqueeze(0)
+        global_image = _resize(image_tensor, size=self.image_size).unsqueeze(0)
 
         if sahi_config is None:
             rows = global_image
@@ -687,3 +689,12 @@ def _target_sizes(
     """Return the ``(width, height)`` of every row in the batch."""
     sizes = [size for item in metadata for size in item.row_sizes]
     return torch.tensor(sizes, dtype=torch.int64, device=device)
+
+
+def _resize(image: Tensor, size: tuple[int, int]) -> Tensor:
+    """Resizes a floating point (C, H, W) image."""
+    if image.device.type == "mps" and not TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE:
+        # Resize in fp32, fp16 is not supported on CPU by all torch versions.
+        resized = cast(Tensor, transforms_functional.resize(image.cpu().float(), size))
+        return resized.to(device=image.device, dtype=image.dtype)
+    return cast(Tensor, transforms_functional.resize(image, size))

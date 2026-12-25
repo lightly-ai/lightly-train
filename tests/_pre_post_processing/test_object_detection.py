@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import pytest
 import torch
+from pytest_mock import MockerFixture
+from torchvision.transforms.v2 import functional as transforms_functional
 
 from lightly_train._metrics.detection.task_metric import (
     ObjectDetectionTaskMetric,
     ObjectDetectionTaskMetricArgs,
 )
+from lightly_train._pre_post_processing import object_detection
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionBatchPrediction,
@@ -45,6 +48,34 @@ class TestObjectDetectionPreprocessor:
         assert output.min() >= 0 and output.max() <= 1
         assert metadata == ObjectDetectionMetadata(orig_h=60, orig_w=80)
         assert metadata.num_rows == output.shape[0]
+
+    @pytest.mark.skipif(
+        not torch.backends.mps.is_available(), reason="Requires an MPS device."
+    )
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+    def test_preprocess_image__mps_without_antialias_resize(
+        self, dtype: torch.dtype, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.object(
+            object_detection, "TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE", False
+        )
+        resize = mocker.spy(transforms_functional, "resize")
+        preprocessor = ObjectDetectionPreprocessor(
+            image_size=(8, 8), image_normalize=None, expected_input_channels=3
+        )
+        image = torch.randint(0, 256, (3, 20, 12), dtype=torch.uint8)
+
+        rows, _ = preprocessor.preprocess_image(
+            image, device=torch.device("mps"), dtype=dtype
+        )
+
+        assert resize.call_args.args[0].device.type == "cpu"
+        assert rows.device.type == "mps"
+        assert rows.dtype == dtype
+        expected, _ = preprocessor.preprocess_image(
+            image, device=torch.device("cpu"), dtype=torch.float32
+        )
+        torch.testing.assert_close(rows.cpu().float(), expected, atol=1e-3, rtol=0)
 
     def test_preprocess_image__validates_channels(self) -> None:
         preprocessor = ObjectDetectionPreprocessor(
