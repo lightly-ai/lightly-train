@@ -5,6 +5,43 @@ All notable changes to Lightly**Train** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0](https://github.com/lightly-ai/lightly-train/compare/v0.18.2...v0.19.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **benchmark:** benchmark SAHI inference ([#1027](https://github.com/lightly-ai/lightly-train/issues/1027))
+* **picodet:** align PicoDet inference and export with LT-DETR ([#1026](https://github.com/lightly-ai/lightly-train/issues/1026))
+* **object-detection:** typed predictions with row filtering ([#1025](https://github.com/lightly-ai/lightly-train/issues/1025))
+
+### Added
+
+* add ONNX, OpenVINO, TensorRT and MIGraphX export for image embedding models ([#1066](https://github.com/lightly-ai/lightly-train/issues/1066)) ([cbdbaf3](https://github.com/lightly-ai/lightly-train/commit/cbdbaf39a07527c574159a8732f170c48b47c743))
+* **benchmark:** add OpenVINO backend ([#1057](https://github.com/lightly-ai/lightly-train/issues/1057)) ([86b0d2b](https://github.com/lightly-ai/lightly-train/commit/86b0d2b0ed8bdceb5ff8e298c827675240192d1b))
+* **benchmark:** benchmark SAHI inference ([#1027](https://github.com/lightly-ai/lightly-train/issues/1027)) ([39e2ce6](https://github.com/lightly-ai/lightly-train/commit/39e2ce6700300900f3c1cb6f05d71003b069bf5b))
+* load pretrained checkpoints as image embedding models ([#1065](https://github.com/lightly-ai/lightly-train/issues/1065)) ([876c904](https://github.com/lightly-ai/lightly-train/commit/876c9045b4e0ae23c8b1552d9ee9953ff9148ef9))
+* **object-detection:** add OpenVINO export ([#1056](https://github.com/lightly-ai/lightly-train/issues/1056)) ([a2cba3b](https://github.com/lightly-ai/lightly-train/commit/a2cba3bab41ecd40ff1ff42591483577f1695505))
+* **object-detection:** typed predictions with row filtering ([#1025](https://github.com/lightly-ai/lightly-train/issues/1025)) ([f831d30](https://github.com/lightly-ai/lightly-train/commit/f831d309b9d283f1935b27f4717f8c7813a43887))
+* **picodet:** align PicoDet inference and export with LT-DETR ([#1026](https://github.com/lightly-ai/lightly-train/issues/1026)) ([da1609c](https://github.com/lightly-ai/lightly-train/commit/da1609cbe5165593662a53b15defb335822ad0a1))
+
+
+### Fixed
+
+* avoid MPS autocast crash on torch&lt;2.5 ([#1050](https://github.com/lightly-ai/lightly-train/issues/1050)) ([1b1ed1d](https://github.com/lightly-ai/lightly-train/commit/1b1ed1dc9c271ef46eee7af2945a8a37ae2d2a17))
+* **benchmark:** correct Torch backend timing, eval mode and fp16 device check ([#1022](https://github.com/lightly-ai/lightly-train/issues/1022)) ([d89b8c7](https://github.com/lightly-ai/lightly-train/commit/d89b8c77dcf445ab10cd8b4ada44a4814b3a0a28))
+* **benchmark:** pad the partial last batch for static batch size exports ([#1053](https://github.com/lightly-ai/lightly-train/issues/1053)) ([4d8bcb5](https://github.com/lightly-ai/lightly-train/commit/4d8bcb535102f57cd16ebedc161bc4ad0f644bb0))
+* **export:** raise a clear error for TensorRT 11 and share TensorRT export for object detection models ([#1051](https://github.com/lightly-ai/lightly-train/issues/1051)) ([41bad4e](https://github.com/lightly-ai/lightly-train/commit/41bad4e9bb853410bd7f3652beec754830b8f5f6))
+* resize object detection images on CPU for MPS with torch&lt;2.7 ([0c23b00](https://github.com/lightly-ai/lightly-train/commit/0c23b00d69b2270667dcd1a1ab4adb725563389c))
+* **sahi:** pad small images instead of upscaling for object detection tiles ([#1049](https://github.com/lightly-ai/lightly-train/issues/1049)) ([0cabea4](https://github.com/lightly-ai/lightly-train/commit/0cabea4f1bb48c6716f458c6883e7edf3f2528db))
+* **sahi:** use class-aware NMS for object detection tiles and share merge logic with instance segmentation ([#1024](https://github.com/lightly-ai/lightly-train/issues/1024)) ([d4de6ef](https://github.com/lightly-ai/lightly-train/commit/d4de6ef4f147ed9faa7ed9c8b9068f8ee368f668))
+* support resizing object detection images on MPS with torch&lt;2.7 ([#1059](https://github.com/lightly-ai/lightly-train/issues/1059)) ([0c23b00](https://github.com/lightly-ai/lightly-train/commit/0c23b00d69b2270667dcd1a1ab4adb725563389c))
+
+
+### Changed
+
+* **picodet:** match targets in batches -- 2.72x faster on PicoDet-S ([#1043](https://github.com/lightly-ai/lightly-train/issues/1043)) ([98a9d71](https://github.com/lightly-ai/lightly-train/commit/98a9d71ff5776c38ff9a5bd480b330067b8151ff))
+* **sahi:** merge instance segmentation tiles on GPU without per-mask loops ([#1047](https://github.com/lightly-ai/lightly-train/issues/1047)) ([d1c8158](https://github.com/lightly-ai/lightly-train/commit/d1c815887ef90961ea1f656710b64c83833bbf01))
+
 ## [0.18.2](https://github.com/lightly-ai/lightly-train/compare/v0.18.1...v0.18.2) (2026-12-14)
 
 
