@@ -123,8 +123,12 @@ class TaskAlignedTop1Assigner:
             best_score_gts = torch.where(
                 best_scores == max_scores[pred_groups], gt_indices, num_gt
             )
-            winning_gts = torch.full_like(unique_preds, num_gt)
-            winning_gts.scatter_reduce_(0, pred_groups, best_score_gts, reduce="amin")
+            # Use int32 because MPS does not support int64 scatter_reduce with torch<2.13.
+            winning_gts = torch.full_like(unique_preds, num_gt, dtype=torch.int32)
+            winning_gts.scatter_reduce_(
+                0, pred_groups, best_score_gts.int(), reduce="amin"
+            )
+            winning_gts = winning_gts.long()
 
             assigned_gt[unique_preds] = winning_gts
             assigned_ious[unique_preds] = ious[unique_preds, winning_gts].to(
