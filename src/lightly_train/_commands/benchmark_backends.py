@@ -21,11 +21,14 @@ from typing_extensions import override
 from lightly_train import _torch_helpers
 from lightly_train._commands.benchmark_types import (
     BenchmarkObjectDetectionBatch,
+    ExportPrecision,
     ONNXBackendArgs,
+    OpenVINOBackendArgs,
     TensorRTBackendArgs,
     TimingMethod,
     TorchBackendArgs,
 )
+from lightly_train._export.export_openvino import OpenVINOExportMixin
 from lightly_train._export.export_tensorrt import TensorRTExportMixin
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
@@ -382,6 +385,75 @@ class ONNXBackend(ObjectDetectionBackend):
         return ObjectDetectionBatchOutput(**self.output_buffers)
 
 
+class OpenVINOBackend(ObjectDetectionBackend):
+    """Exports the model to OpenVINO and runs it on CPU."""
+
+    def __init__(
+        self,
+        model: TaskModel,
+        backend_args: OpenVINOBackendArgs,
+        batch_size: int,
+        out_dir: Path,
+        device: torch.device,
+        preprocessor: ObjectDetectionPreprocessor,
+        postprocessor: ObjectDetectionPostprocessor,
+        threshold: float = 0.0,
+        sahi_config: ObjectDetectionSAHIConfig | None = None,
+    ) -> None:
+        if not isinstance(model, OpenVINOExportMixin):
+            raise TypeError(f"{type(model).__name__} does not support OpenVINO export.")
+        import openvino as ov
+
+        # Keep the whole model on one device. super().__init__() moves the
+        # postprocessor, a submodule of the model, to the CPU.
+        model.to("cpu")
+        export_kwargs = (
+            dict(backend_args.export_args) if backend_args.export_args else {}
+        )
+        export_kwargs.setdefault("verify", False)
+        export_kwargs["precision"] = backend_args.precision.export_precision()
+        static_batch = not export_kwargs.get("dynamic_batch_size", True)
+        if static_batch:
+            export_kwargs["batch_size"] = batch_size
+        model_path = out_dir / "model.xml"
+        model.export_openvino(out=model_path, **export_kwargs)
+
+        super().__init__(
+            preprocessor=preprocessor,
+            postprocessor=postprocessor,
+            device=device,
+            # The model input is fp32 for all export precisions.
+            input_dtype=torch.float32,
+            threshold=threshold,
+            sahi_config=sahi_config,
+        )
+        if static_batch:
+            self.static_batch_size = batch_size
+
+        config = {}
+        if backend_args.precision == ExportPrecision.F32_TRUE:
+            # OpenVINO otherwise runs fp32 models in lower precision on some CPUs.
+            config["INFERENCE_PRECISION_HINT"] = "f32"
+        self.compiled_model = ov.Core().compile_model(model_path, "CPU", config)
+
+    @property
+    @override
+    def stream(self) -> torch.cuda.Stream | None:
+        return None
+
+    @override
+    def setup_forward(self, images: Tensor) -> None:
+        pass
+
+    @override
+    def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
+        outputs = self.compiled_model({"images": images.numpy()})
+        return ObjectDetectionBatchOutput(
+            logits=torch.from_numpy(outputs["logits"]),
+            boxes=torch.from_numpy(outputs["boxes"]),
+        )
+
+
 class TensorRTBackend(ObjectDetectionBackend):
     """Builds a TensorRT engine from the model and runs it on a dedicated stream."""
 
@@ -417,8 +489,8 @@ class TensorRTBackend(ObjectDetectionBackend):
         export_kwargs.setdefault("min_batchsize", 1)
         export_kwargs.setdefault("verbose", False)
         export_kwargs["precision"] = backend_args.precision.export_precision()
-        # Disable ONNX verification by default to avoid numerical precision
-        # mismatches.
+        # Disable verification by default to avoid numerical precision mismatches.
+        export_kwargs.setdefault("verify", False)
         onnx_args = export_kwargs.pop("onnx_args", {})
         onnx_args.setdefault("verify", False)
         # A static ONNX batch size fixes all TensorRT profile batch sizes.

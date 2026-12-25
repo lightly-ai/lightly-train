@@ -330,7 +330,7 @@ class TorchPrecision(str, Enum):
 
 
 class ExportPrecision(str, Enum):
-    """Precision of the ONNX and TensorRT backends."""
+    """Precision of the ONNX, OpenVINO, and TensorRT backends."""
 
     F32_TRUE = "32-true"
     F16_TRUE = "16-true"
@@ -343,7 +343,7 @@ class ExportPrecision(str, Enum):
         }[self]
 
     def export_precision(self) -> Literal["fp32", "fp16"]:
-        """Precision argument of export_onnx() and export_tensorrt()."""
+        """Precision argument of the model's export methods."""
         if self == ExportPrecision.F16_TRUE:
             return "fp16"
         return "fp32"
@@ -390,6 +390,18 @@ class ONNXBackendArgs(PydanticConfig):
     export_args: dict[str, Any] | None = None
 
 
+class OpenVINOBackendArgs(PydanticConfig):
+    """Backend arguments for OpenVINO inference.
+
+    With "32-true" the model runs in fp32. With "16-true" the weights are stored in fp16
+    and OpenVINO selects the inference precision.
+    """
+
+    format: Literal["openvino"] = "openvino"
+    precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
+    export_args: dict[str, Any] | None = None
+
+
 class TensorRTBackendArgs(PydanticConfig):
     """Backend arguments for TensorRT inference."""
 
@@ -398,7 +410,9 @@ class TensorRTBackendArgs(PydanticConfig):
     export_args: dict[str, Any] | None = None
 
 
-BenchmarkBackendArgs = Union[TorchBackendArgs, ONNXBackendArgs, TensorRTBackendArgs]
+BenchmarkBackendArgs = Union[
+    TorchBackendArgs, ONNXBackendArgs, OpenVINOBackendArgs, TensorRTBackendArgs
+]
 
 
 class BenchmarkObjectDetectionConfig(PydanticConfig):

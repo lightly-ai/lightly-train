@@ -10,16 +10,28 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+import torch
 from pytest_mock import MockerFixture
+from torch import Tensor
 
 from lightly_train._export.export_migraphx import (
+    MIGraphXExportMixin,
     _compile_migraphx,
     _migraphx_compile_environment,
     _prepare_onnx_for_migraphx,
+)
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
+from lightly_train._task_models.task_model import TaskModel
+from lightly_train._task_models.task_model_io import (
+    BaseModelOutput,
+    ModelInputSpec,
+    TensorSpec,
 )
 
 
@@ -174,3 +186,95 @@ def test_compile_migraphx__wraps_child_failure(
             out=tmp_path / "model.mxr",
             precision="fp32",
         )
+
+
+class TestMIGraphXExportMixin:
+    @pytest.mark.parametrize(
+        "verify",
+        [
+            pytest.param(True, marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)),
+            False,
+        ],
+    )
+    def test_export_migraphx__verify(
+        self, tmp_path: Path, mocker: MockerFixture, verify: bool
+    ) -> None:
+        model = _Model()
+        export_onnx = _mock_migraphx_export(mocker=mocker, model=model)
+        run = mocker.patch(
+            "lightly_train._export.export_migraphx._run_migraphx",
+            side_effect=lambda *, program_path, inputs: [model(**inputs).scores],
+        )
+
+        model.export_migraphx(tmp_path / "model.mxr", batch_size=3, verify=verify)
+
+        assert export_onnx.call_args.kwargs["verify"] is verify
+        assert run.called is verify
+        if verify:
+            assert run.call_args.kwargs["inputs"]["images"].shape == (3, 3, 8, 8)
+
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
+    def test_export_migraphx__verify_raises_on_different_outputs(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        model = _Model()
+        _mock_migraphx_export(mocker=mocker, model=model)
+        mocker.patch(
+            "lightly_train._export.export_migraphx._run_migraphx",
+            return_value=[torch.full((1,), 100.0)],
+        )
+
+        with pytest.raises(AssertionError):
+            model.export_migraphx(tmp_path / "model.mxr")
+
+
+@dataclass
+class _Output(BaseModelOutput):
+    scores: Tensor
+
+
+class _Model(TaskModel, MIGraphXExportMixin):
+    def __init__(self) -> None:
+        super().__init__(init_args=locals())
+        self.weight = torch.nn.Parameter(torch.ones(()))
+
+    @property
+    def model_input_spec(self) -> ModelInputSpec:
+        return ModelInputSpec(
+            input_specs={
+                "images": TensorSpec(
+                    shape=(3, 8, 8), dtype=torch.float32, is_batched=True
+                )
+            },
+            input_dynamic_shapes={
+                "images": (
+                    torch.export.Dim("batch", min=1, max=8),
+                    torch.export.Dim.STATIC,
+                    torch.export.Dim.STATIC,
+                    torch.export.Dim.STATIC,
+                )
+            },
+        )
+
+    def deploy(self) -> _Model:
+        return self
+
+    def forward(self, images: Tensor) -> _Output:
+        return _Output(scores=images.mean(dim=(1, 2, 3)) * self.weight)
+
+    def verify_export_outputs(
+        self, *, torch_outputs: BaseModelOutput, exported_outputs: BaseModelOutput
+    ) -> None:
+        assert isinstance(torch_outputs, _Output)
+        assert isinstance(exported_outputs, _Output)
+        torch.testing.assert_close(torch_outputs.scores, exported_outputs.scores)
+
+
+def _mock_migraphx_export(*, mocker: MockerFixture, model: _Model) -> MagicMock:
+    """Mock everything that needs MIGraphX and return the export_onnx mock."""
+    module = "lightly_train._export.export_migraphx"
+    mocker.patch(f"{module}.importlib.util.find_spec")
+    mocker.patch(f"{module}._prepare_onnx_for_migraphx")
+    mocker.patch(f"{module}._compile_migraphx")
+    export_onnx: MagicMock = mocker.patch.object(model, "export_onnx")
+    return export_onnx

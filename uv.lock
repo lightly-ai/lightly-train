@@ -23163,7 +23163,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "python_full_version >= '3.10' and extra == 'rfdetr'", specifier = ">=1.21.0" },
     { name = "onnxscript", marker = "python_full_version >= '3.9' and extra == 'onnx'", specifier = ">=0.7.0" },
     { name = "onnxslim", marker = "extra == 'onnxslim'", specifier = ">=0.1.67" },
-    { name = "openvino", marker = "python_full_version >= '3.10' and extra == 'openvino'", specifier = ">=2025.4.0" },
+    { name = "openvino", marker = "python_full_version >= '3.10' and extra == 'openvino'", specifier = ">=2025.4.0,!=2026.5.*" },
     { name = "pandas", marker = "python_full_version >= '3.12' and extra == 'mlflow'", specifier = ">=2.2.3" },
     { name = "psutil", specifier = ">=5.0" },
     { name = "pyarrow", specifier = ">=15.0.0" },

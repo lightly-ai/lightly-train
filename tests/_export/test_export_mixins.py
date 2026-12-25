@@ -8,9 +8,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 import torch
+from pytest_mock import MockerFixture
 from torch import Tensor
 from torch.export import ExportedProgram
 
@@ -115,3 +117,20 @@ def test_onnx_export_mixin__deploys_model_and_embeds_metadata(tmp_path) -> None:
     assert [output.name for output in model_onnx.graph.output] == ["scores"]
     metadata = {entry.key: entry.value for entry in model_onnx.metadata_props}
     assert "lightly_train_version" in metadata
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+@pytest.mark.parametrize("verify", [True, False])
+def test_onnx_export_mixin__forwards_verify(
+    tmp_path: Path, mocker: MockerFixture, verify: bool
+) -> None:
+    export = mocker.spy(torch.onnx, "export")
+
+    _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=verify)
+
+    assert export.call_args.kwargs["verify"] is verify

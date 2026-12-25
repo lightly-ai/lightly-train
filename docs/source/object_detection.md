@@ -827,6 +827,7 @@ model = lightly_train.load_model("out/my_experiment/exported_models/exported_bes
 model.export_tensorrt(
     out="out/my_experiment/exported_models/model.trt", # TensorRT engine destination.
     # precision="fp16", # Export model with FP16 weights for smaller size and faster inference.
+    # verify=False, # Skip comparing the exported model to the PyTorch model.
 )
 ```
 
@@ -997,7 +998,7 @@ full list):
 
 ### Backends
 
-The `backend_args` parameter selects the inference backend and its precision. Three
+The `backend_args` parameter selects the inference backend and its precision. Four
 backends are supported via the `format` key:
 
 #### Torch (default)
@@ -1039,6 +1040,26 @@ result = lightly_train.benchmark_object_detection(
 )
 ```
 
+#### OpenVINO
+
+Runs inference through OpenVINO on CPU. The model is exported to OpenVINO internally
+(see [Exporting a Checkpoint to OpenVINO](object-detection-openvino)).
+
+```python
+result = lightly_train.benchmark_object_detection(
+    ...,
+    backend_args={
+        "format": "openvino",
+        "precision": "32-true",      # One of "32-true", "16-true".
+        # "export_args": {...},      # Optional, forwarded to model.export_openvino().
+    },
+    device="cpu",
+)
+```
+
+With `"32-true"` the model runs in FP32. With `"16-true"` the weights are stored in FP16
+and OpenVINO selects the inference precision.
+
 #### TensorRT
 
 Builds a TensorRT engine for fast GPU inference (see
@@ -1056,8 +1077,8 @@ result = lightly_train.benchmark_object_detection(
 )
 ```
 
-The ONNX and TensorRT backends require their respective optional dependencies to be
-installed (see the export sections above).
+The ONNX, OpenVINO, and TensorRT backends require their respective optional dependencies
+to be installed (see the export sections above).
 
 ### Timing
 
@@ -1102,8 +1123,8 @@ Things to keep in mind:
   filtered out first.
 - Latency is still reported per input image, but an image now costs one forward pass row
   per tile plus one for the global view, so it is not comparable to an untiled run.
-- The ONNX and TensorRT backends need a dynamic export batch size because the number of
-  tiles depends on the image size.
+- The ONNX, OpenVINO, and TensorRT backends need a dynamic export batch size because the
+  number of tiles depends on the image size.
 - The TensorRT backend requires `export_args={"max_batchsize": ...}`. It must cover the
   largest batch: `batch_size * (1 + tiles per image)`. The benchmark raises an error if
   `max_batchsize` is missing or too small. Set `opt_batchsize` to the typical number of
