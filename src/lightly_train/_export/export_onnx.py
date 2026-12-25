@@ -106,7 +106,7 @@ class ONNXExportMixin(DynamoExportMixin):
             dynamo=True,
             report=False,
             optimize=True,
-            verify=True,
+            verify=verify,
             dynamic_shapes=dynamic_shapes,
             **(format_args or {}),
         )

@@ -415,8 +415,8 @@ class TensorRTBackend(ObjectDetectionBackend):
         export_kwargs.setdefault("min_batchsize", 1)
         export_kwargs.setdefault("verbose", False)
         export_kwargs["precision"] = backend_args.precision.export_precision()
-        # Disable ONNX verification by default to avoid numerical precision
-        # mismatches.
+        # Disable verification by default to avoid numerical precision mismatches.
+        export_kwargs.setdefault("verify", False)
         onnx_args = export_kwargs.pop("onnx_args", {})
         onnx_args.setdefault("verify", False)
         # A static ONNX batch size fixes all TensorRT profile batch sizes.

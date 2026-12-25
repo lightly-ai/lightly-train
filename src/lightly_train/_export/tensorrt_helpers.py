@@ -11,7 +11,9 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
+import numpy as np
 import torch
+from torch import Tensor
 
 from lightly_train import _logging
 from lightly_train.types import PathLike
@@ -270,6 +272,64 @@ def export_tensorrt(
     with open(out, "wb") as f:
         f.write(engine)
     logger.info("Engine export complete.")
+
+
+def run_tensorrt_engine(
+    *, engine_path: PathLike, inputs: dict[str, Tensor]
+) -> dict[str, Tensor]:
+    """Run a TensorRT engine once and return its outputs by name on CPU."""
+    import tensorrt as trt
+
+    with open(engine_path, "rb") as f:
+        engine = trt.Runtime(trt.Logger(trt.Logger.WARNING)).deserialize_cuda_engine(
+            f.read()
+        )
+    if engine is None:
+        raise RuntimeError(f"Failed to load the TensorRT engine from '{engine_path}'.")
+    context = engine.create_execution_context()
+
+    # Keep references to all buffers until the engine has finished.
+    buffers: dict[str, Tensor] = {}
+    output_names = []
+    for i in range(engine.num_io_tensors):
+        name = engine.get_tensor_name(i)
+        if engine.get_tensor_mode(name) != trt.TensorIOMode.INPUT:
+            output_names.append(name)
+            continue
+        buffers[name] = (
+            inputs[name]
+            .to(device="cuda", dtype=_tensorrt_to_torch_dtype(engine, name))
+            .contiguous()
+        )
+        if not context.set_input_shape(name, tuple(buffers[name].shape)):
+            raise RuntimeError(
+                f"The TensorRT engine does not accept shape "
+                f"{tuple(buffers[name].shape)} for input '{name}'."
+            )
+    # Output shapes are only known once all input shapes are set.
+    for name in output_names:
+        buffers[name] = torch.empty(
+            tuple(context.get_tensor_shape(name)),
+            dtype=_tensorrt_to_torch_dtype(engine, name),
+            device="cuda",
+        )
+    for name, buffer in buffers.items():
+        context.set_tensor_address(name, buffer.data_ptr())
+
+    stream = torch.cuda.Stream()  # type: ignore[no-untyped-call]
+    # The inputs are copied on the current stream.
+    torch.cuda.current_stream().synchronize()
+    if not context.execute_async_v3(stream.cuda_stream):
+        raise RuntimeError("TensorRT inference failed, see the TensorRT log.")
+    stream.synchronize()
+    return {name: buffers[name].cpu() for name in output_names}
+
+
+def _tensorrt_to_torch_dtype(engine: trt.ICudaEngine, name: str) -> torch.dtype:
+    import tensorrt as trt
+
+    dtype = trt.nptype(engine.get_tensor_dtype(name))
+    return torch.from_numpy(np.zeros(1, dtype=dtype)).dtype
 
 
 def _force_fp32_for_attention_scores(net: trt.INetworkDefinition) -> None:
