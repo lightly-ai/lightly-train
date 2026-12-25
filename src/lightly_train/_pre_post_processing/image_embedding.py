@@ -115,15 +115,15 @@ class ImageEmbeddingPostprocessor(Module):
     """Convert raw image embedding outputs into per-image predictions."""
 
     def postprocess(
-        self, raw: ImageEmbeddingBatchOutput, *, normalize: bool
+        self, raw: ImageEmbeddingBatchOutput, *, l2_normalize: bool
     ) -> list[ImageEmbeddingPrediction]:
         """Return one prediction per image.
 
         Args:
             raw: Raw model output.
-            normalize: If True, embeddings are L2-normalized.
+            l2_normalize: If True, embeddings are L2-normalized.
         """
         embeddings = raw.embeddings
-        if normalize:
+        if l2_normalize:
             embeddings = F.normalize(embeddings, dim=-1)
         return [ImageEmbeddingPrediction(embedding=row) for row in embeddings]

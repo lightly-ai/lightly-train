@@ -177,8 +177,10 @@ def load_model(
     `LIGHTLY_TRAIN_MODEL_CACHE_DIR`.
 
     Checkpoints from `lightly_train.pretrain` are loaded as image embedding models. Use
-    the checkpoint file `out/my_experiment/checkpoints/last.ckpt` for this. The exported
-    model file from pretraining is not supported.
+    the checkpoint file `out/my_experiment/checkpoints/last.ckpt` for this. To use the
+    pretrained model with its original library, such as torchvision, timm, or
+    Ultralytics, load `out/my_experiment/exported_models/exported_last.pt` with that
+    library instead.
 
     Args:
         model:
@@ -271,8 +273,9 @@ def init_model_from_checkpoint(
         raise ValueError(
             "The file does not contain a model that can be loaded with `load_model`. "
             "To load a model trained with `lightly_train.pretrain`, use the checkpoint "
-            "in 'out/my_experiment/checkpoints/last.ckpt' instead of the exported "
-            "model in 'out/my_experiment/exported_models/exported_last.pt'."
+            "in 'out/my_experiment/checkpoints/last.ckpt'. The exported model in "
+            "'out/my_experiment/exported_models/exported_last.pt' can only be loaded "
+            "with its original library, such as torchvision, timm, or Ultralytics."
         )
 
     # Import the model class dynamically. Legacy DINOv2 LT-DETR checkpoints are

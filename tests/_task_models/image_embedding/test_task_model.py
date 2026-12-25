@@ -35,20 +35,28 @@ class TestImageEmbedding:
         assert embeddings.shape == (2, expected_dim)
         torch.testing.assert_close(embeddings, expected)
 
-    @pytest.mark.parametrize("normalize", [False, True])
-    def test_predict__matches_predict_batch(self, normalize: bool) -> None:
+    @pytest.mark.parametrize("l2_normalize", [False, True])
+    def test_predict__matches_predict_batch(self, l2_normalize: bool) -> None:
         model = _get_model("torchvision/resnet18")
         images = [torch.rand(3, 50, 80), torch.rand(3, 300, 200)]
-        batch = model.predict_batch(images, normalize=normalize)
+        batch = model.predict_batch(images, l2_normalize=l2_normalize)
         assert len(batch) == 2
         for image, prediction in zip(images, batch):
-            single = model.predict(image, normalize=normalize)
+            single = model.predict(image, l2_normalize=l2_normalize)
             assert single.embedding.shape == (512,)
             torch.testing.assert_close(
                 single.embedding, prediction.embedding, atol=1e-4, rtol=1e-4
             )
             is_unit_norm = abs(single.embedding.norm().item() - 1) < 1e-4
-            assert is_unit_norm == normalize
+            assert is_unit_norm == l2_normalize
+
+    def test_predict__l2_normalizes_by_default(self) -> None:
+        model = _get_model("torchvision/resnet18")
+        image = torch.rand(3, 32, 32)
+        torch.testing.assert_close(
+            model.predict(image).embedding,
+            model.predict(image, l2_normalize=True).embedding,
+        )
 
     def test_predict__multi_channel(self) -> None:
         model = _get_model("dinov3/vitt16", num_channels=4)

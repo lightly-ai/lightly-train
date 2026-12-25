@@ -45,11 +45,11 @@ class TestImageEmbeddingPreprocessor:
 class TestImageEmbeddingPostprocessor:
     def test_postprocess(self) -> None:
         raw = ImageEmbeddingBatchOutput(embeddings=torch.tensor([[3.0, 4.0], [0, 2]]))
-        predictions = ImageEmbeddingPostprocessor().postprocess(raw, normalize=False)
+        predictions = ImageEmbeddingPostprocessor().postprocess(raw, l2_normalize=False)
         assert [p.embedding.tolist() for p in predictions] == [[3.0, 4.0], [0.0, 2.0]]
 
-    def test_postprocess__normalize(self) -> None:
+    def test_postprocess__l2_normalize(self) -> None:
         raw = ImageEmbeddingBatchOutput(embeddings=torch.tensor([[3.0, 4.0], [0, 2]]))
-        predictions = ImageEmbeddingPostprocessor().postprocess(raw, normalize=True)
+        predictions = ImageEmbeddingPostprocessor().postprocess(raw, l2_normalize=True)
         torch.testing.assert_close(predictions[0].embedding, torch.tensor([0.6, 0.8]))
         torch.testing.assert_close(predictions[1].embedding, torch.tensor([0.0, 1.0]))

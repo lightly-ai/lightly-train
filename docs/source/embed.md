@@ -2,8 +2,49 @@
 
 # Embed
 
-The `embed` command is used to embed images with a [training checkpoint](#train-output).
-An example command looks like this:
+Models pretrained with Lightly**Train** can be used to embed images. Load the
+[training checkpoint](#train-output) with {meth}`lightly_train.load_model`:
+
+```python
+import lightly_train
+
+model = lightly_train.load_model("out/my_experiment/checkpoints/last.ckpt")
+
+# Embed a single image.
+prediction = model.predict("image.jpg")
+prediction.embedding    # Tensor with shape (D,)
+
+# Embed a batch of images.
+predictions = model.predict_batch(["image1.jpg", "image2.jpg"])
+```
+
+Images can be passed as paths, URLs, PIL images, or tensors with shape `(C, H, W)`. They
+are resized to 224x224 and normalized with the values used for pretraining. Changing the
+image size is currently not possible.
+
+Embeddings are L2-normalized to length 1 by default. Set `l2_normalize=False` to get the
+original model outputs:
+
+```python
+import lightly_train
+
+model = lightly_train.load_model("out/my_experiment/checkpoints/last.ckpt")
+prediction = model.predict("image.jpg", l2_normalize=False)
+```
+
+```{note}
+To use the pretrained model with its original library, such as torchvision, timm, or
+Ultralytics, load `out/my_experiment/exported_models/exported_last.pt` with that library.
+See {ref}`Export <export>` for examples. This file cannot be loaded with `load_model`.
+```
+
+(embed-command)=
+
+## Embed a Dataset to Disk
+
+The `embed` command embeds all images in a directory and saves the embeddings to a file.
+Use it for large datasets: it loads images in parallel and supports different image
+sizes. An example command looks like this:
 
 ````{tab} Python
 ```python
@@ -37,42 +78,13 @@ generate image embeddings from the images in `"my_data_dir"`.
 See {meth}`lightly_train.embed` for a complete list of arguments.
 ```
 
-(embed-load-model)=
-
-## Load the Model in Python
-
-Use {meth}`lightly_train.load_model` to load a pretraining checkpoint and embed images
-directly in Python:
-
-```python
-import lightly_train
-
-model = lightly_train.load_model("out/my_experiment/checkpoints/last.ckpt")
-
-# Embed a single image.
-prediction = model.predict("image.jpg")
-prediction.embedding    # Tensor with shape (D,)
-
-# Embed a batch of images and L2-normalize the embeddings.
-predictions = model.predict_batch(["image1.jpg", "image2.jpg"], normalize=True)
-```
-
-Images can be passed as paths, URLs, PIL images, or tensors with shape `(C, H, W)`. They
-are resized to 224x224 and normalized with the values used for pretraining. The image
-size cannot be changed yet.
-
-```{note}
-Load the checkpoint from `checkpoints/last.ckpt`. The model in
-`exported_models/exported_last.pt` cannot be loaded with `load_model` after pretraining.
-```
-
 ```{warning}
-The `embed` command resizes images with a different method. Embeddings from
-`model.predict` and `embed` are similar but not identical. Do not mix them, for example
-in the same search index.
+Embeddings from `embed` and `model.predict` are not interchangeable. `embed` does not
+L2-normalize embeddings and resizes images with a different method. Do not mix them, for
+example in the same search index.
 ```
 
-## Out
+### Out
 
 The `out` argument specifies the output file where the embeddings and corresponding
 image filenames are saved. Image filenames are always relative to the `data` directory.
@@ -82,12 +94,12 @@ The embedding dimension is determined by the model used for training. If the `em
 argument was set during training, the embeddings will have this dimension, otherwise the
 default embedding dimension of the model is used.
 
-## Data
+### Data
 
 The `data` argument specifies the directory with images to embed. The same image formats
 as in the [training command](pretrain-data) are supported.
 
-## Checkpoint
+### Checkpoint
 
 The `checkpoint` argument specifies the Lightly**Train** checkpoint to use for
 embedding. This is the checkpoint saved to `out/my_experiment/checkpoints/last.ckpt`
@@ -95,7 +107,7 @@ after training.
 
 (embedding-format)=
 
-## Format
+### Format
 
 The `format` argument specifies the format in which the embeddings are saved. The
 following formats are supported:

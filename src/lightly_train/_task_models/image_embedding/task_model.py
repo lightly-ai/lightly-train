@@ -83,7 +83,7 @@ class ImageEmbedding(TaskModel):
 
     @torch.no_grad()
     def predict(
-        self, image: PathLike | PILImage | Tensor, normalize: bool = False
+        self, image: PathLike | PILImage | Tensor, l2_normalize: bool = True
     ) -> ImageEmbeddingPrediction:
         """Embed a single image.
 
@@ -92,20 +92,20 @@ class ImageEmbedding(TaskModel):
         Args:
             image:
                 Input image. Can be a path, a PIL image, or a tensor of shape (C, H, W).
-            normalize:
-                If True, the embedding is L2-normalized.
+            l2_normalize:
+                If True, the embedding is L2-normalized to length 1.
 
         Returns:
             An :class:`ImageEmbeddingPrediction`. Its ``embedding`` attribute has shape
             (D,).
         """
-        return self.predict_batch([image], normalize=normalize)[0]
+        return self.predict_batch([image], l2_normalize=l2_normalize)[0]
 
     @torch.no_grad()
     def predict_batch(
         self,
         images: Sequence[PathLike | PILImage | Tensor],
-        normalize: bool = False,
+        l2_normalize: bool = True,
     ) -> list[ImageEmbeddingPrediction]:
         """Embed a batch of images.
 
@@ -115,8 +115,8 @@ class ImageEmbedding(TaskModel):
             images:
                 Sequence of input images. Each can be a path, a PIL image, or a
                 tensor of shape (C, H, W).
-            normalize:
-                If True, the embeddings are L2-normalized.
+            l2_normalize:
+                If True, the embeddings are L2-normalized to length 1.
 
         Returns:
             A list with one :class:`ImageEmbeddingPrediction` per input image.
@@ -128,4 +128,4 @@ class ImageEmbedding(TaskModel):
         self._track_inference()
         if self.training:
             self.eval()
-        return self.postprocessor.postprocess(self(batch), normalize=normalize)
+        return self.postprocessor.postprocess(self(batch), l2_normalize=l2_normalize)
