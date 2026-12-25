@@ -20,6 +20,7 @@ from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
 )
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.task_model_io import (
     BaseModelOutput,
@@ -168,9 +169,19 @@ class TestTensorRTExportMixin:
     @pytest.mark.parametrize(
         ("verify", "onnx_args", "expected_onnx_verify"),
         [
-            (True, None, True),
+            pytest.param(
+                True,
+                None,
+                True,
+                marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
+            ),
             (False, None, False),
-            (True, {"verify": False}, False),
+            pytest.param(
+                True,
+                {"verify": False},
+                False,
+                marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE),
+            ),
             (False, {"verify": True}, True),
         ],
     )
@@ -197,6 +208,7 @@ class TestTensorRTExportMixin:
         assert export.call_args.kwargs["onnx_args"]["verify"] is expected_onnx_verify
         assert run_engine.called is verify
 
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
     def test_export_tensorrt__verify_raises_on_different_outputs(
         self, tmp_path: Path, mocker: MockerFixture
     ) -> None:
@@ -211,6 +223,7 @@ class TestTensorRTExportMixin:
         with pytest.raises(AssertionError):
             _Model().export_tensorrt(tmp_path / "model.engine")
 
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
     @pytest.mark.parametrize(
         ("onnx_args", "expected_batch_size"),
         [

@@ -26,6 +26,7 @@ from lightly_train._export.export_migraphx import (
     _migraphx_compile_environment,
     _prepare_onnx_for_migraphx,
 )
+from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.task_model_io import (
     BaseModelOutput,
@@ -188,7 +189,13 @@ def test_compile_migraphx__wraps_child_failure(
 
 
 class TestMIGraphXExportMixin:
-    @pytest.mark.parametrize("verify", [True, False])
+    @pytest.mark.parametrize(
+        "verify",
+        [
+            pytest.param(True, marks=pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)),
+            False,
+        ],
+    )
     def test_export_migraphx__verify(
         self, tmp_path: Path, mocker: MockerFixture, verify: bool
     ) -> None:
@@ -206,6 +213,7 @@ class TestMIGraphXExportMixin:
         if verify:
             assert run.call_args.kwargs["inputs"]["images"].shape == (3, 3, 8, 8)
 
+    @pytest.mark.requires(TORCH_DIM_HINTS_AVAILABLE)
     def test_export_migraphx__verify_raises_on_different_outputs(
         self, tmp_path: Path, mocker: MockerFixture
     ) -> None:
