@@ -879,6 +879,7 @@ import openvino as ov
 core = ov.Core()
 model = core.read_model("out/my_experiment/exported_models/model.xml")
 classes = json.loads(model.get_rt_info(["model_info", "classes"]).value)
+# Prepare the model for the target device. The exported file is device-independent.
 compiled_model = core.compile_model(model, "CPU")
 outputs = compiled_model({"images": images})  # (batch_size, 3, height, width)
 logits, boxes = outputs["logits"], outputs["boxes"]
