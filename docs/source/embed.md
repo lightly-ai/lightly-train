@@ -38,6 +38,43 @@ Ultralytics, load `out/my_experiment/exported_models/exported_last.pt` with that
 See {ref}`Export <export>` for examples. This file cannot be loaded with `load_model`.
 ```
 
+(embed-export-model)=
+
+## Export to ONNX and Other Formats
+
+The loaded model can be exported to ONNX, OpenVINO, TensorRT, and MIGraphX:
+
+```python
+import lightly_train
+
+model = lightly_train.load_model("out/my_experiment/checkpoints/last.ckpt")
+
+model.export_onnx("model.onnx")
+model.export_openvino("model.xml")
+model.export_tensorrt("model.trt")
+model.export_migraphx("model.mxr")
+```
+
+The exported model expects images with shape `(B, C, 224, 224)` that are already
+normalized and returns `embeddings` with shape `(B, D)`. Resizing, image normalization,
+and L2 normalization are not part of the exported model. Normalize the outputs yourself
+to get the same embeddings as `model.predict`. The image normalization values are stored
+in the metadata of ONNX and OpenVINO models.
+
+Models with a DINOv2 backbone cannot be exported yet. Exports are tested for torchvision
+ResNet, DINOv3 ViT, and DINOv3 ConvNeXt backbones. Other backbones might not work.
+
+```{warning}
+FP16 exports do not keep any layers in FP32. DINOv3 models can overflow in FP16 and return
+wrong values or NaN. The verification during ONNX export runs on CPU and does not detect
+this. Compare the embeddings on your target device to an FP32 export before using them.
+```
+
+See {py:meth}`~.ImageEmbedding.export_onnx`,
+{py:meth}`~.ImageEmbedding.export_openvino`,
+{py:meth}`~.ImageEmbedding.export_tensorrt`, and
+{py:meth}`~.ImageEmbedding.export_migraphx` for all options.
+
 (embed-command)=
 
 ## Embed a Dataset to Disk

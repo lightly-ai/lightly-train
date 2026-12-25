@@ -22,7 +22,7 @@ Documentation of the public API of the `lightly_train` package.
     :exclude-members: __init__, __new__
 
 .. autoclass:: lightly_train._task_models.image_embedding.task_model.ImageEmbedding
-    :members: predict, predict_batch
+    :members: export_migraphx, export_onnx, export_openvino, export_tensorrt, predict, predict_batch
     :exclude-members: __init__, __new__
 
 .. autoclass:: lightly_train._task_models.dinov2_eomt_instance_segmentation.task_model.DINOv2EoMTInstanceSegmentation
