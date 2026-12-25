@@ -860,12 +860,15 @@ class TestBenchmarkObjectDetectionE2E:
             ("32-true", None),
             ("16-true", None),
             ("32-true", {"dynamic_batch_size": False}),
+            pytest.param("int8", None, marks=pytest.mark.requires("nncf")),
         ],
     )
     def test_benchmark_with_openvino(
         self, tmp_path: Path, precision: str, export_args: dict[str, Any] | None
     ) -> None:
         data = _create_coco_data_dict(tmp_path)
+        if precision == "int8":
+            export_args = {"calibration_data": str(tmp_path / "dataset" / "train")}
 
         result = benchmark_object_detection(
             out=tmp_path / "out",

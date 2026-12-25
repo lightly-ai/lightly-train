@@ -8,9 +8,11 @@
 from __future__ import annotations
 
 import json
+import platform
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -18,7 +20,11 @@ from pytest_mock import MockerFixture
 from torch import Tensor
 from torch.nn import Linear
 
-from lightly_train._export.export_openvino import OpenVINOExportMixin
+from lightly_train._export import export_openvino
+from lightly_train._export.export_openvino import (
+    OpenVINOExportMixin,
+    OpenVINOExportPolicy,
+)
 from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.task_model_io import (
@@ -26,6 +32,7 @@ from lightly_train._task_models.task_model_io import (
     ModelInputSpec,
     TensorSpec,
 )
+from lightly_train.types import PathLike
 
 
 @dataclass
@@ -40,6 +47,7 @@ class _Model(TaskModel, OpenVINOExportMixin):
         self.classes = {1: "person", 0: "car"}
         self.linear = Linear(64, 32)
         self.deployed = False
+        self.int8_float_modules: tuple[str, ...] | None = ()
 
     @property
     def model_input_spec(self) -> ModelInputSpec:
@@ -58,6 +66,13 @@ class _Model(TaskModel, OpenVINOExportMixin):
                 )
             },
         )
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        return OpenVINOExportPolicy(int8_float_modules=self.int8_float_modules)
+
+    def calibration_inputs(self, image: PathLike) -> dict[str, Tensor]:
+        generator = torch.Generator().manual_seed(int(Path(image).stem))
+        return {"images": torch.rand(1, 3, 8, 8, generator=generator)}
 
     def deploy(self) -> _Model:
         self.deployed = True
@@ -80,15 +95,46 @@ class _Model(TaskModel, OpenVINOExportMixin):
         )
 
 
+@pytest.fixture
+def calibration_dir(tmp_path: Path) -> Path:
+    path = tmp_path / "calibration"
+    path.mkdir()
+    for i in range(4):
+        (path / f"{i}.jpg").touch()
+    return path
+
+
+def _num_fake_quantize(path: Path) -> int:
+    import openvino as ov
+
+    model = ov.Core().read_model(path)
+    return sum(op.get_type_name() == "FakeQuantize" for op in model.get_ops())
+
+
 class TestOpenVINOExportMixin:
     def test_export_openvino__rejects_invalid_precision(self, tmp_path: Path) -> None:
         with pytest.raises(
             ValueError,
-            match="Invalid precision 'int8'. Must be one of 'fp32', 'fp16'.",
+            match="Invalid precision 'int4'. Must be one of 'fp32', 'fp16', 'int8'.",
         ):
             _Model().export_openvino(
                 tmp_path / "model.xml",
-                precision="int8",  # type: ignore[arg-type]
+                precision="int4",  # type: ignore[arg-type]
+            )
+
+    def test_export_openvino__int8_without_calibration_data(
+        self, tmp_path: Path
+    ) -> None:
+        with pytest.raises(ValueError, match="'int8' requires calibration_data"):
+            _Model().export_openvino(tmp_path / "model.xml", precision="int8")
+
+    @pytest.mark.parametrize("precision", ["fp32", "fp16"])
+    def test_export_openvino__calibration_data_without_int8(
+        self, tmp_path: Path, precision: Any
+    ) -> None:
+        with pytest.raises(ValueError, match="only supported for precision 'int8'"):
+            _Model().export_openvino(
+                tmp_path / "model.xml", precision=precision, calibration_data=tmp_path
             )
 
     def test_export_openvino__rejects_invalid_suffix(self, tmp_path: Path) -> None:
@@ -172,3 +218,119 @@ class TestOpenVINOExportMixin:
         verify.assert_not_called()
         with pytest.raises(AssertionError, match="mismatch"):
             model.export_openvino(tmp_path / "model.xml", verify=True)
+
+    @pytest.mark.requires("openvino")
+    def test_export_openvino__nncf_not_installed(
+        self, tmp_path: Path, calibration_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "nncf", None)
+        with pytest.raises(ImportError, match=r"lightly-train\[openvino-int8\]"):
+            _Model().export_openvino(
+                tmp_path / "model.xml",
+                precision="int8",
+                calibration_data=calibration_dir,
+            )
+
+    @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize(
+        "dynamic_batch_size, expected_batch_size", [(True, -1), (False, 3)]
+    )
+    def test_export_openvino__int8(
+        self,
+        tmp_path: Path,
+        calibration_dir: Path,
+        dynamic_batch_size: bool,
+        expected_batch_size: int,
+    ) -> None:
+        import openvino as ov
+
+        out = tmp_path / "model.xml"
+        model = _Model()
+        model.export_openvino(
+            out,
+            precision="int8",
+            calibration_data=calibration_dir,
+            batch_size=3,
+            dynamic_batch_size=dynamic_batch_size,
+        )
+
+        assert _num_fake_quantize(out) > 0
+        assert not model.deployed
+        ov_model = ov.Core().read_model(out)
+        assert ov_model.input("images").partial_shape == ov.PartialShape(
+            [expected_batch_size, 3, 8, 8]
+        )
+        assert [output.get_names() for output in ov_model.outputs] == [
+            {"scores"},
+            {"means"},
+        ]
+        for key, value in model.export_metadata().items():
+            assert ov_model.get_rt_info(["model_info", key]).value == value
+        # OpenVINO 2026.2 computes int8 MatMul incorrectly on ARM CPUs.
+        if platform.machine() in ("x86_64", "AMD64"):
+            images = model.calibration_inputs("0.jpg")["images"].repeat(3, 1, 1, 1)
+            scores = ov.Core().compile_model(ov_model, "CPU")(
+                {"images": images.numpy()}
+            )
+            torch.testing.assert_close(
+                torch.from_numpy(scores["scores"]),
+                model(images).scores.detach(),
+                atol=0.1,
+                rtol=0,
+            )
+
+    @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize("module_name", ["linear", "lin*"])
+    def test_export_openvino__int8_float_modules(
+        self, tmp_path: Path, calibration_dir: Path, module_name: str
+    ) -> None:
+        model = _Model()
+        model.int8_float_modules = (module_name,)
+        out = tmp_path / "model.xml"
+        model.export_openvino(out, precision="int8", calibration_data=calibration_dir)
+
+        assert _num_fake_quantize(out) == 0
+
+    def test_export_openvino__int8_unsupported_model(
+        self, tmp_path: Path, calibration_dir: Path
+    ) -> None:
+        model = _Model()
+        model.int8_float_modules = None
+        with pytest.raises(ValueError, match="does not support precision 'int8'"):
+            model.export_openvino(
+                tmp_path / "model.xml",
+                precision="int8",
+                calibration_data=calibration_dir,
+            )
+
+    @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+    def test_export_openvino__int8_unknown_float_module(
+        self, tmp_path: Path, calibration_dir: Path
+    ) -> None:
+        model = _Model()
+        # Must not match the "linear" module.
+        model.int8_float_modules = ("lin",)
+        with pytest.raises(ValueError, match="No OpenVINO operations found .* 'lin'"):
+            model.export_openvino(
+                tmp_path / "model.xml",
+                precision="int8",
+                calibration_data=calibration_dir,
+            )
+
+
+def test__verify_int8_outputs() -> None:
+    expected = [torch.rand(2, 3)]
+    # The values are not compared.
+    export_openvino._verify_int8_outputs(
+        output_names=["scores"], expected=expected, outputs=[torch.rand(2, 3)]
+    )
+    with pytest.raises(AssertionError, match="Shape of exported output 'scores'"):
+        export_openvino._verify_int8_outputs(
+            output_names=["scores"], expected=expected, outputs=[torch.rand(2, 4)]
+        )
+    with pytest.raises(AssertionError, match="'scores' is not finite"):
+        export_openvino._verify_int8_outputs(
+            output_names=["scores"],
+            expected=expected,
+            outputs=[torch.full((2, 3), float("nan"))],
+        )

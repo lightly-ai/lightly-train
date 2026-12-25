@@ -21,7 +21,10 @@ from torchvision.ops import box_convert
 from typing_extensions import Self
 
 from lightly_train import _torch_helpers
-from lightly_train._export.export_openvino import OpenVINOExportMixin
+from lightly_train._export.export_openvino import (
+    OpenVINOExportMixin,
+    OpenVINOExportPolicy,
+)
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
@@ -216,6 +219,15 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin
         self, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
         return self._config.tensorrt_export_policy(precision=precision)
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        return self._config.openvino_export_policy()
+
+    def calibration_inputs(self, image: PathLike) -> dict[str, Tensor]:
+        images, _ = self.preprocessor.preprocess(
+            [image], device=torch.device("cpu"), dtype=torch.float32
+        )
+        return {"images": images}
 
     @property
     def is_deploy_mode(self) -> bool:

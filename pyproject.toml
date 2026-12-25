@@ -177,6 +177,10 @@ openvino = [
     # The conversion with dynamic batch size fails with openvino 2026.5.
     "openvino>=2025.4.0,!=2026.5.*; python_version>='3.10'",
 ]
+openvino-int8 = [
+    "lightly-train[openvino]",
+    "nncf>=3.0.0; python_version>='3.10'",
+]
 [project.scripts]
 lightly-train = "lightly_train._cli:_cli_entrypoint"
 
@@ -211,6 +215,7 @@ module = [
     "transformers.*",
     "ultralytics.*",
     "onnxruntime.*",
+    "nncf.*",
     "openvino.*",
 ]
 ignore_missing_imports = true
@@ -281,6 +286,10 @@ conflicts = [
     [ # not needed together, resolving them separately keeps the lock file small
         { extra = "super-gradients" },
         { extra = "openvino" },
+    ],
+    [ # super-gradients requires numpy<=1.23, nncf requires numpy>=1.24
+        { extra = "super-gradients" },
+        { extra = "openvino-int8" },
     ],
     [ # conflicting pinned versions of torch and torchvision for Python 3.8
         { group = "pinned-torch-minimal" },

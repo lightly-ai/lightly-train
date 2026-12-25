@@ -886,8 +886,37 @@ outputs = compiled_model({"images": images})  # (batch_size, 3, height, width)
 logits, boxes = outputs["logits"], outputs["boxes"]
 ```
 
+### INT8 Quantization
+
+INT8 models are smaller and usually faster on CPUs with INT8 instructions (VNNI). The
+export needs representative images for calibration, for example the training images.
+Labels are not needed. Install the additional dependencies with:
+
+```bash
+pip install "lightly-train[openvino-int8]"
+```
+
+```python
+model.export_openvino(
+    out="out/my_experiment/exported_models/model_int8.xml",
+    precision="int8",
+    calibration_data="my_data_dir/train/images", # Path or list of paths to images and directories.
+)
+```
+
+Directories are searched recursively and up to 300 images are used. Quantization can
+take several minutes and can reduce the accuracy. Measure the mAP of the INT8 model with
+the [benchmark](#object-detection-benchmark) before deploying it.
+
+LT-DETR models with a DINOv2 backbone do not support INT8.
+
+```{warning}
+Run INT8 models on x86 CPUs. INT8 LT-DETR models return wrong predictions on ARM CPUs,
+for example Apple silicon, with OpenVINO 2026.2. Exporting on an ARM CPU works.
+```
+
 ```{note}
-`precision` only sets how the weights are stored. OpenVINO selects the inference
+For `"fp32"` and `"fp16"`, `precision` only sets how the weights are stored. OpenVINO selects the inference
 precision when the model is loaded, depending on the device. An FP16 model can still run
 in FP32 on a CPU and is not necessarily faster. Request a specific precision with
 `core.compile_model(model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"})`.
@@ -1050,7 +1079,7 @@ result = lightly_train.benchmark_object_detection(
     ...,
     backend_args={
         "format": "openvino",
-        "precision": "32-true",      # One of "32-true", "16-true".
+        "precision": "32-true",      # One of "32-true", "16-true", "int8".
         # "export_args": {...},      # Optional, forwarded to model.export_openvino().
     },
     device="cpu",
@@ -1058,7 +1087,9 @@ result = lightly_train.benchmark_object_detection(
 ```
 
 With `"32-true"` the model runs in FP32. With `"16-true"` the weights are stored in FP16
-and OpenVINO selects the inference precision.
+and OpenVINO selects the inference precision. `"int8"` requires
+`"export_args": {"calibration_data": ...}`. Don't use the validation images for
+calibration, otherwise the measured mAP can be too high.
 
 #### TensorRT
 

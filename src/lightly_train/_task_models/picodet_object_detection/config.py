@@ -17,6 +17,7 @@ from lightly_train._configs.model_registry import (
     ModelAlias,
     ModelRegistry,
 )
+from lightly_train._export.export_openvino import OpenVINOExportPolicy
 from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
@@ -66,6 +67,9 @@ class PicoDetObjectDetectionConfig(PydanticConfig):
         self, *, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
         return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        return OpenVINOExportPolicy(int8_float_modules=())
 
 
 PICODET_OBJECT_DETECTION_MODEL_REGISTRY: ModelRegistry[PicoDetObjectDetectionConfig] = (
