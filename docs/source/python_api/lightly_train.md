@@ -21,6 +21,10 @@ Documentation of the public API of the `lightly_train` package.
     :members: export_onnx, export_tensorrt, predict
     :exclude-members: __init__, __new__
 
+.. autoclass:: lightly_train._task_models.image_embedding.task_model.ImageEmbedding
+    :members: predict, predict_batch
+    :exclude-members: __init__, __new__
+
 .. autoclass:: lightly_train._task_models.dinov2_eomt_instance_segmentation.task_model.DINOv2EoMTInstanceSegmentation
     :members: export_onnx, export_tensorrt, predict, predict_sahi
     :exclude-members: __init__, __new__

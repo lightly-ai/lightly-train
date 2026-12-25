@@ -25,6 +25,7 @@ from lightly_train._task_models.dinov3_eomt_semantic_segmentation.config import 
 from lightly_train._task_models.dinov3_eomt_semantic_segmentation.task_model import (
     DINOv3EoMTSemanticSegmentation,
 )
+from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
@@ -37,6 +38,8 @@ from lightly_train._task_models.object_detection_components.rtdetrv2_decoder imp
 from lightly_train._task_models.picodet_object_detection.config import (
     PICODET_OBJECT_DETECTION_MODEL_REGISTRY,
 )
+
+from .. import helpers
 
 
 def test_load_model__download(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -228,3 +231,23 @@ def test_init_model_from_checkpoint__legacy_dinov2_uses_registered_decoder() -> 
     assert isinstance(model.decoder, RTDETRTransformerv2)
     for name, param in model.state_dict().items():
         torch.testing.assert_close(param, reference_model.state_dict()[name])
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_load_model__pretrain_checkpoint(tmp_path: Path, dtype: torch.dtype) -> None:
+    path = tmp_path / "last.ckpt"
+    helpers.get_checkpoint(dtype=dtype).save(path=path)
+
+    model = load_model(path, device="cpu")
+
+    assert isinstance(model, ImageEmbedding)
+    assert not model.training
+    assert next(model.parameters()).dtype == torch.float32
+
+
+@pytest.mark.parametrize("content", [{"weight": torch.zeros(1)}, torch.nn.Linear(1, 1)])
+def test_load_model__unsupported_file(tmp_path: Path, content: object) -> None:
+    path = tmp_path / "exported_last.pt"
+    torch.save(content, path)
+    with pytest.raises(ValueError, match="checkpoints/last.ckpt"):
+        load_model(path, device="cpu")

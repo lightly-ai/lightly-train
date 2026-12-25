@@ -21,6 +21,7 @@ from lightly_train._export.onnx_helpers import (
     precalculate_for_onnx_export,
 )
 from lightly_train._task_models import task_model_helpers
+from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
 from lightly_train.types import PathLike
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,10 @@ def _export_task_from_config(config: ExportTaskConfig) -> None:
     ).as_posix()  # TODO(Yutong, 07/25): make sure the format corrsponds to the output file extension!
     checkpoint_path = common_helpers.get_checkpoint_path(checkpoint=config.checkpoint)
     task_model = task_model_helpers.load_model(model=checkpoint_path)
+    if isinstance(task_model, ImageEmbedding):
+        raise ValueError(
+            "Image embedding models are not supported by `lightly_train.export_onnx`."
+        )
     task_model.eval()
 
     height = config.height

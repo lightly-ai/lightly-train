@@ -16,7 +16,7 @@ from lightly_train._metrics.detection.task_metric import (
     ObjectDetectionTaskMetric,
     ObjectDetectionTaskMetricArgs,
 )
-from lightly_train._pre_post_processing import object_detection
+from lightly_train._pre_post_processing import image_helpers
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionBatchPrediction,
@@ -57,7 +57,7 @@ class TestObjectDetectionPreprocessor:
         self, dtype: torch.dtype, mocker: MockerFixture
     ) -> None:
         mocker.patch.object(
-            object_detection, "TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE", False
+            image_helpers, "TORCH_MPS_ANTIALIAS_RESIZE_AVAILABLE", False
         )
         resize = mocker.spy(transforms_functional, "resize")
         preprocessor = ObjectDetectionPreprocessor(

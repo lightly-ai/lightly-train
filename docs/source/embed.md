@@ -37,6 +37,41 @@ generate image embeddings from the images in `"my_data_dir"`.
 See {meth}`lightly_train.embed` for a complete list of arguments.
 ```
 
+(embed-load-model)=
+
+## Load the Model in Python
+
+Use {meth}`lightly_train.load_model` to load a pretraining checkpoint and embed images
+directly in Python:
+
+```python
+import lightly_train
+
+model = lightly_train.load_model("out/my_experiment/checkpoints/last.ckpt")
+
+# Embed a single image.
+prediction = model.predict("image.jpg")
+prediction.embedding    # Tensor with shape (D,)
+
+# Embed a batch of images and L2-normalize the embeddings.
+predictions = model.predict_batch(["image1.jpg", "image2.jpg"], normalize=True)
+```
+
+Images can be passed as paths, URLs, PIL images, or tensors with shape `(C, H, W)`. They
+are resized to 224x224 and normalized with the values used for pretraining. The image
+size cannot be changed yet.
+
+```{note}
+Load the checkpoint from `checkpoints/last.ckpt`. The model in
+`exported_models/exported_last.pt` cannot be loaded with `load_model` after pretraining.
+```
+
+```{warning}
+The `embed` command resizes images with a different method. Embeddings from
+`model.predict` and `embed` are similar but not identical. Do not mix them, for example
+in the same search index.
+```
+
 ## Out
 
 The `out` argument specifies the output file where the embeddings and corresponding
