@@ -345,7 +345,9 @@ def load_nan_capture(capture_dir: Path, device: str = "cpu") -> NaNCaptureState:
     if not capture_path.is_file():
         raise FileNotFoundError(f"NaN capture file not found at '{capture_path}'.")
 
-    payload = torch.load(capture_path, map_location=device, weights_only=False)
+    # Load on CPU: torch.set_rng_state only accepts CPU tensors. The model is moved to
+    # ``device`` below and replay() moves the microbatches to the model's device.
+    payload = torch.load(capture_path, map_location="cpu", weights_only=False)
     state_dict = payload["train_model_state_dict"]
     class_path = payload["train_model_class_path"]
     init_kwargs = dict(payload["train_model_init_kwargs"])
