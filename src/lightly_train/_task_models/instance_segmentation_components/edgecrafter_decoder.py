@@ -35,7 +35,7 @@ from lightly_train._task_models.instance_segmentation_components.edgecrafter_hea
     EdgeCrafterInstanceSegmentationHead,
 )
 from lightly_train._task_models.object_detection_components.denoising import (
-    get_contrastive_denoising_training_group,
+    DenoisingQueries,
 )
 from lightly_train._task_models.object_detection_components.dfine_decoder import (
     DFINETransformer,
@@ -105,7 +105,7 @@ class ECSegTransformer(DFINETransformer):
     def forward(
         self,
         feats: list[Tensor],
-        targets: list[dict[str, Tensor]] | None = None,
+        denoising: DenoisingQueries | None = None,
         spatial_feat: Tensor | None = None,
     ) -> dict[str, Any]:
         proj_feats = self._get_projected_feats(feats)  # type: ignore[no-untyped-call]
@@ -116,18 +116,11 @@ class ECSegTransformer(DFINETransformer):
             proj_feats
         )  # type: ignore[no-untyped-call]
 
-        if self.training and self.num_denoising > 0:
-            denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
-                get_contrastive_denoising_training_group(  # type: ignore[no-untyped-call]
-                    targets,
-                    self.num_classes,
-                    self.num_queries,
-                    self.denoising_class_embed,
-                    num_denoising=self.num_denoising,
-                    label_noise_ratio=self.label_noise_ratio,
-                    box_noise_scale=1.0,
-                )
-            )
+        if self.training and denoising is not None:
+            denoising_logits = self.denoising_class_embed(denoising.labels)
+            denoising_bbox_unact = denoising.boxes_unact
+            attn_mask = denoising.attn_mask
+            dn_meta = denoising.meta
         else:
             denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
                 None,

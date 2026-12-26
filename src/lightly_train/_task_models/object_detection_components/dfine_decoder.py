@@ -35,6 +35,7 @@ Copyright (c) 2023 lyuwenyu. All Rights Reserved.
 #     (flattens to encoder memory), so instance segmentation heads can reuse the
 #     projected features as a spatial input without projecting them twice.
 #     ``_get_encoder_input`` is kept as a thin wrapper for the detection path.
+#  - Take ``DenoisingQueries`` instead of the targets in ``forward``.
 from __future__ import annotations
 
 import copy
@@ -50,9 +51,7 @@ import torch.nn.init as init
 
 from lightly_train import _torch_helpers
 
-from .denoising import (
-    get_contrastive_denoising_training_group,
-)
+from .denoising import DenoisingQueries
 from .dfine_utils import (
     distance2bbox,
     weighting_function,
@@ -1003,23 +1002,16 @@ class DFINETransformer(nn.Module):
 
         return topk_memory, topk_logits, topk_anchors
 
-    def forward(self, feats, targets=None):
+    def forward(self, feats, denoising: DenoisingQueries | None = None):
         # input projection and embedding
         memory, spatial_shapes = self._get_encoder_input(feats)
 
         # prepare denoising training
-        if self.training and self.num_denoising > 0:
-            denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
-                get_contrastive_denoising_training_group(
-                    targets,
-                    self.num_classes,
-                    self.num_queries,
-                    self.denoising_class_embed,
-                    num_denoising=self.num_denoising,
-                    label_noise_ratio=self.label_noise_ratio,
-                    box_noise_scale=1.0,
-                )
-            )
+        if self.training and denoising is not None:
+            denoising_logits = self.denoising_class_embed(denoising.labels)
+            denoising_bbox_unact = denoising.boxes_unact
+            attn_mask = denoising.attn_mask
+            dn_meta = denoising.meta
         else:
             denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
                 None,
