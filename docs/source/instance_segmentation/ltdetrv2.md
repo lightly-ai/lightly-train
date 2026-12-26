@@ -580,6 +580,7 @@ PyTorch is not available.
 
 Exporting to ONNX requires some additional packages to be installed. Namely
 
+- PyTorch 2.6 or newer
 - [onnx](https://pypi.org/project/onnx/)
 - [onnxruntime](https://pypi.org/project/onnxruntime/) if `verify` is set to `True`.
 - [onnxslim](https://pypi.org/project/onnxslim/) if `simplify` is set to `True`.
@@ -607,6 +608,19 @@ model.export_onnx(
 
 See {py:meth}`~.LTDETRInstanceSegmentation.export_onnx` for all available options when
 exporting to ONNX.
+
+The exported graph has one input, `images`, and three outputs:
+
+- `logits`: Raw pre-sigmoid class scores of shape
+  `(batch_size, num_predictions, num_classes)`.
+- `boxes`: Normalized `cxcywh` boxes of shape `(batch_size, num_predictions, 4)`
+  relative to the model input.
+- `mask_logits`: Raw pre-sigmoid masks of shape
+  `(batch_size, num_predictions, height / 4, width / 4)` relative to the model input.
+
+Top-k selection, score thresholding, and rescaling to the original image size run
+outside the graph. The normalization statistics and class names are stored as ONNX
+metadata. The Colab notebook below shows how to run inference with the exported file.
 
 The following notebook shows how to export a model to ONNX in Colab:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/ltdetr_instance_segmentation_export.ipynb)
@@ -645,6 +659,7 @@ model = lightly_train.load_model("out/my_experiment/exported_models/exported_bes
 model.export_tensorrt(
     out="out/my_experiment/exported_models/model.trt", # TensorRT engine destination.
     # precision="fp16", # Export model with FP16 weights for smaller size and faster inference.
+    # verify=False, # Skip comparing the exported model to the PyTorch model.
 )
 ```
 
@@ -653,3 +668,34 @@ when exporting to TensorRT.
 
 You can also learn more about exporting LTDETRv2 to TensorRT using our Colab notebook:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/ltdetr_instance_segmentation_export.ipynb)
+
+(instance-segmentation-ltdetrv2-openvino)=
+
+## Exporting a Checkpoint to OpenVINO
+
+[OpenVINO](https://docs.openvino.ai) runs models on Intel hardware. The export is tested
+on CPU.
+
+### Requirements
+
+OpenVINO export requires Python 3.10 or newer and PyTorch 2.6 or newer:
+
+```bash
+pip install "lightly-train[openvino]"
+```
+
+```python
+import lightly_train
+
+# Instantiate the model from a checkpoint.
+model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
+
+# Export to OpenVINO. Writes model.xml and model.bin.
+model.export_openvino(
+    out="out/my_experiment/exported_models/model.xml",
+    # precision="fp16", # Store FP16 weights for a smaller file.
+)
+```
+
+See {py:meth}`~.LTDETRInstanceSegmentation.export_openvino` for all available options
+when exporting to OpenVINO. The inputs and outputs are the same as for ONNX.
