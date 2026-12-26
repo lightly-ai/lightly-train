@@ -63,6 +63,9 @@ from lightly_train._task_models.ltdetr_object_detection.dinov3_convnext_wrapper 
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
+from lightly_train._task_models.object_detection_components.denoising import (
+    DenoisingQueries,
+)
 from lightly_train._task_models.object_detection_components.dfine_decoder import (
     DFINETransformer,
 )
@@ -391,11 +394,13 @@ class LTDETRObjectDetection(
             logits=raw["pred_logits"], boxes=raw["pred_boxes"]
         )
 
-    def _forward_train(self, x: Tensor, targets):  # type: ignore[no-untyped-def]
+    def _forward_train(
+        self, x: Tensor, denoising: DenoisingQueries | None = None
+    ) -> dict[str, Any]:
         x = self.backbone(x)
         x = self.encoder(x)
-        x = self.decoder(feats=x, targets=targets)
-        return x
+        out: dict[str, Any] = self.decoder(feats=x, denoising=denoising)
+        return out
 
     def postprocess(  # type: ignore[override]
         self,

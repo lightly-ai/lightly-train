@@ -49,6 +49,9 @@ from lightly_train._task_models.ltdetr_instance_segmentation.config import (
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
+from lightly_train._task_models.object_detection_components.denoising import (
+    DenoisingQueries,
+)
 from lightly_train._task_models.object_detection_components.hybrid_encoder import (
     HybridEncoder,
 )
@@ -248,13 +251,15 @@ class LTDETRInstanceSegmentation(TaskModel):
         labels = self.internal_class_to_class[labels]
         return (labels, boxes, masks, scores)
 
-    def _forward_train(self, x: Tensor, targets):  # type: ignore[no-untyped-def]
+    def _forward_train(
+        self, x: Tensor, denoising: DenoisingQueries | None = None
+    ) -> dict[str, Any]:
         x = self.backbone(x)
         x = self.encoder(x)
         # See ``forward_backend``: omit ``spatial_feat`` so the decoder uses its
         # projected feature ``proj_feats[0]`` (Identity for ViT/ECViT presets).
-        x = self.decoder(feats=x, targets=targets)
-        return x
+        out: dict[str, Any] = self.decoder(feats=x, denoising=denoising)
+        return out
 
     def postprocess(  # type: ignore[override]
         self,

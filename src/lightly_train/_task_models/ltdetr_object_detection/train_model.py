@@ -63,6 +63,9 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransform,
 )
+from lightly_train._task_models.object_detection_components.denoising import (
+    get_contrastive_denoising_queries,
+)
 from lightly_train._task_models.object_detection_components.dfine_criterion import (
     DFINECriterion,
 )
@@ -600,10 +603,16 @@ class LTDETRObjectDetectionTrain(TrainModel):
             {"boxes": boxes, "labels": classes}
             for boxes, classes in zip(boxes, classes)
         ]
-        outputs = self.model._forward_train(
-            x=samples,
+        decoder = self.model.decoder
+        denoising = get_contrastive_denoising_queries(  # type: ignore[no-untyped-call]
             targets=targets,
+            num_classes=decoder.num_classes,
+            num_queries=decoder.num_queries,
+            num_denoising=decoder.num_denoising,
+            label_noise_ratio=decoder.label_noise_ratio,
+            box_noise_scale=decoder.box_noise_scale,
         )
+        outputs = self.model._forward_train(x=samples, denoising=denoising)
 
         # Additional kwargs are anyway ignored in RTDETRCriterionv2.
         # The loss expects gt boxes in cxcywh format normalized in [0,1].
@@ -688,10 +697,7 @@ class LTDETRObjectDetectionTrain(TrainModel):
             model_to_use = self.model
 
         with torch.no_grad():
-            outputs = model_to_use._forward_train(  # type: ignore[operator]
-                x=samples,
-                targets=targets,
-            )
+            outputs = model_to_use._forward_train(x=samples)  # type: ignore[operator]
             # TODO (Lionel, 10/25): Pass epoch, step, global_step.
             # The loss expects gt boxes in cxcywh format normalized in [0,1].
             loss_dict = self.criterion(

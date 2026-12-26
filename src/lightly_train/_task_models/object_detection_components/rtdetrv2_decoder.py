@@ -19,6 +19,7 @@
 #     loaded with fresh class heads when ``num_classes`` changes. Matching
 #     class counts reuse the pretrained class heads.
 # - Added FP32 guards around bbox refinement for stability in mixed precision
+# - Take ``DenoisingQueries`` instead of the targets in ``forward``.
 from __future__ import annotations
 
 import copy
@@ -35,7 +36,7 @@ from torch import Tensor
 
 from lightly_train import _torch_helpers
 
-from .denoising import get_contrastive_denoising_training_group
+from .denoising import DenoisingQueries
 from .hooks import (
     denoising_class_embed_reuse_or_reinit_hook,
     score_head_reuse_or_reinit_hook,
@@ -742,23 +743,16 @@ class RTDETRTransformerv2(nn.Module):
 
         return topk_memory, topk_logits, topk_coords
 
-    def forward(self, feats, targets=None):
+    def forward(self, feats, denoising: DenoisingQueries | None = None):
         # input projection and embedding
         memory, spatial_shapes = self._get_encoder_input(feats)
 
         # prepare denoising training
-        if self.training and self.num_denoising > 0:
-            denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
-                get_contrastive_denoising_training_group(
-                    targets,
-                    self.num_classes,
-                    self.num_queries,
-                    self.denoising_class_embed,
-                    num_denoising=self.num_denoising,
-                    label_noise_ratio=self.label_noise_ratio,
-                    box_noise_scale=self.box_noise_scale,
-                )
-            )
+        if self.training and denoising is not None:
+            denoising_logits = self.denoising_class_embed(denoising.labels)
+            denoising_bbox_unact = denoising.boxes_unact
+            attn_mask = denoising.attn_mask
+            dn_meta = denoising.meta
         else:
             denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
                 None,
