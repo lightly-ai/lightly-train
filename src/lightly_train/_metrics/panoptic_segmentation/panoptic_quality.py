@@ -116,7 +116,9 @@ class PanopticQuality(TorchmetricsPanopticQuality):  # type: ignore[misc]
         # Only average over classes that appear in the predictions or targets, same as
         # torchmetrics does if return_per_class=False.
         counts = self.true_positives + self.false_positives + self.false_negatives
-        observed_metrics = metrics[counts[:-1] > 0]
+        observed = counts[:-1] > 0
+        # Fall back to all classes, which are all zero, if nothing was observed.
+        observed_metrics = metrics[observed] if observed.any() else metrics
         result: dict[str, Tensor] = {}
         if self.return_sq_and_rq:
             result[f"{self.prefix}/pq"] = observed_metrics[:, 0].mean()
