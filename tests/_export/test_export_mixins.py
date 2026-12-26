@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from torch import Tensor
 from torch.export import ExportedProgram
 
+from lightly_train._export.export import assert_query_outputs_close
 from lightly_train._export.export_onnx import ONNXExportMixin
 from lightly_train._export.onnx_helpers import (
     TORCH_DIM_HINTS_AVAILABLE,
@@ -134,3 +135,46 @@ def test_onnx_export_mixin__forwards_verify(
     _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=verify)
 
     assert export.call_args.kwargs["verify"] is verify
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="Requires an MPS device."
+)
+def test_onnx_export_mixin__exports_mps_model_on_cpu(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    export = mocker.spy(torch.onnx, "export")
+    model = _Model().to("mps")
+
+    model.export_onnx(tmp_path / "model.onnx", simplify=False, verify=True)
+
+    program = export.call_args.args[0]
+    assert program.example_inputs[1]["images"].device.type == "cpu"
+    assert model.weight.device.type == "mps"
+
+
+def test_assert_query_outputs_close__ignores_query_order_and_cancellation() -> None:
+    # The values sum up to almost zero.
+    scores = torch.tensor([[10.0, -10.0, 0.01]])
+    exported = torch.tensor([[-10.0, 0.01, 10.02]])
+
+    assert_query_outputs_close(
+        torch_outputs=_Output(scores=scores), exported_outputs=_Output(scores=exported)
+    )
+
+
+@pytest.mark.parametrize(
+    "exported", [[0.0, 0.0, 0.0], [10.0, -7.0, 0.01], [20.0, -20.0, 0.01]]
+)
+def test_assert_query_outputs_close__raises(exported: list[float]) -> None:
+    with pytest.raises(AssertionError, match='failed for output "scores"'):
+        assert_query_outputs_close(
+            torch_outputs=_Output(scores=torch.tensor([[10.0, -10.0, 0.01]])),
+            exported_outputs=_Output(scores=torch.tensor([exported])),
+        )

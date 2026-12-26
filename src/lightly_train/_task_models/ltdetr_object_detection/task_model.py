@@ -17,6 +17,7 @@ from PIL.Image import Image as PILImage
 from torch import Tensor
 from typing_extensions import Self, override
 
+from lightly_train._export.export import assert_query_outputs_close
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
 from lightly_train._export.export_openvino import OpenVINOExportMixin
@@ -366,25 +367,9 @@ class LTDETRObjectDetection(
                 "LTDETRObjectDetection export verification expects "
                 "ObjectDetectionBatchOutput instances."
             )
-        for output_name in ("logits", "boxes"):
-            output_model = getattr(torch_outputs, output_name).sum(dim=1)
-            output_exported = getattr(exported_outputs, output_name)
-            if output_exported.is_floating_point():
-                output_exported = output_exported.float()
-            output_exported = output_exported.sum(dim=1)
-            torch.testing.assert_close(
-                output_exported,
-                output_model,
-                msg=lambda message: (
-                    f'Export validation failed for output "{output_name}": {message}'
-                ),
-                equal_nan=True,
-                check_device=False,
-                check_dtype=False,
-                check_layout=False,
-                atol=5e-3,
-                rtol=1e-1,
-            )
+        assert_query_outputs_close(
+            torch_outputs=torch_outputs, exported_outputs=exported_outputs
+        )
 
     def forward(self, images: Tensor) -> ObjectDetectionBatchOutput:
         x = self.backbone(images)

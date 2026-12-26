@@ -152,3 +152,32 @@ class DynamoExportMixin(ABC):
         self.verify_export_outputs(
             torch_outputs=reference_output, exported_outputs=exported_output
         )
+
+
+def assert_query_outputs_close(
+    *, torch_outputs: BaseModelOutput, exported_outputs: BaseModelOutput
+) -> None:
+    """Assert that outputs of shape ``(B, num_queries, ...)`` are close.
+
+    Outputs are summed over the queries because their order can differ. Positive and
+    negative values are summed separately, otherwise they can cancel out and a relative
+    tolerance is meaningless.
+    """
+    for output_name, output_torch in torch_outputs.items():
+        output_torch = output_torch.float()
+        output_exported = exported_outputs[output_name].float()
+        # The minimum scale corresponds to an absolute tolerance of 5e-3.
+        scale = output_torch.abs().sum(dim=1).clamp(min=5e-2)
+        for sign in (1, -1):
+            torch.testing.assert_close(
+                (sign * output_exported).relu().sum(dim=1) / scale,
+                (sign * output_torch).relu().sum(dim=1) / scale,
+                msg=lambda message: (
+                    f'Export validation failed for output "{output_name}": {message}'
+                ),
+                equal_nan=True,
+                check_device=False,
+                check_layout=False,
+                atol=1e-1,
+                rtol=0.0,
+            )

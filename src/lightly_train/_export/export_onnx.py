@@ -7,12 +7,14 @@
 #
 from __future__ import annotations
 
+import copy
 import logging
 from dataclasses import dataclass, fields
 from typing import Any, Literal
 
 import torch
 from torch import Tensor
+from torch.nn import Module
 
 from lightly_train import _logging
 from lightly_train._commands import _warnings
@@ -69,10 +71,14 @@ class ONNXExportMixin(DynamoExportMixin):
             raise ValueError("fp16 precision requires simplify=True.")
 
         check_onnx_dynamo_requirements()
-        module = self._prepare_for_export()
+        # torch.export cannot trace all operators on MPS.
+        exporter = copy.deepcopy(self) if _is_on_mps(self) else self
+        module = exporter._prepare_for_export()
+        if exporter is not self:
+            module.cpu()
         prepare_for_onnx_export(module)
 
-        program = self.export(
+        program = exporter.export(
             batch_size=batch_size,
             dynamic_batch_size=dynamic_batch_size,
             shape_overrides=shape_overrides,
@@ -83,13 +89,13 @@ class ONNXExportMixin(DynamoExportMixin):
             if first_parameter is not None
             else torch.device("cpu")
         )
-        example_inputs = self.model_input_spec.example_inputs(
+        example_inputs = exporter.model_input_spec.example_inputs(
             batch_size=2 if dynamic_batch_size else batch_size,
             device=device,
             dtype=torch.float32,
             shape_overrides=shape_overrides,
         )
-        dynamic_shapes = self.model_input_spec.dynamic_shapes(
+        dynamic_shapes = exporter.model_input_spec.dynamic_shapes(
             dynamic_batch_size=dynamic_batch_size
         )
         with torch.no_grad():
@@ -100,7 +106,7 @@ class ONNXExportMixin(DynamoExportMixin):
         torch.onnx.export(
             program,
             f=str(out),
-            input_names=list(self.model_input_spec.input_specs),
+            input_names=list(exporter.model_input_spec.input_specs),
             output_names=output_names,
             opset_version=opset_version,
             dynamo=True,
@@ -110,7 +116,7 @@ class ONNXExportMixin(DynamoExportMixin):
             dynamic_shapes=dynamic_shapes,
             **(format_args or {}),
         )
-        self._apply_onnx_export_graph_precision(out=out, precision=precision)
+        exporter._apply_onnx_export_graph_precision(out=out, precision=precision)
 
         if simplify:
             import onnxslim  # type: ignore[import-not-found,import-untyped]
@@ -122,10 +128,10 @@ class ONNXExportMixin(DynamoExportMixin):
         # exporter so that verify (onnx.checker full_check) and downstream consumers
         # such as TensorRT get a consistent graph.
         repair_value_info(out=out)
-        write_onnx_metadata(out=out, metadata=self.export_metadata())
+        write_onnx_metadata(out=out, metadata=exporter.export_metadata())
 
         if verify:
-            self._verify_onnx_export(
+            exporter._verify_onnx_export(
                 out=out,
                 example_inputs=example_inputs,
                 precision=precision,
@@ -189,3 +195,10 @@ class ONNXExportMixin(DynamoExportMixin):
             return [torch.from_numpy(value) for value in session.run(None, input_feed)]
 
         self._verify_export(example_inputs=example_inputs, run_exported=run_onnx)
+
+
+def _is_on_mps(module: object) -> bool:
+    if not isinstance(module, Module):
+        return False
+    parameter = next(module.parameters(), None)
+    return parameter is not None and parameter.device.type == "mps"
