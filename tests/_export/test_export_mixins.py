@@ -134,3 +134,25 @@ def test_onnx_export_mixin__forwards_verify(
     _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=verify)
 
     assert export.call_args.kwargs["verify"] is verify
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="Requires an MPS device."
+)
+def test_onnx_export_mixin__exports_mps_model_on_cpu(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    export = mocker.spy(torch.onnx, "export")
+    model = _Model().to("mps")
+
+    model.export_onnx(tmp_path / "model.onnx", simplify=False, verify=True)
+
+    program = export.call_args.args[0]
+    assert program.example_inputs[1]["images"].device.type == "cpu"
+    assert model.weight.device.type == "mps"
