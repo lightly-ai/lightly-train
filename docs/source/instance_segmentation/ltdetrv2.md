@@ -138,12 +138,12 @@ import lightly_train
 
 model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
 results = model.predict("image.jpg")
-results["labels"]   # Class labels, tensor of shape (num_instances,)
-results["bboxes"]   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
-                    # coordinates of the original image. Tensor of shape (num_instances, 4).
-results["masks"]    # Binary masks, tensor of shape (num_instances, height, width).
-                    # Height and width correspond to the original image size.
-results["scores"]   # Confidence scores, tensor of shape (num_instances,)
+results.labels   # Class labels, tensor of shape (num_instances,)
+results.bboxes   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
+                 # coordinates of the original image. Tensor of shape (num_instances, 4).
+results.masks    # Binary masks, tensor of shape (num_instances, height, width).
+                 # Height and width correspond to the original image size.
+results.scores   # Confidence scores, tensor of shape (num_instances,)
 ```
 
 Or use one of the pretrained models directly from LightlyTrain:
@@ -153,6 +153,14 @@ import lightly_train
 
 model = lightly_train.load_model("ltdetrv2-seg-s-coco")
 results = model.predict("image.jpg")
+```
+
+Predictions can be filtered by indexing them with a boolean mask.
+
+```python skip_ruff
+confident = results[results.scores > 0.8]   # Keep only high-confidence instances
+people = results[results.labels == 0]       # Keep only one class
+confident.num_instances                     # Number of remaining instances
 ```
 
 ### Visualize the Predictions
@@ -165,11 +173,11 @@ from torchvision.io import read_image
 from torchvision.utils import draw_bounding_boxes, draw_segmentation_masks
 
 image = read_image("image.jpg")
-image_with_masks = draw_segmentation_masks(image, masks=results["masks"], alpha=0.6)
+image_with_masks = draw_segmentation_masks(image, masks=results.masks, alpha=0.6)
 image_with_instances = draw_bounding_boxes(
     image_with_masks,
-    boxes=results["bboxes"],
-    labels=[model.classes[label.item()] for label in results["labels"]],
+    boxes=results.bboxes,
+    labels=[model.classes[label.item()] for label in results.labels],
 )
 plt.imshow(image_with_instances.permute(1, 2, 0))
 ```
@@ -189,12 +197,12 @@ import lightly_train
 
 model = lightly_train.load_model("ltdetrv2-seg-s-coco")
 results = model.predict_sahi(image="image.jpg")
-results["labels"]   # Class labels, tensor of shape (num_instances,)
-results["bboxes"]   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
-                    # coordinates of the original image. Tensor of shape (num_instances, 4).
-results["masks"]    # Binary masks, tensor of shape (num_instances, height, width).
-                    # Height and width correspond to the original image size.
-results["scores"]   # Confidence scores, tensor of shape (num_instances,)
+results.labels   # Class labels, tensor of shape (num_instances,)
+results.bboxes   # Bounding boxes in (xmin, ymin, xmax, ymax) absolute pixel
+                 # coordinates of the original image. Tensor of shape (num_instances, 4).
+results.masks    # Binary masks, tensor of shape (num_instances, height, width).
+                 # Height and width correspond to the original image size.
+results.scores   # Confidence scores, tensor of shape (num_instances,)
 ```
 
 You can customize the behavior of {py:meth}`~.LTDETRInstanceSegmentation.predict_sahi`
@@ -211,6 +219,9 @@ via the following parameters:
   global view exceeds `global_local_iou_threshold`.
 - `batch_size`: Number of tiles processed per forward pass. Defaults to `None`, which
   processes all tiles at once; lower it to reduce peak memory usage.
+
+Use {py:meth}`~.LTDETRInstanceSegmentation.predict_sahi_batch` to run tiled inference on
+multiple images at once.
 
 (instance-segmentation-ltdetrv2-data)=
 

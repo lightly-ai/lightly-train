@@ -12,8 +12,12 @@ from pathlib import Path
 import pytest
 import torch
 from pytest_mock import MockerFixture
-from torch import nn
+from torch import Tensor, nn
 
+from lightly_train._pre_post_processing.instance_segmentation import (
+    InstanceSegmentationBatchOutput,
+    InstanceSegmentationPrediction,
+)
 from lightly_train._task_models.ltdetr_instance_segmentation.task_model import (
     LTDETRInstanceSegmentation,
 )
@@ -91,64 +95,126 @@ def test_load_train_state_dict__falls_back_to_model_weights(
     assert incompatible.unexpected_keys == []
 
 
-def test_predict_batch__composes_stages_in_order(
-    model: LTDETRInstanceSegmentation, mocker: MockerFixture
-) -> None:
-    # Spy (not mock) on every stage so the real backbone/encoder/decoder and
-    # postprocessor run end-to-end while we assert the wiring between stages.
-    preprocess_image_spy = mocker.spy(model, "preprocess_image")
-    preprocess_batch_spy = mocker.spy(model, "preprocess_batch")
-    forward_backend_spy = mocker.spy(model, "forward_backend")
-    postprocess_spy = mocker.spy(model, "postprocess")
-
-    images = [torch.rand(3, 24, 32), torch.rand(3, 40, 24)]
-    result = model.predict_batch(images=images, threshold=0.7)
-
-    # Each input image goes through preprocess_image once.
-    assert preprocess_image_spy.call_count == 2
-
-    # The stacked batch is preprocessed in a single call with shape (B, C, H, W).
-    assert preprocess_batch_spy.call_count == 1
-    (batch_in,) = preprocess_batch_spy.call_args.args
-    assert batch_in.shape == (2, 3, 256, 256)
-
-    # forward_backend receives the output of preprocess_batch.
-    assert forward_backend_spy.call_count == 1
-    (forward_in,) = forward_backend_spy.call_args.args
-    assert forward_in is preprocess_batch_spy.spy_return
-
-    # postprocess receives forward_backend's output and per-image metadata.
-    assert postprocess_spy.call_count == 1
-    raw_in, metadata = postprocess_spy.call_args.args
-    assert raw_in is forward_backend_spy.spy_return
-    assert len(metadata) == 2
-    assert postprocess_spy.call_args.kwargs == {"threshold": 0.7}
-
-    # predict_batch returns whatever postprocess produced: one dict per image
-    # with the instance-segmentation prediction keys, masks at original size.
-    assert result is postprocess_spy.spy_return
-    assert len(result) == 2
-    for prediction, image in zip(result, images):
-        assert set(prediction) == {"labels", "bboxes", "masks", "scores"}
-        assert prediction["masks"].dtype == torch.bool
-        assert prediction["masks"].shape[-2:] == image.shape[-2:]
-
-
-def test_predict__single_image_returns_prediction_dict(
+def test_predict_batch__returns_predictions_in_original_size(
     model: LTDETRInstanceSegmentation,
 ) -> None:
-    # ``predict`` runs the real forward path for a single image and returns one
-    # prediction dict (not a list), with masks resized back to the original
-    # image size.
-    image = torch.rand(3, 40, 24)
-    prediction = model.predict(image, threshold=0.7)
+    images = [torch.rand(3, 24, 32), torch.rand(3, 40, 24)]
 
-    assert isinstance(prediction, dict)
-    assert set(prediction) == {"labels", "bboxes", "masks", "scores"}
-    assert prediction["masks"].dtype == torch.bool
-    assert prediction["masks"].shape[-2:] == image.shape[-2:]
-    # All predicted labels must be valid class IDs from ``classes``.
-    assert set(prediction["labels"].tolist()).issubset(set(model.classes))
+    predictions = model.predict_batch(images=images, threshold=0.0)
+
+    assert len(predictions) == 2
+    for prediction, image in zip(predictions, images):
+        assert isinstance(prediction, InstanceSegmentationPrediction)
+        assert prediction.num_instances == model.num_top_queries
+        assert prediction.masks.dtype == torch.bool
+        assert prediction.masks.shape[-2:] == image.shape[-2:]
+        # All predicted labels must be valid class IDs from ``classes``.
+        assert set(prediction.labels.tolist()).issubset(set(model.classes))
+
+
+def test_predict_batch__rejects_empty_input(model: LTDETRInstanceSegmentation) -> None:
+    with pytest.raises(ValueError, match="at least one image"):
+        model.predict_batch([])
+
+
+def test_predict__matches_predict_batch(model: LTDETRInstanceSegmentation) -> None:
+    image = torch.rand(3, 40, 24)
+
+    single = model.predict(image, threshold=0.0)
+    batched = model.predict_batch([image], threshold=0.0)[0]
+
+    for name in ("labels", "bboxes", "masks", "scores"):
+        torch.testing.assert_close(single[name], batched[name])
+
+
+@pytest.mark.parametrize(
+    "batch_size, expected_batch_sizes", [(None, [5]), (2, [2, 2, 1]), (8, [5])]
+)
+def test_predict_sahi_batch__splits_raw_outputs_per_image(
+    batch_size: int | None,
+    expected_batch_sizes: list[int],
+    mocker: MockerFixture,
+) -> None:
+    model = LTDETRInstanceSegmentation(
+        model_name="_ltdetrv2-seg-s-notpretrained",
+        classes={3: "class_3", 5: "class_5"},
+        image_size=(64, 64),
+        load_weights=False,
+    )
+    # With overlap=0.0 the 64x64 image yields one tile (2 rows: global + tile) and the
+    # 64x128 image yields two tiles (3 rows). Every row has one confident instance
+    # that covers one quadrant of the row.
+    rows = [
+        (0, 10.0, (0, 0)),  # image 0, global
+        (1, 9.0, (1, 1)),  # image 0, tile (0, 0)
+        (1, 8.0, (0, 0)),  # image 1, global
+        (0, 7.0, (1, 1)),  # image 1, tile (0, 0)
+        (1, 6.0, (0, 0)),  # image 1, tile (64, 0)
+    ]
+    logits = torch.full((len(rows), model.num_top_queries, 2), -10.0)
+    boxes = torch.zeros(len(rows), model.num_top_queries, 4)
+    mask_logits = torch.full((len(rows), model.num_top_queries, 16, 16), -10.0)
+    for row, (class_index, logit, (y, x)) in enumerate(rows):
+        logits[row, 0, class_index] = logit
+        mask_logits[row, 0, 8 * y : 8 * (y + 1), 8 * x : 8 * (x + 1)] = 10.0
+    raw = InstanceSegmentationBatchOutput(
+        logits=logits, boxes=boxes, mask_logits=mask_logits
+    )
+    batch_sizes: list[int] = []
+
+    def forward_raw(images: Tensor) -> InstanceSegmentationBatchOutput:
+        start = sum(batch_sizes)
+        end = start + len(images)
+        batch_sizes.append(len(images))
+        return InstanceSegmentationBatchOutput(
+            **{name: value[start:end] for name, value in raw.items()}
+        )
+
+    mocker.patch.object(model, "_forward_raw", side_effect=forward_raw)
+
+    output = model.predict_sahi_batch(
+        [torch.zeros(3, 64, 64), torch.zeros(3, 64, 128)],
+        overlap=0.0,
+        batch_size=batch_size,
+    )
+
+    assert batch_sizes == expected_batch_sizes
+    assert len(output) == 2
+    torch.testing.assert_close(output[0].labels, torch.tensor([3, 5]))
+    torch.testing.assert_close(output[0].scores, torch.tensor([10.0, 9.0]).sigmoid())
+    # Boxes are the tight inclusive boxes of the masks in original image coordinates.
+    torch.testing.assert_close(
+        output[0].bboxes,
+        torch.tensor([[0.0, 0.0, 31.0, 31.0], [32.0, 32.0, 63.0, 63.0]]),
+    )
+    assert output[0].masks.shape == (2, 64, 64)
+    torch.testing.assert_close(output[1].labels, torch.tensor([5, 3, 5]))
+    torch.testing.assert_close(
+        output[1].bboxes,
+        torch.tensor(
+            [
+                [0.0, 0.0, 63.0, 31.0],
+                [32.0, 32.0, 63.0, 63.0],
+                [64.0, 0.0, 95.0, 31.0],
+            ]
+        ),
+    )
+    assert output[1].masks.shape == (3, 64, 128)
+
+
+def test_predict_sahi__no_instances(model: LTDETRInstanceSegmentation) -> None:
+    prediction = model.predict_sahi(torch.rand(3, 300, 200), threshold=1.0)
+
+    assert prediction.num_instances == 0
+    assert prediction.bboxes.shape == (0, 4)
+    assert prediction.masks.shape == (0, 300, 200)
+
+
+def test_predict_sahi__rejects_invalid_batch_size(
+    model: LTDETRInstanceSegmentation,
+) -> None:
+    with pytest.raises(ValueError, match="batch_size"):
+        model.predict_sahi(torch.rand(3, 64, 64), batch_size=0)
 
 
 # ---------------------------------------------------------------------------

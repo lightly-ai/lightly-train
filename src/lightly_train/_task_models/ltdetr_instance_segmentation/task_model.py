@@ -13,16 +13,12 @@ from copy import deepcopy
 from typing import Any, Literal
 
 import torch
-import torch.nn.functional as F
 from PIL.Image import Image as PILImage
 from torch import Tensor
-from torchvision.ops import masks_to_boxes
-from torchvision.transforms.v2 import functional as transforms_functional
 from typing_extensions import Self, override
 
 from lightly_train import _logging, _torch_testing
 from lightly_train._commands import _warnings
-from lightly_train._data import file_helpers
 from lightly_train._export import tensorrt_helpers
 from lightly_train._export.onnx_helpers import (
     fix_topological_order,
@@ -32,10 +28,15 @@ from lightly_train._export.onnx_helpers import (
 from lightly_train._models import package_helpers
 from lightly_train._models.ecvit.ecvit import ECViTModelWrapper
 from lightly_train._models.ecvit.ecvit_package import EDGE_CRAFTER_PACKAGE
-from lightly_train._pre_post_processing import (
-    instance_segmentation as instance_segmentation_utils,
+from lightly_train._pre_post_processing.instance_segmentation import (
+    InstanceSegmentationBatchOutput,
+    InstanceSegmentationPostprocessor,
+    InstanceSegmentationPrediction,
 )
-from lightly_train._pre_post_processing import tiling
+from lightly_train._pre_post_processing.object_detection import (
+    ObjectDetectionPreprocessor,
+    ObjectDetectionSAHIConfig,
+)
 from lightly_train._task_models.instance_segmentation_components.edgecrafter_decoder import (
     ECSegTransformer,
 )
@@ -179,7 +180,22 @@ class LTDETRInstanceSegmentation(TaskModel):
 
         postprocessor_cfg = config.rtdetr_postprocessor.model_dump()
         postprocessor_cfg["num_classes"] = len(self.classes)
-        self.postprocessor: ECSegPostProcessor = ECSegPostProcessor(**postprocessor_cfg)
+        # TODO(Lionel, 12/2026): Remove once the exported model returns raw outputs.
+        self._export_postprocessor: ECSegPostProcessor = ECSegPostProcessor(
+            **postprocessor_cfg
+        )
+        self.num_top_queries: int = config.rtdetr_postprocessor.num_top_queries
+
+        self.preprocessor = ObjectDetectionPreprocessor(
+            image_size=self.image_size,
+            image_normalize=self.image_normalize,
+            expected_input_channels=self._expected_input_channels,
+        )
+        self.postprocessor = InstanceSegmentationPostprocessor(
+            num_top_queries=self.num_top_queries,
+            internal_class_to_class=self.internal_class_to_class,
+        )
+        self._deployed = False
 
         if self.backbone_freeze:
             self.freeze_backbone()
@@ -235,7 +251,7 @@ class LTDETRInstanceSegmentation(TaskModel):
         x = self.forward_backend(x)
 
         result: list[dict[str, Tensor]] | tuple[Tensor, Tensor, Tensor, Tensor] = (
-            self.postprocessor(x, orig_target_size_)
+            self._export_postprocessor(x, orig_target_size_)
         )
         # Postprocessor must be in deploy mode at this point. It returns only tuples
         # during deploy mode.
@@ -252,64 +268,23 @@ class LTDETRInstanceSegmentation(TaskModel):
         out: dict[str, Any] = self.decoder(feats=x, denoising=denoising)
         return out
 
-    def postprocess(  # type: ignore[override]
-        self,
-        raw_outputs: Any | dict[str, Tensor],
-        metadata: Sequence[dict[str, Any]],
-        threshold: float,
-    ) -> list[dict[str, Tensor]]:
-        if not isinstance(raw_outputs, dict):
-            raise ValueError(
-                f"Expected raw_outputs to be a dict, got {type(raw_outputs).__name__}."
-            )
-
-        device = next(self.parameters()).device
-        orig_target_size = torch.tensor(
-            [[m["orig_w"], m["orig_h"]] for m in metadata],
-            dtype=torch.int64,
-            device=device,
-        )
-        postprocessor_out: tuple[Tensor, Tensor, Tensor, Tensor] = self.postprocessor(
-            raw_outputs, orig_target_size
-        )
-        out: list[dict[str, Tensor]] = []
-        labels_batch, boxes_batch, scores_batch, masks_batch = postprocessor_out
-
-        labels_batch = self.internal_class_to_class[labels_batch]
-        for i, meta in enumerate(metadata):
-            keep = scores_batch[i] > threshold
-            # The deploy postprocessor returns raw mask logits at the mask-head
-            # resolution (image_size // downsample_ratio). Interpolate them back
-            # to the original image size and binarize, matching the
-            # postprocessor's non-deploy branch and the instance-segmentation
-            # `predict` contract (boolean masks of shape (N, orig_h, orig_w)).
-            masks = masks_batch[i][keep]
-            masks = F.interpolate(
-                masks.unsqueeze(1),
-                size=(int(meta["orig_h"]), int(meta["orig_w"])),
-                mode="bilinear",
-                align_corners=False,
-            ).squeeze(1)
-            out.append(
-                {
-                    "labels": labels_batch[i][keep],
-                    "bboxes": boxes_batch[i][keep],
-                    "masks": masks > 0.0,
-                    "scores": scores_batch[i][keep],
-                }
-            )
-        return out
-
     def freeze_backbone(self) -> None:
         self.backbone.eval()
         self.backbone.requires_grad_(False)
 
+    @property
+    def is_deploy_mode(self) -> bool:
+        return self._deployed
+
     def deploy(self) -> Self:
         self.eval()
-        self.postprocessor.deploy()  # type: ignore[no-untyped-call]
+        if self._deployed:
+            return self
+        self._export_postprocessor.deploy()  # type: ignore[no-untyped-call]
         for m in self.modules():
             if hasattr(m, "convert_to_deploy"):
                 m.convert_to_deploy()  # type: ignore[operator]
+        self._deployed = True
         return self
 
     @torch.no_grad()
@@ -650,48 +625,12 @@ class LTDETRInstanceSegmentation(TaskModel):
                     new_state_dict[name] = param
         return self.load_state_dict(new_state_dict, strict=strict, assign=assign)
 
-    def preprocess_image(
-        self, image: PathLike | PILImage | Tensor
-    ) -> tuple[Tensor, dict[str, Any]]:
-        first_param = next(self.parameters())
-        device, dtype = first_param.device, first_param.dtype
-
-        x = file_helpers.as_image_tensor(image).to(device)
-        image_h, image_w = x.shape[-2:]
-
-        x = self._validate_channels(x)
-        x = transforms_functional.to_dtype(x, dtype=dtype, scale=True)
-        x = transforms_functional.resize(x, self.image_size)
-        return x, {"orig_h": image_h, "orig_w": image_w}
-
-    def _validate_channels(self, x: Tensor) -> Tensor:
-        # Expand grayscale to the expected channel count so images can be stacked.
-        # TODO(Nauryzbay, 05/26): Revisit grayscale handling — the implicit
-        # 1-channel expansion is a convenience inherited from RGB-only models.
-        expected_c = self._expected_input_channels
-        if x.shape[-3] == 1 and expected_c > 1:
-            x = x.expand(expected_c, -1, -1)
-        elif x.shape[-3] != expected_c:
-            raise ValueError(
-                f"Image has {x.shape[-3]} channels but model expects {expected_c}."
-            )
-        return x
-
-    def preprocess_batch(self, batch: Tensor) -> Tensor:
-        if self.image_normalize is not None:
-            batch = transforms_functional.normalize(
-                batch,
-                mean=list(self.image_normalize["mean"]),
-                std=list(self.image_normalize["std"]),
-            )
-        return batch
-
     @torch.no_grad()
     def predict_batch(
         self,
         images: Sequence[PathLike | PILImage | Tensor],
         threshold: float = 0.6,
-    ) -> list[dict[str, Tensor]]:
+    ) -> list[InstanceSegmentationPrediction]:
         """Run inference on a batch of images and return per-image predictions.
 
         Args:
@@ -703,26 +642,23 @@ class LTDETRInstanceSegmentation(TaskModel):
                 with scores <= threshold are discarded.
 
         Returns:
-            A list with one prediction dict per input image.
+            A list with one :class:`InstanceSegmentationPrediction` per input image.
         """
+        first_param = next(self.parameters())
+        batch, metadata = self.preprocessor.preprocess(
+            images, device=first_param.device, dtype=first_param.dtype
+        )
         self._track_inference()
-        if self.training or not self.postprocessor.deploy_mode:
+        if self.training or not self.is_deploy_mode:
             self.deploy()
-        tensors: list[Tensor] = []
-        metadata: list[dict[str, Any]] = []
-        for image in images:
-            x, meta = self.preprocess_image(image)
-            tensors.append(x)
-            metadata.append(meta)
-        batch = torch.stack(tensors, dim=0)
-        batch = self.preprocess_batch(batch)
-        raw = self.forward_backend(batch)
-        return self.postprocess(raw, metadata, threshold=threshold)
+        return self.postprocessor.postprocess(
+            raw=self._forward_raw(batch), metadata=metadata, threshold=threshold
+        )
 
     @torch.no_grad()
     def predict(
         self, image: PathLike | PILImage | Tensor, threshold: float = 0.6
-    ) -> dict[str, Tensor]:
+    ) -> InstanceSegmentationPrediction:
         """Run inference on a single image and return task-specific predictions.
 
         Args:
@@ -733,15 +669,9 @@ class LTDETRInstanceSegmentation(TaskModel):
                 scores <= threshold are discarded.
 
         Returns:
-            A task-specific prediction dictionary.
+            An :class:`InstanceSegmentationPrediction`.
         """
-        self._track_inference()
-        if self.training or not self.postprocessor.deploy_mode:
-            self.deploy()
-        x, metadata = self.preprocess_image(image)
-        batch = self.preprocess_batch(x.unsqueeze(0))
-        raw = self.forward_backend(batch)
-        return self.postprocess(raw, [metadata], threshold=threshold)[0]
+        return self.predict_batch([image], threshold=threshold)[0]
 
     @torch.no_grad()
     def predict_sahi(
@@ -752,15 +682,15 @@ class LTDETRInstanceSegmentation(TaskModel):
         nms_iou_threshold: float = 0.5,
         global_local_iou_threshold: float = 0.5,
         batch_size: int | None = None,
-    ) -> dict[str, Tensor]:
+    ) -> InstanceSegmentationPrediction:
         """Run Slicing Aided Hyper Inference (SAHI) for instance segmentation.
 
         The image is converted to a tensor, then:
 
-        - A resized full-image "global" prediction is computed.
-        - The image is tiled into overlapping crops of size ``self.image_size``.
-        - Each tile is run through the model (in batches of ``batch_size``) and its
-          masks are stitched back into the original image coordinates.
+        - Tiled into overlapping crops of size ``self.image_size``.
+        - A resized full-image version is added as a "global" tile.
+        - All tiles (global + local) are passed through the model in batches of
+          ``batch_size``.
         - Global and tile predictions are merged using mask NMS and a global/local
           consistency heuristic. NMS is only applied on tile predictions; the
           heuristic discards tile predictions that heavily overlap global
@@ -782,155 +712,74 @@ class LTDETRInstanceSegmentation(TaskModel):
                 matches a global prediction of the same class. A lower value yields
                 fewer predictions.
             batch_size:
-                Number of tiles to run through the model at once. If None, all tiles
-                are processed in a single batch. Must be a positive integer.
+                Number of tiles, including the global one, to run through the model
+                at once. If None, all tiles are processed in a single batch. Must be
+                a positive integer.
 
         Returns:
-            A dictionary with:
-                - "labels": Tensor of shape (N,) with predicted class indices.
-                - "bboxes": Tensor of shape (N, 4) with boxes in (x_min, y_min,
-                    x_max, y_max) at the original image resolution. Boxes are the
-                    tight bounding boxes of the merged masks.
-                - "masks": Tensor of shape (N, H, W) with binary masks at the
-                    original image resolution.
-                - "scores": Tensor of shape (N,) with confidence scores.
+            An :class:`InstanceSegmentationPrediction` in original-image coordinates.
+            Boxes are the tight bounding boxes of the merged masks.
         """
-        self._track_inference()
-        if self.training or not self.postprocessor.deploy_mode:
-            self.deploy()
-
-        first_param = next(self.parameters())
-        device, dtype = first_param.device, first_param.dtype
-
-        x = file_helpers.as_image_tensor(image).to(device)
-        orig_h, orig_w = x.shape[-2:]
-        tile_h, tile_w = self.image_size
-        x = self._validate_channels(x)
-
-        # Scale to float once up front. Normalization happens per batch in
-        # ``preprocess_batch`` (unlike the EoMT models, whose ``preprocess_batch``
-        # only pads), so we must not normalize here to avoid double-normalizing.
-        x = transforms_functional.to_dtype(x, dtype=dtype, scale=True)
-
-        # Global full-image prediction: plain resize to the model input size, then
-        # the regular predict pipeline. ``postprocess`` interpolates masks back to
-        # the original resolution and binarizes them.
-        x_global = transforms_functional.resize(x, self.image_size)
-        global_batch = self.preprocess_batch(x_global.unsqueeze(0))
-        global_raw = self.forward_backend(global_batch)
-        pred_global = self.postprocess(
-            global_raw,
-            [{"orig_h": orig_h, "orig_w": orig_w}],
+        return self.predict_sahi_batch(
+            [image],
             threshold=threshold,
+            overlap=overlap,
+            nms_iou_threshold=nms_iou_threshold,
+            global_local_iou_threshold=global_local_iou_threshold,
+            batch_size=batch_size,
         )[0]
 
-        tiles, coordinates = tiling.tile_image(
-            image=x,
-            overlap=overlap,
-            tile_size=self.image_size,
-            padding_mode="pad",
-        )
+    @torch.no_grad()
+    def predict_sahi_batch(
+        self,
+        images: Sequence[PathLike | PILImage | Tensor],
+        threshold: float = 0.8,
+        overlap: float = 0.2,
+        nms_iou_threshold: float = 0.5,
+        global_local_iou_threshold: float = 0.5,
+        batch_size: int | None = None,
+    ) -> list[InstanceSegmentationPrediction]:
+        """Run Slicing Aided Hyper Inference on a batch of images.
 
-        if batch_size is None:
-            batch_size = len(tiles)
-        if batch_size <= 0:
+        The tiles of all images go through the model together, in batches of
+        ``batch_size``. See :meth:`predict_sahi` for the arguments.
+        """
+        if batch_size is not None and batch_size <= 0:
             raise ValueError("batch_size must be a positive integer or None.")
-
-        all_labels: list[Tensor] = []
-        all_masks: list[Tensor] = []
-        all_scores: list[Tensor] = []
-
-        for start in range(0, len(tiles), batch_size):
-            end = min(start + batch_size, len(tiles))
-            tile_batch = self.preprocess_batch(tiles[start:end])
-            coordinate_batch = coordinates[start:end]
-
-            raw = self.forward_backend(tile_batch)
-            metadata: list[dict[str, Any]] = []
-            valid_sizes: list[tuple[int, int]] = []
-            for coordinate in coordinate_batch:
-                x_start = int(coordinate[0].item())
-                y_start = int(coordinate[1].item())
-                valid_h = min(tile_h, orig_h - y_start)
-                valid_w = min(tile_w, orig_w - x_start)
-                valid_sizes.append((valid_h, valid_w))
-                metadata.append({"orig_h": tile_h, "orig_w": tile_w})
-
-            predictions = self.postprocess(raw, metadata, threshold=threshold)
-            for prediction, coordinate, valid_size in zip(
-                predictions, coordinate_batch, valid_sizes
-            ):
-                labels = prediction["labels"]
-                masks = prediction["masks"]
-                scores = prediction["scores"]
-                if labels.numel() == 0:
-                    continue
-
-                x_start = int(coordinate[0].item())
-                y_start = int(coordinate[1].item())
-                valid_h, valid_w = valid_size
-                masks = masks[:, :valid_h, :valid_w]
-                full_masks = masks.new_zeros(
-                    (masks.shape[0], orig_h, orig_w), dtype=torch.bool
-                )
-                full_masks[
-                    :, y_start : y_start + valid_h, x_start : x_start + valid_w
-                ] = masks
-
-                all_labels.append(labels)
-                all_masks.append(full_masks)
-                all_scores.append(scores)
-
-        if len(all_labels) > 0:
-            labels_tiles = torch.cat(all_labels, dim=0)
-            masks_tiles = torch.cat(all_masks, dim=0)
-            scores_tiles = torch.cat(all_scores, dim=0)
-        else:
-            labels_tiles = torch.empty(0, dtype=torch.long, device=device)
-            masks_tiles = torch.empty(
-                (0, orig_h, orig_w), dtype=torch.bool, device=device
-            )
-            scores_tiles = torch.empty(0, dtype=dtype, device=device)
-
-        labels, masks, scores = (
-            instance_segmentation_utils.combine_instance_segmentation_tiles(
-                pred_global={
-                    "labels": pred_global["labels"],
-                    "masks": pred_global["masks"],
-                    "scores": pred_global["scores"],
-                },
-                pred_tiles={
-                    "labels": labels_tiles,
-                    "masks": masks_tiles,
-                    "scores": scores_tiles,
-                },
+        first_param = next(self.parameters())
+        batch, metadata = self.preprocessor.preprocess(
+            images,
+            device=first_param.device,
+            dtype=first_param.dtype,
+            sahi_config=ObjectDetectionSAHIConfig(
+                overlap=overlap,
                 nms_iou_threshold=nms_iou_threshold,
                 global_local_iou_threshold=global_local_iou_threshold,
+            ),
+        )
+        self._track_inference()
+        if self.training or not self.is_deploy_mode:
+            self.deploy()
+
+        row_sizes = [size for item in metadata for size in item.row_sizes]
+        if batch_size is None:
+            batch_size = len(batch)
+        # Postprocess every batch directly to not keep the mask logits of all tiles.
+        rows: list[InstanceSegmentationPrediction] = []
+        for start in range(0, len(batch), batch_size):
+            end = start + batch_size
+            rows += self.postprocessor.postprocess_batch(
+                self._forward_raw(batch[start:end]), row_sizes[start:end], threshold
             )
+        return self.postprocessor.postprocess_images(rows, metadata)
+
+    def _forward_raw(self, images: Tensor) -> InstanceSegmentationBatchOutput:
+        raw = self.forward_backend(images)
+        mask_logits = torch.einsum(
+            "bchw,bqc->bqhw", raw["pred_mask_spatial"], raw["pred_mask_query"]
         )
-
-        # Drop instances whose binarized mask has no positive pixels. Such masks
-        # can survive the score threshold (the filter is on score, not mask
-        # occupancy) and would make ``masks_to_boxes`` raise on the empty
-        # reduction.
-        if masks.numel() > 0:
-            non_empty = masks.flatten(start_dim=1).any(dim=1)
-            labels = labels[non_empty]
-            masks = masks[non_empty]
-            scores = scores[non_empty]
-
-        # ``combine_instance_segmentation_tiles`` returns only labels/masks/scores.
-        # Derive tight bboxes from the merged masks so the output matches the
-        # ``predict`` contract and stays consistent with the post-NMS masks.
-        bboxes = (
-            masks_to_boxes(masks)
-            if masks.numel() > 0
-            else masks.new_zeros((0, 4), dtype=torch.float32)
+        return InstanceSegmentationBatchOutput(
+            logits=raw["pred_logits"],
+            boxes=raw["pred_boxes"],
+            mask_logits=mask_logits + raw["pred_mask_bias"],
         )
-
-        return {
-            "labels": labels,
-            "bboxes": bboxes,
-            "masks": masks,
-            "scores": scores,
-        }
