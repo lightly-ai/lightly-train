@@ -34,7 +34,8 @@ Copyright (c) 2023 lyuwenyu. All Rights Reserved.
 #     ``input_proj`` layers) and ``_get_encoder_input_from_projected_feats``
 #     (flattens to encoder memory), so instance segmentation heads can reuse the
 #     projected features as a spatial input without projecting them twice.
-#     ``_get_encoder_input`` is kept as a thin wrapper for the detection path.
+#  - Split ``forward`` into ``_decode`` and ``_create_outputs``, so that subclasses can
+#     add predictions for every decoder layer.
 #  - Take ``DenoisingQueries`` instead of the targets in ``forward``.
 from __future__ import annotations
 
@@ -42,12 +43,14 @@ import copy
 import functools
 import math
 from collections import OrderedDict
-from typing import List
+from dataclasses import dataclass
+from typing import Any, List
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.nn.init as init
+from torch import Tensor
 
 from lightly_train import _torch_helpers
 
@@ -602,6 +605,35 @@ class TransformerDecoder(nn.Module):
         )
 
 
+@dataclass
+class DFINEDecoderOutput:
+    """Outputs of all decoder layers, including the denoising queries.
+
+    Attributes:
+        bboxes: Shape ``(num_layers, B, N, 4)``.
+        logits: Shape ``(num_layers, B, N, num_classes)``.
+        corners: Shape ``(num_layers, B, N, 4 * (reg_max + 1))``.
+        refs: Shape ``(num_layers, B, N, 4)``.
+        pre_bboxes: Shape ``(B, N, 4)``. Boxes before the distribution refinement.
+        pre_logits: Shape ``(B, N, num_classes)``.
+        enc_topk_bboxes: Selected encoder boxes. Empty in eval mode.
+        enc_topk_logits: Selected encoder logits. Empty in eval mode.
+        query_states: Shape ``(num_layers, B, N, hidden_dim)``. None if not requested.
+        dn_meta: Metadata of the denoising queries. None without denoising.
+    """
+
+    bboxes: Tensor
+    logits: Tensor
+    corners: Tensor
+    refs: Tensor
+    pre_bboxes: Tensor
+    pre_logits: Tensor
+    enc_topk_bboxes: list[Tensor]
+    enc_topk_logits: list[Tensor]
+    query_states: Tensor | None
+    dn_meta: dict[str, Any] | None
+
+
 class DFINETransformer(nn.Module):
     def __init__(
         self,
@@ -885,10 +917,6 @@ class DFINETransformer(nn.Module):
         # [b, l, c]
         return torch.concat(feat_flatten, 1), spatial_shapes
 
-    def _get_encoder_input(self, feats: List[torch.Tensor]):
-        proj_feats = self._get_projected_feats(feats)
-        return self._get_encoder_input_from_projected_feats(proj_feats)
-
     def _generate_anchors(
         self,
         spatial_shapes=None,
@@ -1003,8 +1031,20 @@ class DFINETransformer(nn.Module):
         return topk_memory, topk_logits, topk_anchors
 
     def forward(self, feats, denoising: DenoisingQueries | None = None):
-        # input projection and embedding
-        memory, spatial_shapes = self._get_encoder_input(feats)
+        proj_feats = self._get_projected_feats(feats)
+        decoded = self._decode(proj_feats, denoising=denoising)
+        return self._create_outputs(decoded)
+
+    def _decode(
+        self,
+        proj_feats: list[Tensor],
+        denoising: DenoisingQueries | None = None,
+        return_query_states: bool = False,
+    ) -> DFINEDecoderOutput:
+        """Select the queries and run the decoder layers."""
+        memory, spatial_shapes = self._get_encoder_input_from_projected_feats(
+            proj_feats
+        )
 
         # prepare denoising training
         if self.training and denoising is not None:
@@ -1030,87 +1070,101 @@ class DFINETransformer(nn.Module):
         )
 
         # decoder
-        out_bboxes, out_logits, out_corners, out_refs, pre_bboxes, pre_logits = (
-            self.decoder(
-                init_ref_contents,
-                init_ref_points_unact,
-                memory,
-                spatial_shapes,
-                self.dec_bbox_head,
-                self.dec_score_head,
-                self.query_pos_head,
-                self.pre_bbox_head,
-                self.integral,
-                self.up,
-                self.reg_scale,
-                attn_mask=attn_mask,
-                dn_meta=dn_meta,
-            )
+        outputs = self.decoder(
+            init_ref_contents,
+            init_ref_points_unact,
+            memory,
+            spatial_shapes,
+            self.dec_bbox_head,
+            self.dec_score_head,
+            self.query_pos_head,
+            self.pre_bbox_head,
+            self.integral,
+            self.up,
+            self.reg_scale,
+            attn_mask=attn_mask,
+            dn_meta=dn_meta,
+            return_query_states=return_query_states,
+        )
+        bboxes, logits, corners, refs, pre_bboxes, pre_logits = outputs[:6]
+        return DFINEDecoderOutput(
+            bboxes=bboxes,
+            logits=logits,
+            corners=corners,
+            refs=refs,
+            pre_bboxes=pre_bboxes,
+            pre_logits=pre_logits,
+            enc_topk_bboxes=enc_topk_bboxes_list,
+            enc_topk_logits=enc_topk_logits_list,
+            query_states=outputs[6] if return_query_states else None,
+            dn_meta=dn_meta,
         )
 
-        if self.training and dn_meta is not None:
-            dn_pre_logits, pre_logits = torch.split(
-                pre_logits, dn_meta["dn_num_split"], dim=1
-            )
-            dn_pre_bboxes, pre_bboxes = torch.split(
-                pre_bboxes, dn_meta["dn_num_split"], dim=1
-            )
-            dn_out_bboxes, out_bboxes = torch.split(
-                out_bboxes, dn_meta["dn_num_split"], dim=2
-            )
-            dn_out_logits, out_logits = torch.split(
-                out_logits, dn_meta["dn_num_split"], dim=2
-            )
+    def _create_outputs(
+        self,
+        decoded: DFINEDecoderOutput,
+        layer_outputs: dict[str, Tensor] | None = None,
+    ) -> dict[str, Any]:
+        """Create the output dict from the decoder outputs.
 
-            dn_out_corners, out_corners = torch.split(
-                out_corners, dn_meta["dn_num_split"], dim=2
-            )
-            dn_out_refs, out_refs = torch.split(
-                out_refs, dn_meta["dn_num_split"], dim=2
-            )
+        Args:
+            decoded: Outputs of all decoder layers.
+            layer_outputs:
+                Additional predictions of shape ``(num_layers, B, num_queries, ...)``.
+                They are added to the matching, auxiliary, and denoising outputs.
+        """
+        # Shape (num_layers, B, num_queries, ...)
+        layers = {
+            "pred_logits": decoded.logits,
+            "pred_boxes": decoded.bboxes,
+            **(layer_outputs or {}),
+        }
+        if not self.training:
+            return {name: value[-1] for name, value in layers.items()}
 
-        if self.training:
-            out = {
-                "pred_logits": out_logits[-1],
-                "pred_boxes": out_bboxes[-1],
-                "pred_corners": out_corners[-1],
-                "ref_points": out_refs[-1],
-                "up": self.up,
-                "reg_scale": self.reg_scale,
-            }
-        else:
-            out = {
-                "pred_logits": out_logits[-1],
-                "pred_boxes": out_bboxes[-1],
-            }
+        layers["pred_corners"] = decoded.corners
+        layers["ref_points"] = decoded.refs
+        pre_outputs = {
+            "pred_logits": decoded.pre_logits,
+            "pred_boxes": decoded.pre_bboxes,
+        }
 
-        if self.training and self.aux_loss:
+        dn_meta = decoded.dn_meta
+        if dn_meta is not None:
+            split = dn_meta["dn_num_split"]
+            dn_layers, layers = _split_queries(layers, split, dim=2)
+            dn_pre_outputs, pre_outputs = _split_queries(pre_outputs, split, dim=1)
+
+        out = {name: value[-1] for name, value in layers.items()}
+        out["up"] = self.up
+        out["reg_scale"] = self.reg_scale
+
+        if self.aux_loss:
+            extra_names = list(layer_outputs or {})
             out["aux_outputs"] = self._set_aux_loss2(
-                out_logits[:-1],
-                out_bboxes[:-1],
-                out_corners[:-1],
-                out_refs[:-1],
-                out_corners[-1],
-                out_logits[-1],
+                {name: value[:-1] for name, value in layers.items()},
+                teacher_corners=layers["pred_corners"][-1],
+                teacher_logits=layers["pred_logits"][-1],
             )
             out["enc_aux_outputs"] = self._set_aux_loss(
-                enc_topk_logits_list, enc_topk_bboxes_list
+                decoded.enc_topk_logits, decoded.enc_topk_bboxes
             )
-            out["pre_outputs"] = {"pred_logits": pre_logits, "pred_boxes": pre_bboxes}
+            # The additional predictions have no pre-output. Use the last layer.
+            out["pre_outputs"] = {
+                **pre_outputs,
+                **{name: layers[name][-1] for name in extra_names},
+            }
             out["enc_meta"] = {"class_agnostic": self.query_select_method == "agnostic"}
 
             if dn_meta is not None:
                 out["dn_outputs"] = self._set_aux_loss2(
-                    dn_out_logits,
-                    dn_out_bboxes,
-                    dn_out_corners,
-                    dn_out_refs,
-                    dn_out_corners[-1],
-                    dn_out_logits[-1],
+                    dn_layers,
+                    teacher_corners=dn_layers["pred_corners"][-1],
+                    teacher_logits=dn_layers["pred_logits"][-1],
                 )
                 out["dn_pre_outputs"] = {
-                    "pred_logits": dn_pre_logits,
-                    "pred_boxes": dn_pre_bboxes,
+                    **dn_pre_outputs,
+                    **{name: dn_layers[name][-1] for name in extra_names},
                 }
                 out["dn_meta"] = dn_meta
 
@@ -1129,26 +1183,28 @@ class DFINETransformer(nn.Module):
     @torch.jit.unused
     def _set_aux_loss2(
         self,
-        outputs_class,
-        outputs_coord,
-        outputs_corners,
-        outputs_ref,
-        teacher_corners=None,
-        teacher_logits=None,
-    ):
+        layers: dict[str, Tensor],
+        teacher_corners: Tensor,
+        teacher_logits: Tensor,
+    ) -> list[dict[str, Tensor]]:
         # this is a workaround to make torchscript happy, as torchscript
         # doesn't support dictionary with non-homogeneous values, such
         # as a dict having both a Tensor and a list.
         return [
             {
-                "pred_logits": a,
-                "pred_boxes": b,
-                "pred_corners": c,
-                "ref_points": d,
+                **dict(zip(layers, values)),
                 "teacher_corners": teacher_corners,
                 "teacher_logits": teacher_logits,
             }
-            for a, b, c, d in zip(
-                outputs_class, outputs_coord, outputs_corners, outputs_ref
-            )
+            for values in zip(*layers.values())
         ]
+
+
+def _split_queries(
+    outputs: dict[str, Tensor], split: list[int], dim: int
+) -> tuple[dict[str, Tensor], dict[str, Tensor]]:
+    """Split outputs into denoising and matching queries."""
+    dn_outputs, matching_outputs = {}, {}
+    for name, value in outputs.items():
+        dn_outputs[name], matching_outputs[name] = torch.split(value, split, dim=dim)
+    return dn_outputs, matching_outputs

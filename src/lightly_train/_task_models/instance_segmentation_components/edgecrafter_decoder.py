@@ -103,68 +103,15 @@ class ECSegTransformer(DFINETransformer):
         self._deploy_masks = True
 
     def forward(
-        self,
-        feats: list[Tensor],
-        denoising: DenoisingQueries | None = None,
-        spatial_feat: Tensor | None = None,
+        self, feats: list[Tensor], denoising: DenoisingQueries | None = None
     ) -> dict[str, Any]:
-        proj_feats = self._get_projected_feats(feats)  # type: ignore[no-untyped-call]
-        if spatial_feat is None:
-            spatial_feat = proj_feats[0]
-
-        memory, spatial_shapes = self._get_encoder_input_from_projected_feats(
-            proj_feats
-        )  # type: ignore[no-untyped-call]
-
-        if self.training and denoising is not None:
-            denoising_logits = self.denoising_class_embed(denoising.labels)
-            denoising_bbox_unact = denoising.boxes_unact
-            attn_mask = denoising.attn_mask
-            dn_meta = denoising.meta
-        else:
-            denoising_logits, denoising_bbox_unact, attn_mask, dn_meta = (
-                None,
-                None,
-                None,
-                None,
-            )
-
-        (
-            init_ref_contents,
-            init_ref_points_unact,
-            enc_topk_bboxes_list,
-            enc_topk_logits_list,
-        ) = self._get_decoder_input(  # type: ignore[no-untyped-call]
-            memory,
-            spatial_shapes,
-            denoising_logits,
-            denoising_bbox_unact,
+        proj_feats = self._get_projected_feats(feats)
+        # The projected features have the channel count expected by the mask head.
+        spatial_feat = proj_feats[0]
+        decoded = self._decode(
+            proj_feats, denoising=denoising, return_query_states=True
         )
-
-        (
-            out_bboxes,
-            out_logits,
-            out_corners,
-            out_refs,
-            pre_bboxes,
-            pre_logits,
-            query_states,
-        ) = self.decoder(
-            init_ref_contents,
-            init_ref_points_unact,
-            memory,
-            spatial_shapes,
-            self.dec_bbox_head,
-            self.dec_score_head,
-            self.query_pos_head,
-            self.pre_bbox_head,
-            self.integral,
-            self.up,
-            self.reg_scale,
-            attn_mask=attn_mask,
-            dn_meta=dn_meta,
-            return_query_states=True,
-        )
+        assert decoded.query_states is not None
 
         if self._deploy_masks:
             # Deploy only: defer the mask einsum to the postprocessor so it can
@@ -173,155 +120,21 @@ class ECSegTransformer(DFINETransformer):
             # masks because the per-query einsum commutes with the query gather.
             # Training and validation keep the materialized-mask path below so
             # the matcher and criterion still see ``pred_masks``.
-            final_query = query_states.unbind(0)[-1]
             mask_spatial, mask_query = self.mask_head.forward_deploy(
-                spatial_feat, final_query
+                spatial_feat, decoded.query_states[-1]
             )
             return {
-                "pred_logits": out_logits[-1],
-                "pred_boxes": out_bboxes[-1],
+                "pred_logits": decoded.logits[-1],
+                "pred_boxes": decoded.bboxes[-1],
                 "pred_mask_spatial": mask_spatial,
                 "pred_mask_query": mask_query,
                 "pred_mask_bias": self.mask_head.bias,
             }
 
-        mask_logits = torch.stack(
+        masks = torch.stack(
             self.mask_head(
                 spatial_features=spatial_feat,
-                query_features=list(query_states.unbind(0)),
+                query_features=list(decoded.query_states.unbind(0)),
             )
         )
-
-        if self.training and dn_meta is not None:
-            dn_pre_logits, pre_logits = torch.split(
-                pre_logits, dn_meta["dn_num_split"], dim=1
-            )
-            dn_pre_bboxes, pre_bboxes = torch.split(
-                pre_bboxes, dn_meta["dn_num_split"], dim=1
-            )
-            dn_out_bboxes, out_bboxes = torch.split(
-                out_bboxes, dn_meta["dn_num_split"], dim=2
-            )
-            dn_out_logits, out_logits = torch.split(
-                out_logits, dn_meta["dn_num_split"], dim=2
-            )
-            dn_out_masks, out_masks = torch.split(
-                mask_logits, dn_meta["dn_num_split"], dim=2
-            )
-
-            dn_out_corners, out_corners = torch.split(
-                out_corners, dn_meta["dn_num_split"], dim=2
-            )
-            dn_out_refs, out_refs = torch.split(
-                out_refs, dn_meta["dn_num_split"], dim=2
-            )
-        else:
-            out_masks = mask_logits
-
-        if self.training:
-            out = {
-                "pred_logits": out_logits[-1],
-                "pred_boxes": out_bboxes[-1],
-                "pred_masks": out_masks[-1],
-                "pred_corners": out_corners[-1],
-                "ref_points": out_refs[-1],
-                "up": self.up,
-                "reg_scale": self.reg_scale,
-            }
-        else:
-            out = {
-                "pred_logits": out_logits[-1],
-                "pred_boxes": out_bboxes[-1],
-                "pred_masks": out_masks[-1],
-            }
-
-        if self.training and self.aux_loss:
-            out["aux_outputs"] = self._set_aux_loss2(
-                out_logits[:-1],
-                out_bboxes[:-1],
-                out_corners[:-1],
-                out_refs[:-1],
-                out_corners[-1],
-                out_logits[-1],
-                outputs_masks=out_masks[:-1],
-            )
-            out["enc_aux_outputs"] = self._set_aux_loss(
-                enc_topk_logits_list,
-                enc_topk_bboxes_list,
-            )
-            # EdgeCrafter sets ``pre_outputs["pred_masks"] = pre_segs`` where
-            # ``pre_segs`` is the final decoder layer's mask (``dec_out_segs[-1]``);
-            # after the denoising split that is exactly ``out_masks[-1]``.
-            out["pre_outputs"] = {
-                "pred_logits": pre_logits,
-                "pred_boxes": pre_bboxes,
-                "pred_masks": out_masks[-1],
-            }
-            out["enc_meta"] = {"class_agnostic": self.query_select_method == "agnostic"}
-
-            if dn_meta is not None:
-                out["dn_outputs"] = self._set_aux_loss2(
-                    dn_out_logits,
-                    dn_out_bboxes,
-                    dn_out_corners,
-                    dn_out_refs,
-                    dn_out_corners[-1],
-                    dn_out_logits[-1],
-                    outputs_masks=dn_out_masks,
-                )
-                out["dn_pre_outputs"] = {
-                    "pred_logits": dn_pre_logits,
-                    "pred_boxes": dn_pre_bboxes,
-                    "pred_masks": dn_out_masks[-1],
-                }
-                out["dn_meta"] = dn_meta
-
-        return out
-
-    @torch.jit.unused
-    def _set_aux_loss2(
-        self,
-        outputs_class: Tensor,
-        outputs_coord: Tensor,
-        outputs_corners: Tensor,
-        outputs_ref: Tensor,
-        teacher_corners: Tensor | None = None,
-        teacher_logits: Tensor | None = None,
-        outputs_masks: Tensor | None = None,
-    ) -> list[dict[str, Tensor | None]]:
-        if outputs_masks is None:
-            return [
-                {
-                    "pred_logits": a,
-                    "pred_boxes": b,
-                    "pred_corners": c,
-                    "ref_points": d,
-                    "teacher_corners": teacher_corners,
-                    "teacher_logits": teacher_logits,
-                }
-                for a, b, c, d in zip(
-                    outputs_class,
-                    outputs_coord,
-                    outputs_corners,
-                    outputs_ref,
-                )
-            ]
-
-        return [
-            {
-                "pred_logits": a,
-                "pred_boxes": b,
-                "pred_masks": m,
-                "pred_corners": c,
-                "ref_points": d,
-                "teacher_corners": teacher_corners,
-                "teacher_logits": teacher_logits,
-            }
-            for a, b, c, d, m in zip(
-                outputs_class,
-                outputs_coord,
-                outputs_corners,
-                outputs_ref,
-                outputs_masks,
-            )
-        ]
+        return self._create_outputs(decoded, layer_outputs={"pred_masks": masks})
