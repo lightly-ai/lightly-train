@@ -59,6 +59,9 @@ from lightly_train._task_models.ltdetr_instance_segmentation.transforms import (
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
+from lightly_train._task_models.object_detection_components.denoising import (
+    get_contrastive_denoising_queries,
+)
 from lightly_train._task_models.object_detection_components.ema import ModelEMA
 from lightly_train._task_models.object_detection_components.flat_cosine import (
     FlatCosineLRScheduler,
@@ -406,7 +409,16 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
             {"boxes": boxes, "labels": classes, "masks": binary_masks["masks"]}
             for boxes, classes, binary_masks in zip(boxes, classes, binary_masks)
         ]
-        outputs = self.model._forward_train(x=samples, targets=targets)
+        decoder = self.model.decoder
+        denoising = get_contrastive_denoising_queries(  # type: ignore[no-untyped-call]
+            targets=targets,
+            num_classes=decoder.num_classes,
+            num_queries=decoder.num_queries,
+            num_denoising=decoder.num_denoising,
+            label_noise_ratio=decoder.label_noise_ratio,
+            box_noise_scale=decoder.box_noise_scale,
+        )
+        outputs = self.model._forward_train(x=samples, denoising=denoising)
 
         loss_dict = self.criterion(
             outputs=outputs,
@@ -480,10 +492,7 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
             model_to_use = self.model
 
         with torch.no_grad():
-            outputs = model_to_use._forward_train(  # type: ignore[operator]
-                x=samples,
-                targets=targets,
-            )
+            outputs = model_to_use._forward_train(x=samples)  # type: ignore[operator]
             # TODO (Lionel, 10/25): Pass epoch, step, global_step.
             # The loss expects gt boxes in cxcywh format normalized in [0,1].
             loss_dict = self.criterion(
