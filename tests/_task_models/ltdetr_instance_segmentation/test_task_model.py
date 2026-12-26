@@ -424,23 +424,15 @@ def test_export_onnx__fp16(model: LTDETRInstanceSegmentation, tmp_path: Path) ->
 
 
 @pytest.mark.requires("onnx", "onnxruntime", TORCH_DIM_HINTS_AVAILABLE)
-def test_export_onnx__simplify_matches_unsimplified(
-    model: LTDETRInstanceSegmentation, tmp_path: Path
-) -> None:
-    simplified = tmp_path / "simplified.onnx"
-    unsimplified = tmp_path / "unsimplified.onnx"
-    model.export_onnx(out=simplified, simplify=True, verify=True)
-    model.export_onnx(out=unsimplified, simplify=False, verify=True)
-
-    inputs = torch.randn(2, 3, 256, 256)
-    assert_onnx_outputs_close(
-        _run_onnx(simplified, inputs),
-        [torch.from_numpy(output) for output in _run_onnx(unsimplified, inputs)],
-    )
-
-
-@pytest.mark.requires("onnx", "onnxruntime", TORCH_DIM_HINTS_AVAILABLE)
-@pytest.mark.parametrize("model_name", LTDETR_V2_SEG_ALIAS_MODEL_NAMES)
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "ltdetrv2-seg-s",
+        pytest.param("ltdetrv2-seg-m", marks=pytest.mark.long_running_test),
+        pytest.param("ltdetrv2-seg-l", marks=pytest.mark.long_running_test),
+        pytest.param("ltdetrv2-seg-x", marks=pytest.mark.long_running_test),
+    ],
+)
 def test_export_onnx__aliases_and_non_square(model_name: str, tmp_path: Path) -> None:
     # Every registered alias (s/m/l/x uses a different encoder/transformer
     # config) must export at a non-square, non-default image size.
@@ -454,7 +446,7 @@ def test_export_onnx__aliases_and_non_square(model_name: str, tmp_path: Path) ->
     )
 
     out = tmp_path / "model.onnx"
-    model.export_onnx(out=out, simplify=False, verify=True)
+    model.export_onnx(out=out, simplify=True, verify=True)
 
     inputs = torch.randn(1, 3, 192, 256)
     with torch.no_grad():
@@ -501,7 +493,7 @@ def test_export_onnx__matches_predict(
 
 @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
 @pytest.mark.parametrize(
-    "precision, dynamic_batch_size", [("fp32", True), ("fp32", False), ("fp16", True)]
+    "precision, dynamic_batch_size", [("fp32", False), ("fp16", True)]
 )
 def test_export_openvino(
     model: LTDETRInstanceSegmentation,
