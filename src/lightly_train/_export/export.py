@@ -159,22 +159,25 @@ def assert_query_outputs_close(
 ) -> None:
     """Assert that outputs of shape ``(B, num_queries, ...)`` are close.
 
-    Outputs are summed over the queries because their order can differ.
+    Outputs are summed over the queries because their order can differ. Positive and
+    negative values are summed separately, otherwise they can cancel out and a relative
+    tolerance is meaningless.
     """
     for output_name, output_torch in torch_outputs.items():
-        output_exported = exported_outputs[output_name]
-        if output_exported.is_floating_point():
-            output_exported = output_exported.float()
-        torch.testing.assert_close(
-            output_exported.sum(dim=1),
-            output_torch.sum(dim=1),
-            msg=lambda message: (
-                f'Export validation failed for output "{output_name}": {message}'
-            ),
-            equal_nan=True,
-            check_device=False,
-            check_dtype=False,
-            check_layout=False,
-            atol=5e-3,
-            rtol=1e-1,
-        )
+        output_torch = output_torch.float()
+        output_exported = exported_outputs[output_name].float()
+        # The minimum scale corresponds to an absolute tolerance of 5e-3.
+        scale = output_torch.abs().sum(dim=1).clamp(min=5e-2)
+        for sign in (1, -1):
+            torch.testing.assert_close(
+                (sign * output_exported).relu().sum(dim=1) / scale,
+                (sign * output_torch).relu().sum(dim=1) / scale,
+                msg=lambda message: (
+                    f'Export validation failed for output "{output_name}": {message}'
+                ),
+                equal_nan=True,
+                check_device=False,
+                check_layout=False,
+                atol=1e-1,
+                rtol=0.0,
+            )
