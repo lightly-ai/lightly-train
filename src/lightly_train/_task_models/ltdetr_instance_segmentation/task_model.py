@@ -44,8 +44,8 @@ from lightly_train._task_models.instance_segmentation_components.edgecrafter_pos
 )
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
-    SegmentorConfig,
 )
+from lightly_train._task_models.ltdetr_object_detection.config import DetectorConfig
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
@@ -107,7 +107,7 @@ class LTDETRInstanceSegmentation(TaskModel):
         # Store init_args for checkpointing.
         super().__init__(init_args=locals(), ignore_args={"load_weights"})
 
-        config: SegmentorConfig = LTDETR_SEG_MODEL_REGISTRY.get(alias=model_name)()
+        config: DetectorConfig = LTDETR_SEG_MODEL_REGISTRY.get(alias=model_name)()
 
         package_name, short_backbone = package_helpers.parse_model_name(
             config.backbone_name
@@ -170,14 +170,14 @@ class LTDETRInstanceSegmentation(TaskModel):
             **config.hybrid_encoder.model_dump()
         )
 
-        transformer_cfg = config.transformer.model_dump()
+        transformer_cfg = config.transformer.model_dump(exclude={"decoder_name"})
         transformer_cfg["num_classes"] = len(self.classes)
         self.decoder: ECSegTransformer = ECSegTransformer(  # type: ignore[no-untyped-call]
             **transformer_cfg,
             eval_spatial_size=self.image_size,
         )
 
-        postprocessor_cfg = config.ecseg_postprocessor.model_dump()
+        postprocessor_cfg = config.rtdetr_postprocessor.model_dump()
         postprocessor_cfg["num_classes"] = len(self.classes)
         self.postprocessor: ECSegPostProcessor = ECSegPostProcessor(**postprocessor_cfg)
 
@@ -218,13 +218,6 @@ class LTDETRInstanceSegmentation(TaskModel):
     def forward_backend(self, x: Tensor) -> Any:
         x = self.backbone(x)
         x = self.encoder(x)
-
-        # Don't pass ``spatial_feat`` so the decoder uses its projected feature
-        # ``proj_feats[0]``. For ViT/ECViT presets the decoder's ``input_proj`` is
-        # ``Identity`` (encoder and decoder share ``hidden_dim``), so this matches
-        # EdgeCrafter's ``spatial_feat = x[0]``. For ConvNeXt presets the encoder
-        # emits more channels than the decoder ``hidden_dim``; using the projected
-        # feature gives the mask head the channel count it expects.
         return self.decoder(feats=x)
 
     def forward(
@@ -256,8 +249,6 @@ class LTDETRInstanceSegmentation(TaskModel):
     ) -> dict[str, Any]:
         x = self.backbone(x)
         x = self.encoder(x)
-        # See ``forward_backend``: omit ``spatial_feat`` so the decoder uses its
-        # projected feature ``proj_feats[0]`` (Identity for ViT/ECViT presets).
         out: dict[str, Any] = self.decoder(feats=x, denoising=denoising)
         return out
 
