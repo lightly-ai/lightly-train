@@ -350,15 +350,32 @@ def decode_object_detection_output(
         ``num_top_queries`` detections per row with ``xyxy`` boxes in
         ``target_sizes`` coordinates and internal class ids. No score thresholding.
     """
-    scores = raw.logits.sigmoid()
-    num_classes = scores.shape[-1]
-    scores, index = scores.flatten(1).topk(num_top_queries, dim=-1)
-    labels = index % num_classes
-    query_index = index // num_classes
+    scores, labels, query_index = select_top_queries(
+        logits=raw.logits, num_top_queries=num_top_queries
+    )
     boxes = box_convert(raw.boxes, in_fmt="cxcywh", out_fmt="xyxy")
     boxes = boxes.gather(1, query_index.unsqueeze(-1).expand(-1, -1, 4))
     boxes = boxes * target_sizes.repeat(1, 2).unsqueeze(1)
     return ObjectDetectionBatchPrediction(labels=labels, bboxes=boxes, scores=scores)
+
+
+def select_top_queries(
+    *, logits: Tensor, num_top_queries: int
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Select the top-scoring ``(query, class)`` pairs per row.
+
+    Args:
+        logits: Shape ``(B, num_queries, num_classes)``. Pre-sigmoid class logits.
+        num_top_queries: Number of pairs kept per row.
+
+    Returns:
+        Scores, internal class ids, and query indices, each of shape
+        ``(B, num_top_queries)``.
+    """
+    scores = logits.sigmoid()
+    num_classes = scores.shape[-1]
+    scores, index = scores.flatten(1).topk(num_top_queries, dim=-1)
+    return scores, index % num_classes, index // num_classes
 
 
 def yolo_to_xyxy(batch_boxes: Sequence[Tensor]) -> list[Tensor]:

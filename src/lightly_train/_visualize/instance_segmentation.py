@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from PIL import Image
@@ -26,7 +27,7 @@ class InstanceSegmentationTaskStepVisualization:
     max_images: int
     alpha: float
     score_threshold: float
-    predictions: list[dict[str, Tensor]] | None = None
+    predictions: Sequence[Mapping[str, Tensor]] | None = None
 
     def create_label_image(self) -> PILImage | None:
         return plot_instance_segmentation_labels(
@@ -125,7 +126,7 @@ def plot_instance_segmentation_labels(
 
 def plot_instance_segmentation_predictions(
     batch: InstanceSegmentationBatch,
-    predictions: list[dict[str, Tensor]],
+    predictions: Sequence[Mapping[str, Tensor]],
     class_names: dict[int, str],
     max_images: int,
     image_normalize: dict[str, tuple[float, ...]] | None,
@@ -141,7 +142,7 @@ def plot_instance_segmentation_predictions(
 
     Args:
         batch: Instance segmentation batch with images.
-        predictions: A list of per-image dicts with "labels" of shape (Q,),
+        predictions: Per-image mappings with "labels" of shape (Q,),
             "masks" of shape (Q, H, W) and "scores" of shape (Q,). Labels are
             internal contiguous class indices.
         class_names: A dict mapping internal class IDs to class names.

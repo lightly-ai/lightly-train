@@ -35,6 +35,11 @@ from lightly_train._metrics.instance_segmentation.task_metric import (
     InstanceSegmentationTaskMetricArgs,
 )
 from lightly_train._optim import optimizer_helpers
+from lightly_train._pre_post_processing.instance_segmentation import (
+    InstanceSegmentationBatchOutput,
+    InstanceSegmentationPrediction,
+    decode_instance_segmentation_output,
+)
 from lightly_train._task_models.instance_segmentation_components.edgecrafter_criterion import (
     EdgeCrafterInstanceSegmentationCriterion,
 )
@@ -442,13 +447,7 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
             weight=samples.shape[0],
         )
         if self.metric_args.train:
-            # The postprocessor resizes masks to the given (W, H) per image. We use the
-            # model-input resolution so predicted masks match the target masks carried
-            # in ``binary_masks``.
-            orig_target_sizes = _orig_target_sizes(samples)
-            results = self.model.postprocessor(
-                outputs, orig_target_sizes=orig_target_sizes
-            )
+            results = self._decode_outputs(outputs, images=samples)
             self.train_metrics.update_with_predictions(results, batch["binary_masks"])
 
         return TaskStepResult(
@@ -509,10 +508,7 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
         # Average loss dict across devices.
         loss_dict = reduce_dict(loss_dict)
 
-        orig_target_sizes = _orig_target_sizes(images)
-        results: list[dict[str, Tensor]] = model_to_use.postprocessor(  # type: ignore[operator]
-            outputs, orig_target_sizes=orig_target_sizes
-        )
+        results = self._decode_outputs(outputs, images=samples)
 
         self.val_metrics.update_with_losses(
             loss_dict=_get_loss_log_dict(
@@ -537,6 +533,21 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
                 alpha=self.viz_alpha,
                 score_threshold=self.viz_score_threshold,
             ),
+        )
+
+    def _decode_outputs(
+        self, outputs: dict[str, Any], images: Tensor
+    ) -> list[InstanceSegmentationPrediction]:
+        # Use the model input resolution to match the target masks in the batch.
+        height, width = images.shape[-2:]
+        return decode_instance_segmentation_output(
+            raw=InstanceSegmentationBatchOutput(
+                logits=outputs["pred_logits"],
+                boxes=outputs["pred_boxes"],
+                mask_logits=outputs["pred_masks"],
+            ),
+            target_sizes=[(width, height)] * len(images),
+            num_top_queries=self.model.num_top_queries,
         )
 
     def get_optimizer(
@@ -663,23 +674,6 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
             )
         # Clipping disabled: return the total norm for logging without mutating grads.
         return total_gradient_norm(self.parameters())
-
-
-def _orig_target_sizes(images: Tensor | list[Tensor]) -> Tensor:
-    """Returns per-image ``(W, H)`` sizes for the postprocessor.
-
-    The ECSeg postprocessor resizes predicted masks to these sizes; using the
-    model-input resolution keeps predicted masks aligned with the target masks
-    carried in the batch.
-    """
-    if isinstance(images, Tensor):
-        height, width = images.shape[-2:]
-        sizes = [[int(width), int(height)]] * images.shape[0]
-        device = images.device
-    else:
-        sizes = [[int(image.shape[-1]), int(image.shape[-2])] for image in images]
-        device = images[0].device
-    return torch.tensor(sizes, device=device)
 
 
 def _get_loss_log_dict(

@@ -12,8 +12,11 @@ import torch
 
 from lightly_train._pre_post_processing import instance_segmentation
 from lightly_train._pre_post_processing.instance_segmentation import (
+    InstanceMaskPrediction,
+    InstanceSegmentationBatchOutput,
     InstanceSegmentationPrediction,
 )
+from lightly_train._pre_post_processing.object_detection import ObjectDetectionTiling
 
 
 def test_combine_instance_segmentation_tiles() -> None:
@@ -321,11 +324,11 @@ def test_combine_instance_segmentation_tiles__keeps_end_of_suppression_chain() -
     torch.testing.assert_close(masks_out, masks_tiles[[0, 2]])
 
 
-class TestInstanceSegmentationPrediction:
+class TestInstanceMaskPrediction:
     def test_apply_nms(self) -> None:
         masks = torch.zeros(3, 4, 4, dtype=torch.bool)
         masks[:, :2, :2] = True
-        prediction = InstanceSegmentationPrediction(
+        prediction = InstanceMaskPrediction(
             labels=torch.tensor([0, 0, 1]),
             masks=masks,
             scores=torch.tensor([0.5, 0.9, 0.7]),
@@ -337,7 +340,7 @@ class TestInstanceSegmentationPrediction:
         torch.testing.assert_close(kept.scores, torch.tensor([0.9, 0.7]))
 
     def test_apply_nms__empty(self) -> None:
-        prediction = InstanceSegmentationPrediction(
+        prediction = InstanceMaskPrediction(
             labels=torch.empty(0, dtype=torch.long),
             masks=torch.zeros(0, 4, 4, dtype=torch.bool),
             scores=torch.empty(0),
@@ -349,14 +352,14 @@ class TestInstanceSegmentationPrediction:
         masks = torch.zeros(2, 4, 4, dtype=torch.bool)
         masks[0, :2, :2] = True
         masks[1, 2:, 2:] = True
-        prediction = InstanceSegmentationPrediction(
+        prediction = InstanceMaskPrediction(
             labels=torch.tensor([0, 0]), masks=masks, scores=torch.tensor([0.9, 0.8])
         )
         # The strongest overlap of mask 0 has another label, the weaker one matches.
         other_masks = torch.zeros(2, 4, 4, dtype=torch.bool)
         other_masks[0, :2, :2] = True
         other_masks[1, :2, :1] = True
-        other = InstanceSegmentationPrediction(
+        other = InstanceMaskPrediction(
             labels=torch.tensor([1, 0]),
             masks=other_masks,
             scores=torch.tensor([0.9, 0.9]),
@@ -367,12 +370,12 @@ class TestInstanceSegmentationPrediction:
         torch.testing.assert_close(kept.masks, masks[1:])
 
     def test_drop_overlapping_predictions__empty_other(self) -> None:
-        prediction = InstanceSegmentationPrediction(
+        prediction = InstanceMaskPrediction(
             labels=torch.tensor([0]),
             masks=torch.ones(1, 4, 4, dtype=torch.bool),
             scores=torch.tensor([0.9]),
         )
-        other = InstanceSegmentationPrediction(
+        other = InstanceMaskPrediction(
             labels=torch.empty(0, dtype=torch.long),
             masks=torch.zeros(0, 4, 4, dtype=torch.bool),
             scores=torch.empty(0),
@@ -381,6 +384,105 @@ class TestInstanceSegmentationPrediction:
         kept = prediction.drop_overlapping_predictions(other, iou_threshold=0.5)
 
         assert kept.num_rows == 1
+
+
+class TestInstanceSegmentationPrediction:
+    def test_row_filtering(self) -> None:
+        prediction = _prediction()
+
+        kept = prediction[prediction.scores > 0.5]
+
+        assert prediction.num_instances == 2
+        assert kept.num_instances == 1
+        torch.testing.assert_close(kept.labels, torch.tensor([1]))
+        torch.testing.assert_close(kept.masks, prediction.masks[1:])
+
+    def test_map_labels(self) -> None:
+        mapped = _prediction().map_labels(torch.tensor([3, 7]))
+
+        torch.testing.assert_close(mapped.labels, torch.tensor([3, 7]))
+
+
+def test_decode_instance_segmentation_output() -> None:
+    logits = torch.full((2, 3, 2), -10.0)
+    logits[0, 2, 1] = 2.0
+    logits[0, 0, 0] = 1.0
+    logits[1, 1, 0] = 3.0
+    boxes = torch.zeros(2, 3, 4)
+    boxes[0, 2] = torch.tensor([0.5, 0.5, 0.5, 0.5])
+    mask_logits = torch.full((2, 3, 4, 4), -10.0)
+    mask_logits[0, 2, :2] = 10.0
+
+    predictions = instance_segmentation.decode_instance_segmentation_output(
+        raw=InstanceSegmentationBatchOutput(
+            logits=logits, boxes=boxes, mask_logits=mask_logits
+        ),
+        target_sizes=[(16, 8), (4, 4)],
+        num_top_queries=2,
+        threshold=0.5,
+    )
+
+    torch.testing.assert_close(predictions[0].labels, torch.tensor([1, 0]))
+    torch.testing.assert_close(
+        predictions[0].scores, torch.tensor([2.0, 1.0]).sigmoid()
+    )
+    torch.testing.assert_close(
+        predictions[0].bboxes[0], torch.tensor([4.0, 2.0, 12.0, 6.0])
+    )
+    expected_mask = torch.zeros(8, 16, dtype=torch.bool)
+    expected_mask[:4] = True
+    torch.testing.assert_close(predictions[0].masks[0], expected_mask)
+    assert predictions[1].num_instances == 1
+    assert predictions[1].masks.shape == (1, 4, 4)
+
+
+def test_decode_instance_segmentation_output__no_threshold() -> None:
+    (prediction,) = instance_segmentation.decode_instance_segmentation_output(
+        raw=InstanceSegmentationBatchOutput(
+            logits=torch.full((1, 3, 2), -100.0),
+            boxes=torch.zeros(1, 3, 4),
+            mask_logits=torch.zeros(1, 3, 4, 4),
+        ),
+        target_sizes=[(4, 4)],
+        num_top_queries=3,
+    )
+
+    assert prediction.num_instances == 3
+
+
+def test_merge_instance_segmentation_tiles__crops_padding_and_drops_empty() -> None:
+    # The 4x4 tile is larger than the 3x3 image. The second instance lies in the
+    # padded area only.
+    tile_masks = torch.zeros(2, 4, 4, dtype=torch.bool)
+    tile_masks[0, 1:, 1:] = True
+    tile_masks[1, 3, 3] = True
+    global_row = InstanceSegmentationPrediction(
+        labels=torch.empty(0, dtype=torch.long),
+        bboxes=torch.empty(0, 4),
+        masks=torch.zeros(0, 3, 3, dtype=torch.bool),
+        scores=torch.empty(0),
+    )
+    tile_row = InstanceSegmentationPrediction(
+        labels=torch.tensor([0, 1]),
+        bboxes=torch.zeros(2, 4),
+        masks=tile_masks,
+        scores=torch.tensor([0.9, 0.8]),
+    )
+
+    merged = instance_segmentation.merge_instance_segmentation_tiles(
+        [global_row, tile_row],
+        tiling=ObjectDetectionTiling(
+            coordinates=torch.tensor([[0, 0]]),
+            tile_size=(4, 4),
+            nms_iou_threshold=0.5,
+            global_local_iou_threshold=0.5,
+        ),
+        image_size=(3, 3),
+    )
+
+    torch.testing.assert_close(merged.labels, torch.tensor([0]))
+    torch.testing.assert_close(merged.masks, tile_masks[:1, :3, :3])
+    torch.testing.assert_close(merged.bboxes, torch.tensor([[1.0, 1.0, 2.0, 2.0]]))
 
 
 def test__mask_iou() -> None:
@@ -429,3 +531,14 @@ def test__class_aware_nms__matches_greedy(seed: int) -> None:
         if all(labels[i] != labels[k] or ious[k, i] <= 0.5 for k in expected):
             expected.append(i)
     assert keep.tolist() == expected
+
+
+def _prediction() -> InstanceSegmentationPrediction:
+    masks = torch.zeros(2, 4, 4, dtype=torch.bool)
+    masks[1, :2, :2] = True
+    return InstanceSegmentationPrediction(
+        labels=torch.tensor([0, 1]),
+        bboxes=torch.tensor([[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 2.0, 2.0]]),
+        masks=masks,
+        scores=torch.tensor([0.1, 0.9]),
+    )
