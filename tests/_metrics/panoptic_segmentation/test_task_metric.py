@@ -71,3 +71,24 @@ class TestPanopticSegmentationTaskMetric:
             "val_metric_classwise/sq_road",
             "val_metric_classwise/rq_road",
         }
+
+    def test_update_with_predictions__absent_classes(self) -> None:
+        metric = PanopticSegmentationTaskMetric(
+            task_metric_args=PanopticSegmentationTaskMetricArgs(classwise=True),
+            split="val",
+            things=[0, 1],
+            stuffs=[2, 3, 4],
+            thing_class_names=["cat", "dog"],
+            stuff_class_names=["road", "sky", "ignore"],
+            loss_names=["loss"],
+        )
+        # Perfect prediction in which only "cat" and "road" appear.
+        target = torch.zeros(1, 10, 10, 2, dtype=torch.int32)
+        target[:, 5:, :, 0] = 2
+        metric.update_with_predictions(target.clone(), target)
+        values = metric.compute_aggregated_values().metric_values
+        assert values["val_metric/pq"] == 1.0
+        assert values["val_metric/sq"] == 1.0
+        assert values["val_metric/rq"] == 1.0
+        assert values["val_metric_classwise/pq_cat"] == 1.0
+        assert values["val_metric_classwise/pq_dog"] == 0.0
