@@ -19,7 +19,8 @@ This project incorporates the following third-party components:
   - Removed EdgeCrafter registry/distributed dependencies. Affected file: `src/lightly_train/_models/ecvit/ecvit.py`.
   - Added typed LTDETR-compatible tuple output. Affected file: `src/lightly_train/_models/ecvit/ecvit.py`.
   - Ported the ECPose keypoint decoder from commit 87621f0. Affected file: `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
-  - Removed denoising and auxiliary outputs from the keypoint decoder. Affected file: `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
+  - Ported the ECPose matcher, losses, and denoising queries from commit 87621f0. Affected files: `src/lightly_train/_task_models/keypoint_detection_components/matcher.py`, `src/lightly_train/_task_models/keypoint_detection_components/criterion.py`, `src/lightly_train/_task_models/keypoint_detection_components/denoising.py`.
+  - Create the denoising queries outside of the decoder with batched operations. Affected files: `src/lightly_train/_task_models/keypoint_detection_components/denoising.py`, `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
   - Added the keypoint position embeddings without in-place operations. Affected file: `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
 
 **DINOv2**
