@@ -33,16 +33,16 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components.box_ops import (
     box_cxcywh_to_xyxy,
     box_iou,
     generalized_box_iou,
     sanitize_boxes_cxcywh_normalized,
 )
-from lightly_train._task_models.object_detection_components.dfine_utils import (
+from lightly_train._task_models.ltdetr_components.dfine_utils import (
     bbox2distance,
 )
-from lightly_train._task_models.object_detection_components.dist_utils import (
+from lightly_train._task_models.ltdetr_components.dist_utils import (
     is_dist_available_and_initialized,
 )
 

@@ -23,11 +23,11 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components.box_ops import (
     box_cxcywh_to_xyxy,
     box_xyxy_to_cxcywh,
 )
-from lightly_train._task_models.object_detection_components.utils import inverse_sigmoid
+from lightly_train._task_models.ltdetr_components.utils import inverse_sigmoid
 
 
 @dataclass

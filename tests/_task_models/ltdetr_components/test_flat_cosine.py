@@ -13,7 +13,7 @@ from torch import nn
 from torch.optim.optimizer import Optimizer
 from torch.optim.sgd import SGD
 
-from lightly_train._task_models.object_detection_components.flat_cosine import (
+from lightly_train._task_models.ltdetr_components.flat_cosine import (
     FlatCosineLRScheduler,
 )
 

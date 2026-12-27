@@ -40,17 +40,17 @@ from lightly_train._task_models.instance_segmentation_components.edgecrafter_dec
     ECSegTransformer,
 )
 from lightly_train._task_models.ltdetr_components.config import LTDETRConfig
-from lightly_train._task_models.ltdetr_instance_segmentation.config import (
-    LTDETR_SEG_MODEL_REGISTRY,
-)
-from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
-    ECViTBackboneWrapper,
-)
-from lightly_train._task_models.object_detection_components.denoising import (
+from lightly_train._task_models.ltdetr_components.denoising import (
     DenoisingQueries,
 )
-from lightly_train._task_models.object_detection_components.hybrid_encoder import (
+from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
+    ECViTBackboneWrapper,
+)
+from lightly_train._task_models.ltdetr_components.hybrid_encoder import (
     HybridEncoder,
+)
+from lightly_train._task_models.ltdetr_instance_segmentation.config import (
+    LTDETR_SEG_MODEL_REGISTRY,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.task_model_io import BaseModelOutput, ModelInputSpec

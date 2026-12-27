@@ -13,11 +13,11 @@ from typing import Any, Literal, Sequence
 from albumentations import BboxParams
 from pydantic import Field
 
+from lightly_train._task_models.ltdetr_components.ltdetr_schedule import (
+    resolve_ltdetr_step_schedule,
+)
 from lightly_train._task_models.ltdetr_instance_segmentation.schedule import (
     resolve_no_aug_steps,
-)
-from lightly_train._task_models.object_detection_components.ltdetr_schedule import (
-    resolve_ltdetr_step_schedule,
 )
 from lightly_train._transforms.albumentations_helpers import (
     ALBUMENTATIONS_GEQ_1_4_5,

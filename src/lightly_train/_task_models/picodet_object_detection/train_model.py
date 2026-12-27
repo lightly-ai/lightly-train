@@ -36,7 +36,7 @@ from lightly_train._pre_post_processing.object_detection import (
     targets_to_torchmetrics,
     yolo_to_xyxy,
 )
-from lightly_train._task_models.object_detection_components.ema import ModelEMA
+from lightly_train._task_models.ema import ModelEMA
 from lightly_train._task_models.picodet_object_detection.losses import (
     DistributionFocalLoss,
     GIoULoss,

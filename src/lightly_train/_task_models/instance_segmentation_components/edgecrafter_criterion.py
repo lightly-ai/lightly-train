@@ -34,7 +34,7 @@ from lightly_train._task_models.instance_segmentation_components.mask_ops import
     point_sample,
     sigmoid_ce_loss,
 )
-from lightly_train._task_models.object_detection_components.dfine_criterion import (
+from lightly_train._task_models.ltdetr_components.dfine_criterion import (
     DFINECriterion,
 )
 

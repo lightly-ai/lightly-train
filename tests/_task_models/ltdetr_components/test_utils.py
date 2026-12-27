@@ -11,7 +11,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lightly_train._task_models.object_detection_components.utils import (
+from lightly_train._task_models.ltdetr_components.utils import (
     bilinear_grid_sample,
     deformable_attention_core_func_v2,
 )

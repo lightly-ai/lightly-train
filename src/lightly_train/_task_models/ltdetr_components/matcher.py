@@ -24,7 +24,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
 
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components.box_ops import (
     box_cxcywh_to_xyxy,
     generalized_box_iou,
     sanitize_boxes_cxcywh_normalized,

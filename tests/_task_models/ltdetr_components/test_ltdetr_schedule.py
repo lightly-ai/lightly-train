@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from lightly_train._task_models.object_detection_components.ltdetr_schedule import (
+from lightly_train._task_models.ltdetr_components.ltdetr_schedule import (
     LTDETRStepSchedule,
     resolve_ltdetr_step_schedule,
 )

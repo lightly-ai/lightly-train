@@ -25,10 +25,10 @@ from albumentations import (
 from torch import Tensor
 
 from lightly_train._configs.validate import no_auto
-from lightly_train._task_models.object_detection_components.ltdetr_geometry import (
+from lightly_train._task_models.ltdetr_components.ltdetr_geometry import (
     ltdetr_image_size_divisor,
 )
-from lightly_train._task_models.object_detection_components.ltdetr_schedule import (
+from lightly_train._task_models.ltdetr_components.ltdetr_schedule import (
     resolve_ltdetr_step_schedule,
 )
 from lightly_train._transforms.channel_drop import ChannelDrop

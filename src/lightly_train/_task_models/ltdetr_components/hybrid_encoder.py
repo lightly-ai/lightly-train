@@ -33,7 +33,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from lightly_train import _torch_helpers
-from lightly_train._task_models.object_detection_components.utils import get_activation
+from lightly_train._task_models.ltdetr_components.utils import get_activation
 
 
 class ConvNormLayer(nn.Module):
