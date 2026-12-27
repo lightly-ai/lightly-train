@@ -138,7 +138,7 @@ class LTDETRObjectDetectionTransform(TaskTransform):
         class_labels = input["class_labels"]
 
         if self._transform_compose.should_apply_mosaic():
-            image, bboxes, class_labels, _ = self._transform_compose.mosaic(  # type: ignore[misc]
+            image, bboxes, class_labels, _, _ = self._transform_compose.mosaic(  # type: ignore[misc]
                 image, bboxes, class_labels
             )
 

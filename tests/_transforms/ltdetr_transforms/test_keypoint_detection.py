@@ -1,0 +1,304 @@
+#
+# Copyright (c) Lightly AG and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+#
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
+    LTDETRKeypointDetectionCopyBlendArgs,
+    LTDETRKeypointDetectionMixUpArgs,
+    LTDETRKeypointDetectionMosaicArgs,
+    LTDETRKeypointDetectionRandomFlipArgs,
+    LTDETRKeypointDetectionRandomZoomOutArgs,
+    LTDETRKeypointDetectionTrainTransform,
+    LTDETRKeypointDetectionTrainTransformArgs,
+    LTDETRKeypointDetectionValTransform,
+    LTDETRKeypointDetectionValTransformArgs,
+)
+from lightly_train._transforms.ltdetr_transforms.keypoint_detection import (
+    LTDETRKeypointDetectionCollateFunction,
+    LTDETRKeypointDetectionTransformInput,
+    LTDETRKeypointDetectionTransformOutput,
+)
+from lightly_train._transforms.transform import (
+    RandomIoUCropArgs,
+    RandomRotate90Args,
+    RandomRotationArgs,
+)
+from lightly_train.types import KeypointDetectionDatasetItem
+
+_COLORS = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
+
+
+def _train_args(**kwargs: Any) -> LTDETRKeypointDetectionTrainTransformArgs:
+    args: dict[str, Any] = dict(
+        photometric_distort=None,
+        random_zoom_out=None,
+        random_flip=None,
+        mosaic=None,
+        mixup=None,
+        copyblend=None,
+        normalize=None,
+        image_size=(160, 160),
+    )
+    args.update(kwargs)
+    transform_args = LTDETRKeypointDetectionTrainTransformArgs(**args)
+    transform_args.resolve_auto(model_init_args={})
+    return transform_args
+
+
+def _input(num_instances: int = 1) -> LTDETRKeypointDetectionTransformInput:
+    """Returns an image with a red, green, and blue dot at the three keypoints."""
+    height, width = 120, 200
+    points = np.array([[60, 40], [140, 40], [100, 80]])
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    for (x, y), color in zip(points, _COLORS):
+        image[y - 6 : y + 7, x - 6 : x + 7] = color
+    return {
+        "image": image,
+        "bboxes": np.array([[0.5, 0.5, 0.6, 0.6]] * num_instances).reshape(-1, 4),
+        "class_labels": np.arange(num_instances, dtype=np.int64),
+        "keypoints": np.array([points / [width, height]] * num_instances).reshape(
+            -1, 3, 2
+        ),
+        "keypoint_visibility": np.array([[2, 1, 2]] * num_instances).reshape(-1, 3),
+        "areas": np.full((num_instances,), 0.18),
+    }
+
+
+def _assert_keypoints_on_dots(
+    output: LTDETRKeypointDetectionTransformOutput, colors: list[tuple[int, int, int]]
+) -> None:
+    image = output["image"]
+    height, width = image.shape[:2]
+    for keypoints, visibility in zip(
+        output["keypoints"], output["keypoint_visibility"]
+    ):
+        for (x, y), vis, color in zip(keypoints, visibility, colors):
+            # Labeled keypoints can be slightly outside of the image.
+            if vis > 0 and 0 <= x < 1 and 0 <= y < 1:
+                pixel = image[int(y * height), int(x * width)]
+                np.testing.assert_allclose(pixel, np.array(color) / 255, atol=0.2)
+
+
+class TestLTDETRKeypointDetectionTransform:
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {},
+            {
+                "random_zoom_out": LTDETRKeypointDetectionRandomZoomOutArgs(
+                    prob=1.0, side_range=(1.5, 2.0), step_start=0, step_stop=None
+                )
+            },
+            {"random_rotate_90": RandomRotate90Args(prob=1.0)},
+            {"random_rotate": RandomRotationArgs(prob=1.0, degrees=30)},
+            {
+                "random_iou_crop": RandomIoUCropArgs(
+                    prob=1.0,
+                    min_scale=0.5,
+                    max_scale=1.0,
+                    min_aspect_ratio=0.5,
+                    max_aspect_ratio=2.0,
+                    sampler_options=None,
+                    crop_trials=40,
+                    iou_trials=1000,
+                )
+            },
+            {
+                "mosaic": LTDETRKeypointDetectionMosaicArgs(
+                    prob=1.0, step_start=0, step_stop=None
+                )
+            },
+            {
+                "mosaic": LTDETRKeypointDetectionMosaicArgs(
+                    prob=1.0,
+                    rotation_range=10.0,
+                    translation_range=(0.1, 0.1),
+                    scaling_range=(0.8, 1.2),
+                    step_start=0,
+                    step_stop=None,
+                )
+            },
+        ],
+    )
+    def test___call____keypoints_follow_image(self, kwargs: dict[str, Any]) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(**kwargs, image_size=(320, 320))
+        )
+        for _ in range(10):
+            output = transform(_input(num_instances=2))
+            num_instances = len(output["bboxes"])
+            assert output["image"].shape == (320, 320, 3)
+            assert output["class_labels"].shape == (num_instances,)
+            assert output["keypoints"].shape == (num_instances, 3, 2)
+            assert output["keypoint_visibility"].shape == (num_instances, 3)
+            np.testing.assert_allclose(
+                output["areas"],
+                0.5 * output["bboxes"][:, 2] * output["bboxes"][:, 3],
+            )
+            _assert_keypoints_on_dots(output, colors=_COLORS)
+
+    @pytest.mark.parametrize(
+        "horizontal_prob, vertical_prob, expected_order",
+        [(1.0, 0.0, [1, 0, 2]), (0.0, 1.0, [1, 0, 2]), (1.0, 1.0, [0, 1, 2])],
+    )
+    def test___call____flip(
+        self, horizontal_prob: float, vertical_prob: float, expected_order: list[int]
+    ) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(
+                random_flip=LTDETRKeypointDetectionRandomFlipArgs(
+                    horizontal_prob=horizontal_prob, vertical_prob=vertical_prob
+                ),
+                flip_idx=[1, 0, 2],
+            )
+        )
+        output = transform(_input())
+        _assert_keypoints_on_dots(output, colors=[_COLORS[i] for i in expected_order])
+        expected_visibility = [[2, 1, 2][i] for i in expected_order]
+        assert output["keypoint_visibility"].tolist() == [expected_visibility]
+
+    def test___call____no_instances(self) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(
+                mosaic=LTDETRKeypointDetectionMosaicArgs(
+                    prob=1.0, step_start=0, step_stop=None
+                )
+            )
+        )
+        output = transform(_input(num_instances=0))
+        assert output["bboxes"].shape == (0, 4)
+        assert output["keypoints"].shape == (0, 3, 2)
+
+    def test___call____val(self) -> None:
+        transform_args = LTDETRKeypointDetectionValTransformArgs(normalize=None)
+        transform_args.resolve_auto(model_init_args={"image_size": (64, 96)})
+        transform = LTDETRKeypointDetectionValTransform(transform_args)
+        transform_input = _input()
+        # Annotated outside of the image.
+        transform_input["keypoints"][0, 0] = [1.2, 0.5]
+        output = transform(transform_input)
+        assert output["image"].shape == (64, 96, 3)
+        assert output["keypoint_visibility"].tolist() == [[2, 1, 2]]
+        np.testing.assert_allclose(
+            output["keypoints"], transform_input["keypoints"], atol=1e-6
+        )
+        np.testing.assert_allclose(output["areas"], transform_input["areas"])
+
+
+class TestLTDETRKeypointDetectionTrainTransformArgs:
+    def test_resolve_step_schedule(self) -> None:
+        transform_args = LTDETRKeypointDetectionTrainTransformArgs()
+        transform_args.resolve_step_schedule(
+            total_steps=920, train_num_batches=10, gradient_accumulation_steps=1
+        )
+        assert transform_args.mosaic is not None
+        assert transform_args.mixup is not None
+        assert transform_args.copyblend is not None
+        assert transform_args.random_zoom_out is not None
+        assert transform_args.photometric_distort is not None
+        assert (transform_args.mosaic.step_start, transform_args.mosaic.step_stop) == (
+            40,
+            470,
+        )
+        for args in (
+            transform_args.mixup,
+            transform_args.copyblend,
+            transform_args.random_zoom_out,
+        ):
+            assert (args.step_start, args.step_stop) == (40, 900)
+        assert transform_args.photometric_distort.step_stop is None
+
+    @pytest.mark.parametrize("flip_idx, has_flip", [(None, False), ([1, 0, 2], True)])
+    def test_resolve_incompatible__flip_idx(
+        self, flip_idx: list[int] | None, has_flip: bool
+    ) -> None:
+        transform_args = LTDETRKeypointDetectionTrainTransformArgs(flip_idx=flip_idx)
+        transform_args.resolve_incompatible()
+        assert (transform_args.random_flip is not None) == has_flip
+
+
+def _item(num_instances: int = 1) -> KeypointDetectionDatasetItem:
+    transform_input = _input(num_instances=num_instances)
+    return {
+        "image_path": "image.png",
+        "image": (transform_input["image"] / 255).astype(np.float32),
+        "bboxes": transform_input["bboxes"],
+        "classes": transform_input["class_labels"],
+        "keypoints": transform_input["keypoints"],
+        "keypoint_visibility": transform_input["keypoint_visibility"],
+        "areas": transform_input["areas"],
+        "original_size": (200, 120),
+    }
+
+
+class TestLTDETRKeypointDetectionCollateFunction:
+    def test___call__(self) -> None:
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split="train", transform_args=_train_args()
+        )
+        batch = collate([_item(num_instances=2), _item(num_instances=0)])
+        assert batch["image"].shape == (2, 3, 120, 200)
+        assert [bboxes.shape for bboxes in batch["bboxes"]] == [(2, 4), (0, 4)]
+        assert [kpts.shape for kpts in batch["keypoints"]] == [(2, 3, 2), (0, 3, 2)]
+        assert batch["keypoints"][0].dtype == torch.float32
+        assert batch["classes"][0].tolist() == [0, 1]
+        torch.testing.assert_close(batch["areas"][0], torch.tensor([0.18, 0.18]))
+
+    @pytest.mark.parametrize("split, expected", [("train", 1), ("val", 2)])
+    def test___call____instances_without_labeled_keypoints(
+        self, split: Any, expected: int
+    ) -> None:
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split=split, transform_args=_train_args()
+        )
+        item = _item(num_instances=2)
+        item["keypoint_visibility"][0] = 0
+        batch = collate([item])
+        assert len(batch["bboxes"][0]) == expected
+        assert batch["classes"][0][-1] == 1
+
+    def test___call____mixup(self) -> None:
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split="train",
+            transform_args=_train_args(
+                mixup=LTDETRKeypointDetectionMixUpArgs(
+                    prob=1.0, step_start=0, step_stop=None
+                )
+            ),
+        )
+        batch = collate([_item(num_instances=1), _item(num_instances=2)])
+        assert [len(kpts) for kpts in batch["keypoints"]] == [3, 3]
+        assert [len(areas) for areas in batch["areas"]] == [3, 3]
+
+    def test___call____copyblend(self) -> None:
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split="train",
+            transform_args=_train_args(
+                copyblend=LTDETRKeypointDetectionCopyBlendArgs(
+                    step_start=0, step_stop=None
+                )
+            ),
+        )
+        item = _item()
+        # The blue keypoint is outside of the box.
+        item["bboxes"] = np.array([[0.5, 0.35, 0.6, 0.4]])
+        batch = collate([item, _item(num_instances=0)])
+        assert [len(kpts) for kpts in batch["keypoints"]] == [2, 1]
+        # The second image only contains the copied object.
+        assert batch["keypoint_visibility"][1].tolist() == [[2, 1, 0]]
+        image = batch["image"][1]
+        for (x, y), channel in zip(batch["keypoints"][1][0][:2], (0, 1)):
+            pixel = image[:, int(y * 120), int(x * 200)]
+            assert pixel.argmax() == channel
+            assert pixel[channel] > 0.4
