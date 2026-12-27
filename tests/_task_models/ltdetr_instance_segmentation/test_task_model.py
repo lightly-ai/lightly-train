@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import List, Literal, cast
 
@@ -494,6 +495,12 @@ def test_export_onnx__matches_predict(
 @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
 @pytest.mark.parametrize(
     "precision, dynamic_batch_size", [("fp32", False), ("fp16", True)]
+)
+# run=False because the crash kills the pytest process.
+@pytest.mark.xfail(
+    sys.platform.startswith("win"),
+    reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+    run=False,
 )
 def test_export_openvino(
     model: LTDETRInstanceSegmentation,
