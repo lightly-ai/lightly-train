@@ -446,7 +446,9 @@ class PicoDetObjectDetectionTrain(TrainModel):
             metrics=self.val_metrics,
             visualization=object_detection.ObjectDetectionTaskStepVisualization(
                 batch=batch,
-                results=results,
+                # Plain dicts: with DDP, Fabric rebuilds mappings as `type(x)(dict)` if
+                # lightning-utilities<0.15.
+                results=[dict(result) for result in results],
                 class_names=self.model.included_classes,
                 image_normalize=self.model.image_normalize,
                 score_threshold=self.viz_score_threshold,

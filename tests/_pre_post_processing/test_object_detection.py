@@ -180,6 +180,25 @@ class TestObjectDetectionPreprocessor:
             ObjectDetectionMetadata(orig_h=5, orig_w=5),
         ]
 
+    @pytest.mark.parametrize("batch_size", [1, 2])
+    def test_preprocess__stacked_tensor(self, batch_size: int) -> None:
+        preprocessor = ObjectDetectionPreprocessor(
+            image_size=(4, 4), image_normalize=None, expected_input_channels=3
+        )
+        images = torch.rand(batch_size, 3, 8, 6)
+
+        batch, metadata = preprocessor.preprocess(
+            images,  # type: ignore[arg-type]
+            device=torch.device("cpu"),
+            dtype=torch.float32,
+        )
+        expected_batch, expected_metadata = preprocessor.preprocess(
+            list(images), device=torch.device("cpu"), dtype=torch.float32
+        )
+
+        torch.testing.assert_close(batch, expected_batch)
+        assert metadata == expected_metadata
+
     def test_preprocess__concatenates_tiles_of_all_images(self) -> None:
         preprocessor = ObjectDetectionPreprocessor(
             image_size=(4, 6), image_normalize=None, expected_input_channels=3
