@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -1175,6 +1176,12 @@ def test_export_onnx__rejects_shape_overrides(tmp_path: Path) -> None:
         ("dinov3/vitt16-notpretrained-ltdetr", "fp16", True),
         ("ltdetrv2-s", "fp32", True),
     ],
+)
+# run=False because the crash kills the pytest process.
+@pytest.mark.xfail(
+    sys.platform.startswith("win"),
+    reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+    run=False,
 )
 def test_export_openvino(
     tmp_path: Path,
