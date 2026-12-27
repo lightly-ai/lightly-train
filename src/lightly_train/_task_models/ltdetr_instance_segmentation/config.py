@@ -17,18 +17,15 @@ from lightly_train._configs.model_registry import (
     ModelAlias,
     ModelRegistry,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import (
-    DetectorConfig,
+from lightly_train._task_models.ltdetr_components.config import (
     DFINETransformerConfig,
     ECViTBackboneWrapperConfig,
     LTDETRBaseConfig,
+    LTDETRConfig,
     LTDETRDFINETransformerConfig,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import (
-    LTDETRv2ConfigRegistry as LTDETRv2DetectorConfigRegistry,
-)
 
-LTDETR_SEG_MODEL_REGISTRY: ModelRegistry[DetectorConfig] = ModelRegistry()
+LTDETR_SEG_MODEL_REGISTRY: ModelRegistry[LTDETRConfig] = ModelRegistry()
 
 # COCO-pretrained ECViT LT-DETR instance-segmentation weights. The URLs are paths
 # relative to DOWNLOADABLE_MODEL_BASE_URL.
@@ -91,14 +88,34 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             ),
         ),
     )
-    class EdgeCrafterECViTTiny(LTDETRv2DetectorConfigRegistry.EdgeCrafterECViTTiny):
-        pass
+    class EdgeCrafterECViTTiny(LTDETRBaseConfig.ViTTiny):
+        version: Literal["v2"] = "v2"
+        backbone_name: str = "edgecrafter/ecvitt"
+        transformer: DFINETransformerConfig = Field(
+            default_factory=LTDETRDFINETransformerConfig.ViTTiny
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
         "_ltdetrv2-seg-s-notpretrained", include_in_model_list=False
     )
-    class EdgeCrafterECViTTinyNotPretrained(EdgeCrafterECViTTiny):
+    class EdgeCrafterECViTTinyNotPretrained(LTDETRBaseConfig.ViTTiny):
+        version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/_ecvitt-notpretrained"
+        transformer: DFINETransformerConfig = Field(
+            default_factory=LTDETRDFINETransformerConfig.ViTTiny
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
         "edgecrafter/ecvittplus-ltdetr-seg",
@@ -118,10 +135,18 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             ),
         ),
     )
-    class EdgeCrafterECViTTinyPlus(
-        LTDETRv2DetectorConfigRegistry.EdgeCrafterECViTTinyPlus
-    ):
-        pass
+    class EdgeCrafterECViTTinyPlus(LTDETRBaseConfig.ViTTinyPlus):
+        version: Literal["v2"] = "v2"
+        backbone_name: str = "edgecrafter/ecvittplus"
+        transformer: DFINETransformerConfig = Field(
+            default_factory=LTDETRDFINETransformerConfig.ViTTinyPlus
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
         "edgecrafter/ecvits-ltdetr-seg",
@@ -141,8 +166,18 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             ),
         ),
     )
-    class EdgeCrafterECViTSmall(LTDETRv2DetectorConfigRegistry.EdgeCrafterECViTSmall):
-        pass
+    class EdgeCrafterECViTSmall(LTDETRBaseConfig.ViTTinyPlus):
+        version: Literal["v2"] = "v2"
+        backbone_name: str = "edgecrafter/ecvits"
+        transformer: DFINETransformerConfig = Field(
+            default_factory=LTDETRDFINETransformerConfig.ViTTinyPlus
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
         "edgecrafter/ecvitsplus-ltdetr-seg",
@@ -162,7 +197,15 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
             ),
         ),
     )
-    class EdgeCrafterECViTSmallPlus(
-        LTDETRv2DetectorConfigRegistry.EdgeCrafterECViTSmallPlus
-    ):
-        pass
+    class EdgeCrafterECViTSmallPlus(LTDETRBaseConfig.ViTTinyPlus):
+        version: Literal["v2"] = "v2"
+        backbone_name: str = "edgecrafter/ecvitsplus"
+        transformer: DFINETransformerConfig = Field(
+            default_factory=LTDETRDFINETransformerConfig.ViTTinyPlus
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )

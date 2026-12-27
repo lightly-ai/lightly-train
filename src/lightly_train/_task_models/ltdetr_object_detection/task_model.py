@@ -46,13 +46,15 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPreprocessor,
     ObjectDetectionSAHIConfig,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import (
-    LTDETR_MODEL_REGISTRY,
-    DetectorConfig,
+from lightly_train._task_models.ltdetr_components.config import (
     DFINETransformerConfig,
+    LTDETRConfig,
     LTDETRDFINETransformerConfig,
     LTDETRRTDETRTransformerv2Config,
     RTDETRTransformerv2Config,
+)
+from lightly_train._task_models.ltdetr_object_detection.config import (
+    LTDETR_MODEL_REGISTRY,
 )
 from lightly_train._task_models.ltdetr_object_detection.dino_vit_wrapper import (
     DINOSTAs,
@@ -92,7 +94,7 @@ _TransformerConfigFactory = Callable[[], _TransformerConfig]
 
 
 def _resolve_transformer_config(
-    config: DetectorConfig, decoder_name: _LTDETRDecoderName | None
+    config: LTDETRConfig, decoder_name: _LTDETRDecoderName | None
 ) -> _TransformerConfig:
     """Make backwards-compatible transformer config resolution for LTDETR task models."""
     resolved_decoder_name = decoder_name or config.transformer.decoder_name
@@ -168,7 +170,7 @@ class LTDETRObjectDetection(
         # Store init_args for checkpointing.
         super().__init__(init_args=locals(), ignore_args={"load_weights"})
 
-        config: DetectorConfig = LTDETR_MODEL_REGISTRY.get(alias=model_name)()
+        config: LTDETRConfig = LTDETR_MODEL_REGISTRY.get(alias=model_name)()
         self._config = config
         transformer_config = _resolve_transformer_config(
             config=config, decoder_name=decoder_name

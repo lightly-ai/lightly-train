@@ -42,10 +42,10 @@ from lightly_train._task_models.instance_segmentation_components.edgecrafter_dec
 from lightly_train._task_models.instance_segmentation_components.edgecrafter_postprocessor import (
     ECSegPostProcessor,
 )
+from lightly_train._task_models.ltdetr_components.config import LTDETRConfig
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import DetectorConfig
 from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
 )
@@ -107,7 +107,7 @@ class LTDETRInstanceSegmentation(TaskModel):
         # Store init_args for checkpointing.
         super().__init__(init_args=locals(), ignore_args={"load_weights"})
 
-        config: DetectorConfig = LTDETR_SEG_MODEL_REGISTRY.get(alias=model_name)()
+        config: LTDETRConfig = LTDETR_SEG_MODEL_REGISTRY.get(alias=model_name)()
 
         package_name, short_backbone = package_helpers.parse_model_name(
             config.backbone_name

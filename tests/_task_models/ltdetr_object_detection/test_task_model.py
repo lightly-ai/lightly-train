@@ -34,10 +34,12 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionBatchOutput,
     ObjectDetectionMetadata,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import (
-    LTDETR_MODEL_REGISTRY,
+from lightly_train._task_models.ltdetr_components.config import (
     DFINETransformerConfig,
     RTDETRTransformerv2Config,
+)
+from lightly_train._task_models.ltdetr_object_detection.config import (
+    LTDETR_MODEL_REGISTRY,
 )
 from lightly_train._task_models.ltdetr_object_detection.dino_vit_wrapper import (
     DINOSTAs,
