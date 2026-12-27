@@ -526,7 +526,9 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
             metrics=self.val_metrics,
             visualization=instance_segmentation.InstanceSegmentationTaskStepVisualization(
                 batch=batch,
-                predictions=results,
+                # Plain dicts: with DDP, Fabric rebuilds mappings as `type(x)(dict)` if
+                # lightning-utilities<0.15.
+                predictions=[dict(result) for result in results],
                 class_names=self.model.included_classes,
                 image_normalize=self.model.image_normalize,
                 max_images=self.viz_max_images,

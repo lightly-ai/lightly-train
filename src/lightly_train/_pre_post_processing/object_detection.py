@@ -569,7 +569,8 @@ class ObjectDetectionPreprocessor(Module):
         Raises:
             ValueError: If ``images`` is empty.
         """
-        if not images:
+        # Not `if not images`: images can be a stacked (B, C, H, W) tensor.
+        if len(images) == 0:
             raise ValueError("images must contain at least one image.")
         prepared = [
             self.preprocess_image(

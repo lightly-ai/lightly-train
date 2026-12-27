@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 import pytest
 import torch
+from lightning_fabric import Fabric
 from lightning_utilities.core.imports import RequirementCache
 from pytest_mock import MockerFixture
 from torch import nn
@@ -67,6 +68,8 @@ from lightly_train._task_models.object_detection_components.flat_cosine import (
 from lightly_train._task_models.object_detection_components.rtdetrv2_decoder import (
     RTDETRTransformerv2,
 )
+from lightly_train._visualize import object_detection
+from lightly_train.types import ObjectDetectionBatch
 
 from ...helpers import assert_onnx_outputs_close
 
@@ -1665,3 +1668,25 @@ def test_get_train_model_args_cls__scopes_ltdetrv2_large_backbone_lr_factor(
     args_cls = LTDETRObjectDetectionTrain.get_train_model_args_cls(model_name)
     assert args_cls is expected_args_cls
     assert args_cls().backbone_lr_factor == expected_backbone_lr_factor
+
+
+def test_validation_step__visualization_results_are_dicts() -> None:
+    train_model = _create_train_model(LTDETRObjectDetectionTrainArgs())
+    train_model.eval()
+    fabric = Fabric(accelerator="cpu", devices=1)
+    batch: ObjectDetectionBatch = {
+        "image_path": ["a.jpg"],
+        "image": torch.rand(1, 3, *train_model.model.image_size),
+        "bboxes": [torch.tensor([[0.5, 0.5, 0.2, 0.2]])],
+        "classes": [torch.tensor([1])],
+        "original_size": [(640, 480)],
+    }
+
+    result = train_model.validation_step(fabric=fabric, batch=batch, step=0)
+
+    assert isinstance(
+        result.visualization, object_detection.ObjectDetectionTaskStepVisualization
+    )
+    assert result.visualization.results is not None
+    assert [type(r) for r in result.visualization.results] == [dict]
+    assert result.create_prediction_image() is not None
