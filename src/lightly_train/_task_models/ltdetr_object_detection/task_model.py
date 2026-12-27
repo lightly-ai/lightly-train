@@ -629,7 +629,8 @@ class LTDETRObjectDetection(
             dynamic_batch_size:
                 If True, the ONNX graph will have a dynamic batch dimension.
             opset_version:
-                ONNX opset version to target. If None, PyTorch's default opset is used.
+                ONNX opset version to target. Must be at least 18. If None, PyTorch's
+                default opset is used.
             simplify:
                 If True, run onnxslim to simplify and overwrite the exported model.
             verify:
@@ -645,7 +646,7 @@ class LTDETRObjectDetection(
 
         Raises:
             ValueError:
-                If ``shape_overrides`` is not None.
+                If ``shape_overrides`` is not None or ``opset_version`` is below 18.
         """
         if shape_overrides is not None:
             raise ValueError(

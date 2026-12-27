@@ -32,6 +32,10 @@ from lightly_train.types import PathLike
 
 logger = logging.getLogger(__name__)
 
+# The dynamo exporter implements its operators with opset 18 and cannot reliably target
+# older versions.
+MIN_ONNX_OPSET_VERSION = 18
+
 
 @dataclass(frozen=True)
 class ONNXExportPrecisionPolicy:
@@ -47,6 +51,7 @@ class ONNXExportMixin(DynamoExportMixin):
     def onnx_export_precision_policy(self) -> ONNXExportPrecisionPolicy:
         return ONNXExportPrecisionPolicy()
 
+    @torch.no_grad()
     def export_onnx(
         self,
         out: PathLike,
@@ -60,7 +65,10 @@ class ONNXExportMixin(DynamoExportMixin):
         format_args: dict[str, Any] | None = None,
         shape_overrides: dict[str, tuple[int | None, ...]] | None = None,
     ) -> None:
-        """Export the model to ONNX from its ``ModelInputSpec``."""
+        """Export the model to ONNX from its ``ModelInputSpec``.
+
+        ``opset_version`` must be at least 18. If None, PyTorch's default opset is used.
+        """
         _warnings.filter_export_warnings()
         _logging.set_up_console_logging()
         if precision not in ("fp32", "fp16"):
@@ -69,6 +77,11 @@ class ONNXExportMixin(DynamoExportMixin):
             )
         if precision == "fp16" and not simplify:
             raise ValueError("fp16 precision requires simplify=True.")
+        if opset_version is not None and opset_version < MIN_ONNX_OPSET_VERSION:
+            raise ValueError(
+                f"Unsupported opset_version {opset_version}. ONNX export for this model "
+                f"requires opset_version>={MIN_ONNX_OPSET_VERSION}."
+            )
 
         check_onnx_dynamo_requirements()
         # torch.export cannot trace all operators on MPS.
@@ -98,8 +111,7 @@ class ONNXExportMixin(DynamoExportMixin):
         dynamic_shapes = exporter.model_input_spec.dynamic_shapes(
             dynamic_batch_size=dynamic_batch_size
         )
-        with torch.no_grad():
-            example_output = module(**example_inputs)
+        example_output = module(**example_inputs)
         output_names = [field.name for field in fields(example_output)]
 
         logger.info(f"Exporting ONNX model to '{out}'")

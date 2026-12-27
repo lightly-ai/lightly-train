@@ -162,6 +162,9 @@ def assert_query_outputs_close(
     Outputs are summed over the queries because their order can differ. Positive and
     negative values are summed separately, otherwise they can cancel out and a relative
     tolerance is meaningless.
+
+    For ``logits``, the sorted sigmoid scores of every class are also compared. The sums
+    are dominated by background queries and don't show missing detections.
     """
     for output_name, output_torch in torch_outputs.items():
         output_torch = output_torch.float()
@@ -174,6 +177,19 @@ def assert_query_outputs_close(
                 (sign * output_torch).relu().sum(dim=1) / scale,
                 msg=lambda message: (
                     f'Export validation failed for output "{output_name}": {message}'
+                ),
+                equal_nan=True,
+                check_device=False,
+                check_layout=False,
+                atol=1e-1,
+                rtol=0.0,
+            )
+        if output_name == "logits":
+            torch.testing.assert_close(
+                output_exported.sigmoid().sort(dim=1, descending=True).values,
+                output_torch.sigmoid().sort(dim=1, descending=True).values,
+                msg=lambda message: (
+                    f"Export validation failed for the scores: {message}"
                 ),
                 equal_nan=True,
                 check_device=False,

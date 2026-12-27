@@ -35,6 +35,11 @@ class _Output(BaseModelOutput):
     scores: Tensor
 
 
+@dataclass
+class _LogitsOutput(BaseModelOutput):
+    logits: Tensor
+
+
 class _Model(TaskModel, ONNXExportMixin):
     def __init__(self) -> None:
         super().__init__(init_args=locals())
@@ -97,6 +102,34 @@ def test_onnx_export_mixin__rejects_invalid_precision(tmp_path) -> None:  # type
         )
 
     assert not model.deployed
+
+
+@pytest.mark.parametrize("opset_version", [16, 17])
+def test_onnx_export_mixin__rejects_unsupported_opset(
+    tmp_path: Path, opset_version: int
+) -> None:
+    model = _Model()
+
+    with pytest.raises(ValueError, match=r"requires opset_version>=18"):
+        model.export_onnx(tmp_path / "model.onnx", opset_version=opset_version)
+
+    assert not model.deployed
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+def test_onnx_export_mixin__disables_grad(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    verify = mocker.spy(_Model, "verify_export_outputs")
+
+    _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=True)
+
+    assert not verify.call_args.kwargs["torch_outputs"].scores.requires_grad
 
 
 @pytest.mark.requires(
@@ -177,4 +210,31 @@ def test_assert_query_outputs_close__raises(exported: list[float]) -> None:
         assert_query_outputs_close(
             torch_outputs=_Output(scores=torch.tensor([[10.0, -10.0, 0.01]])),
             exported_outputs=_Output(scores=torch.tensor([exported])),
+        )
+
+
+def test_assert_query_outputs_close__logits_ignore_query_order() -> None:
+    logits = torch.full((1, 300, 2), -6.0)
+    logits[0, 0, 0] = 3.0
+
+    assert_query_outputs_close(
+        torch_outputs=_LogitsOutput(logits=logits),
+        exported_outputs=_LogitsOutput(logits=logits.flip(1)),
+    )
+
+
+@pytest.mark.parametrize("exported_class", [None, 1])
+def test_assert_query_outputs_close__raises_for_lost_detection(
+    exported_class: int | None,
+) -> None:
+    logits = torch.full((1, 300, 2), -6.0)
+    exported = logits.clone()
+    logits[0, 0, 0] = 3.0
+    if exported_class is not None:
+        exported[0, 0, exported_class] = 3.0
+
+    with pytest.raises(AssertionError, match="failed for the scores"):
+        assert_query_outputs_close(
+            torch_outputs=_LogitsOutput(logits=logits),
+            exported_outputs=_LogitsOutput(logits=exported),
         )
