@@ -25,8 +25,7 @@ Modified from DETRPose (https://github.com/SebastianJanampa/DETRPose)
 # - Share the loss computation between all prediction heads.
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any, Tuple
+from typing import Any, Sequence, Tuple
 
 import torch
 import torch.nn.functional as F
