@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import torch
 from lightning_fabric import Fabric
 
@@ -18,6 +19,7 @@ from lightly_train._data.instance_segmentation_dataset import (
 from lightly_train._metrics.instance_segmentation.task_metric import (
     InstanceSegmentationTaskMetricArgs,
 )
+from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
 from lightly_train._task_models.ltdetr_instance_segmentation.train_model import (
     LTDETRInstanceSegmentationTrain,
     LTDETRInstanceSegmentationTrainArgs,
@@ -31,6 +33,7 @@ from lightly_train.types import InstanceSegmentationBatch
 
 
 class TestLTDETRInstanceSegmentationTrain:
+    @pytest.mark.requires(TORCHMETRICS_GEQ_1_5)
     def test_validation_step__visualization_predictions_are_dicts(self) -> None:
         train_model = _create_train_model()
         train_model.eval()
