@@ -1,0 +1,95 @@
+#
+# Copyright (c) Lightly AG and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+#
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+import numpy as np
+from numpy.typing import NDArray
+
+from lightly_train.types import (
+    NDArrayAreas,
+    NDArrayKeypoints,
+    NDArrayKeypointVisibility,
+)
+
+# A horizontal flip moves keypoints by up to one pixel over the image border.
+_BORDER_TOLERANCE = 0.01
+
+
+@dataclass(frozen=True)
+class KeypointLabels:
+    """Keypoint labels of the instances in an image, aligned with the boxes.
+
+    Attributes:
+        keypoints: Normalized (x, y) with shape (n_instances, n_keypoints, 2).
+        visibility: Flags with shape (n_instances, n_keypoints).
+        area_ratios: Instance area divided by box area with shape (n_instances,).
+    """
+
+    keypoints: NDArrayKeypoints
+    visibility: NDArrayKeypointVisibility
+    area_ratios: NDArrayAreas
+
+    def __post_init__(self) -> None:
+        assert self.keypoints.shape == (*self.visibility.shape, 2)
+        assert self.area_ratios.shape == self.visibility.shape[:1]
+
+    def __len__(self) -> int:
+        return len(self.keypoints)
+
+    @staticmethod
+    def concatenate(labels: Sequence[KeypointLabels]) -> KeypointLabels:
+        return KeypointLabels(
+            keypoints=np.concatenate([label.keypoints for label in labels]),
+            visibility=np.concatenate([label.visibility for label in labels]),
+            area_ratios=np.concatenate([label.area_ratios for label in labels]),
+        )
+
+    def select(self, indices: NDArray[np.int64] | NDArray[np.bool_]) -> KeypointLabels:
+        """Returns the instances at the given indices or boolean mask."""
+        return KeypointLabels(
+            keypoints=self.keypoints[indices],
+            visibility=self.visibility[indices],
+            area_ratios=self.area_ratios[indices],
+        )
+
+    def is_labeled(self) -> NDArray[np.bool_]:
+        """Returns a mask of the instances with at least one labeled keypoint."""
+        is_labeled: NDArray[np.bool_] = np.any(self.visibility > 0, axis=1)
+        return is_labeled
+
+    def move(self, keypoints: NDArrayKeypoints) -> KeypointLabels:
+        """Returns labels with new keypoint positions.
+
+        Keypoints that leave the image become unlabeled. Keypoints that were annotated
+        outside of the image stay labeled.
+        """
+        left_image = _is_inside(self.keypoints) & ~_is_inside(keypoints)
+        return replace(self, keypoints=keypoints)._unlabel(left_image)
+
+    def unlabel_outside(self) -> KeypointLabels:
+        """Returns labels where all keypoints outside of the image are unlabeled."""
+        return self._unlabel(~_is_inside(self.keypoints))
+
+    def _unlabel(self, mask: NDArray[np.bool_]) -> KeypointLabels:
+        visibility = np.where(mask, 0, self.visibility)
+        return replace(
+            self,
+            keypoints=np.where(visibility[..., None] > 0, self.keypoints, 0.0),
+            visibility=visibility,
+        )
+
+
+def _is_inside(keypoints: NDArrayKeypoints) -> NDArray[np.bool_]:
+    is_inside: NDArray[np.bool_] = np.all(
+        (keypoints >= -_BORDER_TOLERANCE) & (keypoints <= 1.0 + _BORDER_TOLERANCE),
+        axis=-1,
+    )
+    return is_inside

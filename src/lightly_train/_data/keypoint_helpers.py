@@ -12,6 +12,10 @@ from collections.abc import Iterable
 from enum import IntEnum
 from typing import Any
 
+# Average ratio for persons in COCO. Used by the common OKS implementations for datasets
+# without areas.
+_AREA_TO_BBOX_AREA_RATIO = 0.53
+
 
 class Visibility(IntEnum):
     """Keypoint visibility flag, shared by COCO and YOLO pose."""
@@ -196,3 +200,13 @@ def resolve_bbox(
     if bbox is not None and bbox[2] > 0 and bbox[3] > 0:
         return bbox
     return bbox_from_keypoints(keypoints_xy=keypoints_xy, visibility=visibility)
+
+
+def resolve_area(area: float | None, bbox: list[float]) -> float:
+    """Returns the area if it is positive, else an estimate based on the bbox.
+
+    Bbox is (x_center, y_center, width, height).
+    """
+    if area is not None and area > 0:
+        return area
+    return bbox[2] * bbox[3] * _AREA_TO_BBOX_AREA_RATIO
