@@ -10,13 +10,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from lightly_train._task_models.object_detection_components.denoising import (
+from lightly_train._task_models.ltdetr_components.denoising import (
     get_contrastive_denoising_queries,
 )
-from lightly_train._task_models.object_detection_components.dfine_decoder import (
+from lightly_train._task_models.ltdetr_components.dfine_decoder import (
     DFINETransformer,
 )
-from lightly_train._task_models.object_detection_components.rtdetrv2_decoder import (
+from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
     RTDETRTransformerv2,
 )
 

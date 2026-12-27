@@ -40,11 +40,24 @@ from lightly_train._pre_post_processing.instance_segmentation import (
     InstanceSegmentationPrediction,
     decode_instance_segmentation_output,
 )
+from lightly_train._task_models.ema import ModelEMA
 from lightly_train._task_models.instance_segmentation_components.edgecrafter_criterion import (
     EdgeCrafterInstanceSegmentationCriterion,
 )
 from lightly_train._task_models.instance_segmentation_components.matcher import (
     MaskAwareHungarianMatcher,
+)
+from lightly_train._task_models.ltdetr_components.denoising import (
+    get_contrastive_denoising_queries,
+)
+from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
+    ECViTBackboneWrapper,
+)
+from lightly_train._task_models.ltdetr_components.flat_cosine import (
+    FlatCosineLRScheduler,
+)
+from lightly_train._task_models.ltdetr_components.ltdetr_schedule import (
+    resolve_ltdetr_step_schedule,
 )
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
@@ -60,19 +73,6 @@ from lightly_train._task_models.ltdetr_instance_segmentation.transforms import (
     LTDETRInstanceSegmentationTrainTransformArgs,
     LTDETRInstanceSegmentationValTransform,
     LTDETRInstanceSegmentationValTransformArgs,
-)
-from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
-    ECViTBackboneWrapper,
-)
-from lightly_train._task_models.object_detection_components.denoising import (
-    get_contrastive_denoising_queries,
-)
-from lightly_train._task_models.object_detection_components.ema import ModelEMA
-from lightly_train._task_models.object_detection_components.flat_cosine import (
-    FlatCosineLRScheduler,
-)
-from lightly_train._task_models.object_detection_components.ltdetr_schedule import (
-    resolve_ltdetr_step_schedule,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.train_model import (

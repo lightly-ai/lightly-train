@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import torch
 
-from lightly_train._task_models.object_detection_components.hybrid_encoder import (
+from lightly_train._task_models.ltdetr_components.hybrid_encoder import (
     HybridEncoder,
 )
 

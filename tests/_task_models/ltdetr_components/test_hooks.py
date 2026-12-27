@@ -11,11 +11,11 @@ import pytest
 import torch
 from torch.nn import Linear, Module, Sequential
 
-from lightly_train._task_models.object_detection_components import hooks
-from lightly_train._task_models.object_detection_components.dfine_decoder import (
+from lightly_train._task_models.ltdetr_components import hooks
+from lightly_train._task_models.ltdetr_components.dfine_decoder import (
     DFINETransformer,
 )
-from lightly_train._task_models.object_detection_components.rtdetrv2_decoder import (
+from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
     RTDETRTransformerv2,
 )
 

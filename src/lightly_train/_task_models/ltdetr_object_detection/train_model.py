@@ -41,14 +41,36 @@ from lightly_train._pre_post_processing.object_detection import (
     decode_object_detection_output,
     targets_to_torchmetrics,
 )
-from lightly_train._task_models.ltdetr_object_detection.config import (
-    LTDETR_MODEL_REGISTRY,
+from lightly_train._task_models.ema import ModelEMA
+from lightly_train._task_models.ltdetr_components.denoising import (
+    get_contrastive_denoising_queries,
 )
-from lightly_train._task_models.ltdetr_object_detection.dino_vit_wrapper import (
+from lightly_train._task_models.ltdetr_components.dfine_criterion import (
+    DFINECriterion,
+)
+from lightly_train._task_models.ltdetr_components.dfine_decoder import (
+    DFINETransformer,
+)
+from lightly_train._task_models.ltdetr_components.dino_vit_wrapper import (
     DINOSTAs,
 )
-from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
+from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
     ECViTBackboneWrapper,
+)
+from lightly_train._task_models.ltdetr_components.flat_cosine import (
+    FlatCosineLRScheduler,
+)
+from lightly_train._task_models.ltdetr_components.ltdetr_schedule import (
+    resolve_ltdetr_step_schedule,
+)
+from lightly_train._task_models.ltdetr_components.matcher import (
+    HungarianMatcher,
+)
+from lightly_train._task_models.ltdetr_components.rtdetrv2_criterion import (
+    RTDETRCriterionv2,
+)
+from lightly_train._task_models.ltdetr_object_detection.config import (
+    LTDETR_MODEL_REGISTRY,
 )
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETRObjectDetection,
@@ -62,28 +84,6 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionValTransform,
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransform,
-)
-from lightly_train._task_models.object_detection_components.denoising import (
-    get_contrastive_denoising_queries,
-)
-from lightly_train._task_models.object_detection_components.dfine_criterion import (
-    DFINECriterion,
-)
-from lightly_train._task_models.object_detection_components.dfine_decoder import (
-    DFINETransformer,
-)
-from lightly_train._task_models.object_detection_components.ema import ModelEMA
-from lightly_train._task_models.object_detection_components.flat_cosine import (
-    FlatCosineLRScheduler,
-)
-from lightly_train._task_models.object_detection_components.ltdetr_schedule import (
-    resolve_ltdetr_step_schedule,
-)
-from lightly_train._task_models.object_detection_components.matcher import (
-    HungarianMatcher,
-)
-from lightly_train._task_models.object_detection_components.rtdetrv2_criterion import (
-    RTDETRCriterionv2,
 )
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.train_model import (

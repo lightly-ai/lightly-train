@@ -60,7 +60,7 @@ from lightly_train._models.model_wrapper import (
     MultiScaleFeatureCNN,
     SupportsActivationCheckpointing,
 )
-from lightly_train._task_models.object_detection_components.hybrid_encoder import (
+from lightly_train._task_models.ltdetr_components.hybrid_encoder import (
     ConvNormLayer,
 )
 from lightly_train.types import PathLike

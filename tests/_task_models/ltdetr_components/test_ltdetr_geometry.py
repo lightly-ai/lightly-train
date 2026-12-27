@@ -7,7 +7,7 @@
 #
 from __future__ import annotations
 
-from lightly_train._task_models.object_detection_components.ltdetr_geometry import (
+from lightly_train._task_models.ltdetr_components.ltdetr_geometry import (
     ltdetr_image_size_divisor,
 )
 

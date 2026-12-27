@@ -26,14 +26,14 @@ from lightly_train._task_models.dinov3_eomt_semantic_segmentation.task_model imp
     DINOv3EoMTSemanticSegmentation,
 )
 from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
+from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
+    RTDETRTransformerv2,
+)
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETRObjectDetection,
-)
-from lightly_train._task_models.object_detection_components.rtdetrv2_decoder import (
-    RTDETRTransformerv2,
 )
 from lightly_train._task_models.picodet_object_detection.config import (
     PICODET_OBJECT_DETECTION_MODEL_REGISTRY,

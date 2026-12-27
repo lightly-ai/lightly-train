@@ -105,7 +105,21 @@ add-header:
 		-x src/lightly_train/_models/dinov3/dinov3_src \
 		-x src/lightly_train/_models/ecvit/ecvit.py \
 		-x src/lightly_train/_debug/huggingface_debug_utils.py \
-		-x src/lightly_train/_task_models/object_detection_components \
+		-x src/lightly_train/_task_models/ema.py \
+		-x src/lightly_train/_task_models/ltdetr_components/box_ops.py \
+		-x src/lightly_train/_task_models/ltdetr_components/denoising.py \
+		-x src/lightly_train/_task_models/ltdetr_components/dfine_criterion.py \
+		-x src/lightly_train/_task_models/ltdetr_components/dfine_decoder.py \
+		-x src/lightly_train/_task_models/ltdetr_components/dfine_utils.py \
+		-x src/lightly_train/_task_models/ltdetr_components/dist_utils.py \
+		-x src/lightly_train/_task_models/ltdetr_components/flat_cosine.py \
+		-x src/lightly_train/_task_models/ltdetr_components/hooks.py \
+		-x src/lightly_train/_task_models/ltdetr_components/hybrid_encoder.py \
+		-x src/lightly_train/_task_models/ltdetr_components/matcher.py \
+		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
+		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		-x src/lightly_train/_task_models/ltdetr_components/utils.py \
+		-x src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-x src/lightly_train/_task_models/picodet_object_detection/csp_pan.py \
 		-x src/lightly_train/_task_models/picodet_object_detection/esnet.py \
 		-x src/lightly_train/_task_models/picodet_object_detection/losses.py \
@@ -134,25 +148,24 @@ add-header:
 
 	# Apply the Apache 2.0 license header to RT-DETR derived files
 	uv run --frozen licenseheaders -t dev_tools/rtdetr_licenseheader.tmpl \
-		-d src/lightly_train/_task_models/object_detection_components/ \
-		-x src/lightly_train/_task_models/object_detection_components/dfine_decoder.py \
-		   src/lightly_train/_task_models/object_detection_components/dfine_utils.py \
-		   src/lightly_train/_task_models/object_detection_components/dfine_criterion.py \
-		   src/lightly_train/_task_models/object_detection_components/ltdetr_schedule.py \
-		   src/lightly_train/_task_models/object_detection_components/ltdetr_geometry.py \
-		-E py
-
-	# Apply Lightly's header LT-DETR files
-	uv run --frozen licenseheaders -t dev_tools/licenseheader.tmpl \
-		-f src/lightly_train/_task_models/object_detection_components/ltdetr_schedule.py \
-		src/lightly_train/_task_models/object_detection_components/ltdetr_geometry.py \
+		-f src/lightly_train/_task_models/ema.py \
+		src/lightly_train/_task_models/ltdetr_components/box_ops.py \
+		src/lightly_train/_task_models/ltdetr_components/denoising.py \
+		src/lightly_train/_task_models/ltdetr_components/dist_utils.py \
+		src/lightly_train/_task_models/ltdetr_components/hooks.py \
+		src/lightly_train/_task_models/ltdetr_components/hybrid_encoder.py \
+		src/lightly_train/_task_models/ltdetr_components/matcher.py \
+		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
+		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		src/lightly_train/_task_models/ltdetr_components/utils.py \
+		src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-E py
 
 	# Apply the Apache 2.0 license header to D-FINE derived files
 	uv run --frozen licenseheaders -t dev_tools/dfine_licenseheader.tmpl \
-		-f src/lightly_train/_task_models/object_detection_components/dfine_decoder.py \
-		src/lightly_train/_task_models/object_detection_components/dfine_utils.py \
-		src/lightly_train/_task_models/object_detection_components/dfine_criterion.py \
+		-f src/lightly_train/_task_models/ltdetr_components/dfine_decoder.py \
+		src/lightly_train/_task_models/ltdetr_components/dfine_utils.py \
+		src/lightly_train/_task_models/ltdetr_components/dfine_criterion.py \
 		-E py
 
 	# Apply the PicoDet license header to PicoDet-derived files
@@ -165,8 +178,8 @@ add-header:
 
 	# Apply the Apache 2.0 license header to DEIMv2 derived files
 	uv run --frozen licenseheaders -t dev_tools/deimv2_licenseheader.tmpl \
-		-f src/lightly_train/_task_models/ltdetr_object_detection/dino_vit_wrapper.py \
-		src/lightly_train/_task_models/object_detection_components/flat_cosine.py \
+		-f src/lightly_train/_task_models/ltdetr_components/dino_vit_wrapper.py \
+		src/lightly_train/_task_models/ltdetr_components/flat_cosine.py \
 		-E py
 
 	# Apply the Apache 2.0 license header to EdgeCrafter derived files

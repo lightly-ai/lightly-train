@@ -12,7 +12,7 @@ from typing import Any, Literal, Sequence
 from albumentations import BboxParams
 from pydantic import Field
 
-from lightly_train._task_models.object_detection_components.ltdetr_geometry import (
+from lightly_train._task_models.ltdetr_components.ltdetr_geometry import (
     ltdetr_image_size_divisor,
 )
 from lightly_train._transforms.albumentations_helpers import (

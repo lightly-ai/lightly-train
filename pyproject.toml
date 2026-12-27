@@ -220,7 +220,23 @@ ignore_missing_imports = true
 module = [
     "lightly_train._models.dinov2_vit.dinov2_vit_src.*",
     "lightly_train._models.dinov3.dinov3_src.*",
-    "lightly_train._task_models.object_detection_components.*"
+    "lightly_train._task_models.ema",
+    "lightly_train._task_models.ltdetr_components.box_ops",
+    "lightly_train._task_models.ltdetr_components.denoising",
+    "lightly_train._task_models.ltdetr_components.dfine_criterion",
+    "lightly_train._task_models.ltdetr_components.dfine_decoder",
+    "lightly_train._task_models.ltdetr_components.dfine_utils",
+    "lightly_train._task_models.ltdetr_components.dist_utils",
+    "lightly_train._task_models.ltdetr_components.flat_cosine",
+    "lightly_train._task_models.ltdetr_components.hooks",
+    "lightly_train._task_models.ltdetr_components.hybrid_encoder",
+    "lightly_train._task_models.ltdetr_components.ltdetr_geometry",
+    "lightly_train._task_models.ltdetr_components.ltdetr_schedule",
+    "lightly_train._task_models.ltdetr_components.matcher",
+    "lightly_train._task_models.ltdetr_components.rtdetrv2_criterion",
+    "lightly_train._task_models.ltdetr_components.rtdetrv2_decoder",
+    "lightly_train._task_models.ltdetr_components.utils",
+    "lightly_train._task_models.ltdetr_components.warmup",
 ]
 ignore_errors = true
 

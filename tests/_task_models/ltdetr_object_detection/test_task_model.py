@@ -39,11 +39,17 @@ from lightly_train._task_models.ltdetr_components.config import (
     DFINETransformerConfig,
     RTDETRTransformerv2Config,
 )
+from lightly_train._task_models.ltdetr_components.dino_vit_wrapper import (
+    DINOSTAs,
+)
+from lightly_train._task_models.ltdetr_components.flat_cosine import (
+    FlatCosineLRScheduler,
+)
+from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
+    RTDETRTransformerv2,
+)
 from lightly_train._task_models.ltdetr_object_detection.config import (
     LTDETR_MODEL_REGISTRY,
-)
-from lightly_train._task_models.ltdetr_object_detection.dino_vit_wrapper import (
-    DINOSTAs,
 )
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETR_DEFAULT_IMAGE_NORMALIZE,
@@ -61,12 +67,6 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionTrainTransformArgs,
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransform,
-)
-from lightly_train._task_models.object_detection_components.flat_cosine import (
-    FlatCosineLRScheduler,
-)
-from lightly_train._task_models.object_detection_components.rtdetrv2_decoder import (
-    RTDETRTransformerv2,
 )
 from lightly_train._visualize import object_detection
 from lightly_train.types import ObjectDetectionBatch
@@ -1382,7 +1382,7 @@ def test_create_train_model__ecvit(
     model_name: str,
     dummy_yolo_detection_data_args: YOLOObjectDetectionDataArgs,
 ) -> None:
-    from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
+    from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
         ECViTBackboneWrapper,
     )
 
@@ -1566,7 +1566,7 @@ def test_get_optimizer__ecvit_splits_pretrained_backbone_from_projector(
     # at the full detector LR. Otherwise the connector never converges
     # during fine-tuning.
     from lightly_train._models.ecvit.ecvit import ECViTModelWrapper
-    from lightly_train._task_models.ltdetr_object_detection.ecvit_vit_wrapper import (
+    from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
         ECViTBackboneWrapper,
     )
 

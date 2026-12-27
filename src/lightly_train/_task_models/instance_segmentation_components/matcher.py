@@ -30,12 +30,12 @@ from lightly_train._task_models.instance_segmentation_components.mask_ops import
     point_sample,
     sigmoid_ce_cost,
 )
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components.box_ops import (
     box_cxcywh_to_xyxy,
     generalized_box_iou,
     sanitize_boxes_cxcywh_normalized,
 )
-from lightly_train._task_models.object_detection_components.matcher import (
+from lightly_train._task_models.ltdetr_components.matcher import (
     HungarianMatcher,
 )
 

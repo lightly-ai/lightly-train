@@ -30,10 +30,10 @@ from torch import Tensor
 from lightly_train._task_models.instance_segmentation_components.edgecrafter_head import (
     EdgeCrafterInstanceSegmentationHead,
 )
-from lightly_train._task_models.object_detection_components.denoising import (
+from lightly_train._task_models.ltdetr_components.denoising import (
     DenoisingQueries,
 )
-from lightly_train._task_models.object_detection_components.dfine_decoder import (
+from lightly_train._task_models.ltdetr_components.dfine_decoder import (
     DFINETransformer,
 )
 

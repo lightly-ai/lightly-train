@@ -20,7 +20,7 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components.box_ops import (
     box_xyxy_to_cxcywh,
 )
 

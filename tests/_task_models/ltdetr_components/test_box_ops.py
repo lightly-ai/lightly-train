@@ -13,8 +13,8 @@ import torch
 from _pytest.logging import LogCaptureFixture
 from _pytest.monkeypatch import MonkeyPatch
 
-from lightly_train._task_models.object_detection_components import box_ops
-from lightly_train._task_models.object_detection_components.box_ops import (
+from lightly_train._task_models.ltdetr_components import box_ops
+from lightly_train._task_models.ltdetr_components.box_ops import (
     sanitize_boxes_cxcywh_normalized,
 )
 
