@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -393,6 +394,12 @@ def test_export_onnx__rejects_shape_overrides(tmp_path: Path) -> None:
         ("picodet/s-416", "fp32", False),
         ("picodet/s-416", "fp16", True),
     ],
+)
+# run=False because the crash kills the pytest process.
+@pytest.mark.xfail(
+    sys.platform.startswith("win"),
+    reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+    run=False,
 )
 def test_export_openvino(
     tmp_path: Path,

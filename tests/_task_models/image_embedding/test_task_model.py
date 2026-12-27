@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -151,6 +152,12 @@ class TestImageEmbedding:
     @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
     @pytest.mark.parametrize("model_name", _EXPORT_MODELS)
     @pytest.mark.parametrize("precision", ["fp32", "fp16"])
+    # run=False because the crash kills the pytest process.
+    @pytest.mark.xfail(
+        sys.platform.startswith("win"),
+        reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+        run=False,
+    )
     def test_export_openvino(
         self, model_name: str, precision: Literal["fp32", "fp16"], tmp_path: Path
     ) -> None:

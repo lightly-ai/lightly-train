@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -858,7 +859,16 @@ class TestBenchmarkObjectDetectionE2E:
         "precision, export_args",
         [
             ("32-true", None),
-            ("16-true", None),
+            pytest.param(
+                "16-true",
+                None,
+                # run=False because the crash kills the pytest process.
+                marks=pytest.mark.xfail(
+                    sys.platform.startswith("win"),
+                    reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+                    run=False,
+                ),
+            ),
             ("32-true", {"dynamic_batch_size": False}),
         ],
     )
