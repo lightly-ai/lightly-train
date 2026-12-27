@@ -22,7 +22,7 @@ from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
 
 class HybridEncoderConfig(PydanticConfig):
     in_channels: list[int]
-    feat_strides: list[int] | Literal["auto"] = "auto"
+    feat_strides: list[int] | Literal["auto"]
     hidden_dim: int
     use_encoder_idx: list[int]
     num_encoder_layers: int
@@ -107,6 +107,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTTest(HybridEncoderConfig):
         in_channels: list[int] = [8, 8, 8]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 8
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -121,6 +122,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTTiny(HybridEncoderConfig):
         in_channels: list[int] = [192, 192, 192]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 192
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -135,6 +137,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTTinyPlus(HybridEncoderConfig):
         in_channels: list[int] = [256, 256, 256]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 256
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -149,6 +152,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTSmall(HybridEncoderConfig):
         in_channels: list[int] = [224, 224, 224]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 224
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -186,6 +190,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTBase(HybridEncoderConfig):
         in_channels: list[int] = [768, 768, 768]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 768
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -200,6 +205,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTLarge(HybridEncoderConfig):
         in_channels: list[int] = [1024, 1024, 1024]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1024
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -214,6 +220,7 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 
     class ViTGiant(HybridEncoderConfig):
         in_channels: list[int] = [1536, 1536, 1536]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1536
         use_encoder_idx: list[int] = [2]
         num_encoder_layers: int = 1
@@ -230,17 +237,18 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
 class RTDETRTransformerv2Config(PydanticConfig):
     decoder_name: Literal["rtdetrv2"] = "rtdetrv2"
     feat_channels: list[int]
-    feat_strides: list[int] | Literal["auto"] = "auto"
-    hidden_dim: int = 256
+    feat_strides: list[int] | Literal["auto"]
+    hidden_dim: int
     num_levels: int = 3
-    num_layers: int = 6
-    num_queries: int = 300
+    num_layers: int
+    num_queries: int
     num_denoising: int = 100
     label_noise_ratio: float = 0.5
     box_noise_scale: float = 1.0
     eval_idx: int = -1
-    num_points: list[int] = [4, 4, 4]
+    num_points: list[int]
     query_select_method: str = "default"
+    dim_feedforward: int
 
     def resolve_auto(self, patch_size: int | None) -> None:
         patch_size = patch_size or 16
@@ -253,18 +261,43 @@ class RTDETRTransformerv2Config(PydanticConfig):
 class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
     class CNNTiny(RTDETRTransformerv2Config):
         feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 256
+        num_layers: int = 6
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 1024
 
     class CNNSmall(RTDETRTransformerv2Config):
         feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 256
+        num_layers: int = 6
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 1024
 
     class CNNBase(RTDETRTransformerv2Config):
         feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 256
+        num_layers: int = 6
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 1024
 
     class CNNLarge(RTDETRTransformerv2Config):
         feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 256
+        num_layers: int = 6
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 1024
 
     class ViTTest(RTDETRTransformerv2Config):
         feat_channels: list[int] = [8, 8, 8]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 8
         num_layers: int = 1
         num_queries: int = 20
@@ -273,22 +306,28 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
 
     class ViTTiny(RTDETRTransformerv2Config):
         feat_channels: list[int] = [192, 192, 192]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 192
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 512
 
     class ViTTinyPlus(RTDETRTransformerv2Config):
         feat_channels: list[int] = [256, 256, 256]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 256
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 512
 
     class ViTSmall(RTDETRTransformerv2Config):
         feat_channels: list[int] = [224, 224, 224]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 224
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 1792
 
@@ -297,27 +336,34 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
         feat_strides: list[int] = [14, 14, 14]
         hidden_dim: int = 256
         num_layers: int = 6
+        num_queries: int = 300
         num_points: list[int] = [4, 4, 4]
         dim_feedforward: int = 1024
 
     class ViTBase(RTDETRTransformerv2Config):
         feat_channels: list[int] = [768, 768, 768]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 768
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 6144
 
     class ViTLarge(RTDETRTransformerv2Config):
         feat_channels: list[int] = [1024, 1024, 1024]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1024
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 8192
 
     class ViTGiant(RTDETRTransformerv2Config):
         feat_channels: list[int] = [1536, 1536, 1536]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1536
         num_layers: int = 4
+        num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 12288
 
@@ -325,11 +371,11 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
 class DFINETransformerConfig(PydanticConfig):
     decoder_name: Literal["dfine"] = "dfine"
     feat_channels: list[int]
-    feat_strides: list[int] | Literal["auto"] = "auto"
-    hidden_dim: int = 256
+    feat_strides: list[int] | Literal["auto"]
+    hidden_dim: int
     num_levels: int = 3
     num_layers: int
-    num_queries: int = 300
+    num_queries: int
     num_denoising: int = 100
     label_noise_ratio: float = 0.5
     box_noise_scale: float = 1.0
@@ -337,9 +383,9 @@ class DFINETransformerConfig(PydanticConfig):
     num_points: list[int] = [3, 6, 3]
     query_select_method: str = "default"
     cross_attn_method: str = "default"
-    dim_feedforward: int = 2048
+    dim_feedforward: int
     reg_max: int = 32
-    reg_scale: float = 4.0
+    reg_scale: float
     layer_scale: float = 1.0
 
     def resolve_auto(self, patch_size: int | None) -> None:
@@ -354,66 +400,101 @@ class LTDETRDFINETransformerConfig(ConfigsNamespace):
     class CNNTiny(DFINETransformerConfig):
         feat_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [8, 16, 32]
+        hidden_dim: int = 256
         num_layers: int = 3
+        num_queries: int = 300
+        dim_feedforward: int = 2048
+        reg_scale: float = 4.0
 
     class CNNSmall(DFINETransformerConfig):
         feat_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [8, 16, 32]
+        hidden_dim: int = 256
         num_layers: int = 3
+        num_queries: int = 300
+        dim_feedforward: int = 2048
+        reg_scale: float = 4.0
 
     class CNNBase(DFINETransformerConfig):
         feat_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [8, 16, 32]
+        hidden_dim: int = 256
         num_layers: int = 4
+        num_queries: int = 300
+        dim_feedforward: int = 2048
+        reg_scale: float = 4.0
 
     class CNNLarge(DFINETransformerConfig):
         feat_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [8, 16, 32]
+        hidden_dim: int = 256
         num_layers: int = 6
+        num_queries: int = 300
+        dim_feedforward: int = 2048
         reg_scale: float = 8.0
 
     class ViTTest(DFINETransformerConfig):
         feat_channels: list[int] = [8, 8, 8]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 8
         num_layers: int = 1
         num_queries: int = 20
         dim_feedforward: int = 32
+        reg_scale: float = 4.0
 
     class ViTTiny(DFINETransformerConfig):
         feat_channels: list[int] = [192, 192, 192]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 192
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 512
+        reg_scale: float = 4.0
 
     class ViTTinyPlus(DFINETransformerConfig):
         feat_channels: list[int] = [256, 256, 256]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 256
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 512
+        reg_scale: float = 4.0
 
     class ViTSmall(DFINETransformerConfig):
         feat_channels: list[int] = [224, 224, 224]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 224
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 1792
+        reg_scale: float = 4.0
 
     class ViTBase(DFINETransformerConfig):
         feat_channels: list[int] = [768, 768, 768]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 768
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 6144
+        reg_scale: float = 4.0
 
     class ViTLarge(DFINETransformerConfig):
         feat_channels: list[int] = [1024, 1024, 1024]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1024
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 8192
+        reg_scale: float = 4.0
 
     class ViTGiant(DFINETransformerConfig):
         feat_channels: list[int] = [1536, 1536, 1536]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 1536
         num_layers: int = 4
+        num_queries: int = 300
         dim_feedforward: int = 12288
+        reg_scale: float = 4.0
 
 
 class CNNBackboneWrapperConfig(PydanticConfig):
@@ -445,10 +526,10 @@ class RTDETRBackboneWrapperConfig(PydanticConfig):
     finetune: bool
     use_sta: bool
     conv_inplane: int | Literal["auto"] = "auto"
-    conv_inplane_factor: int = 2
+    conv_inplane_factor: int
     hidden_dim: int
     project_features: bool
-    resize_features: bool = True
+    resize_features: bool
 
     def resolve_auto(self, patch_size: int | None) -> None:
         patch_size = patch_size or 16
@@ -464,6 +545,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 1
         hidden_dim: int = 192
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTTinyPlus(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [3, 7, 11]
@@ -472,6 +554,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 1
         hidden_dim: int = 256
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTSmall(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [5, 8, 11]
@@ -480,6 +563,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 2
         hidden_dim: int = 224
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTBase(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [5, 8, 11]
@@ -488,6 +572,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 768
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTLarge(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [11, 17, 23]
@@ -496,6 +581,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 1024
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTGiant(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [19, 29, 39]
@@ -504,6 +590,7 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 1536
         project_features: bool = True
+        resize_features: bool = True
 
 
 class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
@@ -514,6 +601,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 2
         hidden_dim: int = 8
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTTiny(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [3, 7, 11]
@@ -522,6 +610,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 1
         hidden_dim: int = 192
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTTinyPlus(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [3, 7, 11]
@@ -530,6 +619,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 1
         hidden_dim: int = 256
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTSmall(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [5, 8, 11]
@@ -538,6 +628,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 2
         hidden_dim: int = 224
         project_features: bool = True
+        resize_features: bool = True
 
     class DINOv2ViTSmallNoRegistersLegacy(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [5, 8, 11]
@@ -555,6 +646,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 768
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTLarge(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [11, 17, 23]
@@ -563,6 +655,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 1024
         project_features: bool = True
+        resize_features: bool = True
 
     class ViTGiant(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [19, 29, 39]
@@ -571,6 +664,7 @@ class LTDETRRTDETRNoSTABackboneWrapperConfig(ConfigsNamespace):
         conv_inplane_factor: int = 4
         hidden_dim: int = 1536
         project_features: bool = True
+        resize_features: bool = True
 
 
 class RTDETRPostProcessorConfig(PydanticConfig):

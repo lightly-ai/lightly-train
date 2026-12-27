@@ -856,7 +856,14 @@ def test_rtdetr_transformer_v2_config__resolve_auto__patch_size(
     patch_size: int, feat_strides: list[int], num_levels: int
 ) -> None:
     config = RTDETRTransformerv2Config(
-        num_levels=num_levels, feat_channels=[-1] * num_levels
+        feat_channels=[-1] * num_levels,
+        feat_strides="auto",
+        hidden_dim=256,
+        num_levels=num_levels,
+        num_layers=6,
+        num_queries=300,
+        num_points=[4] * num_levels,
+        dim_feedforward=1024,
     )
 
     config.resolve_auto(patch_size=patch_size)
