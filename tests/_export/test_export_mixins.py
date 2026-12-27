@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from torch import Tensor
 from torch.export import ExportedProgram
 
+from lightly_train._export.export import assert_query_outputs_close
 from lightly_train._export.export_onnx import ONNXExportMixin
 from lightly_train._export.onnx_helpers import (
     TORCH_DIM_HINTS_AVAILABLE,
@@ -32,6 +33,11 @@ from lightly_train._task_models.task_model_io import (
 @dataclass
 class _Output(BaseModelOutput):
     scores: Tensor
+
+
+@dataclass
+class _LogitsOutput(BaseModelOutput):
+    logits: Tensor
 
 
 class _Model(TaskModel, ONNXExportMixin):
@@ -98,6 +104,34 @@ def test_onnx_export_mixin__rejects_invalid_precision(tmp_path) -> None:  # type
     assert not model.deployed
 
 
+@pytest.mark.parametrize("opset_version", [16, 17])
+def test_onnx_export_mixin__rejects_unsupported_opset(
+    tmp_path: Path, opset_version: int
+) -> None:
+    model = _Model()
+
+    with pytest.raises(ValueError, match=r"requires opset_version>=18"):
+        model.export_onnx(tmp_path / "model.onnx", opset_version=opset_version)
+
+    assert not model.deployed
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+def test_onnx_export_mixin__disables_grad(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    verify = mocker.spy(_Model, "verify_export_outputs")
+
+    _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=True)
+
+    assert not verify.call_args.kwargs["torch_outputs"].scores.requires_grad
+
+
 @pytest.mark.requires(
     TORCH_ONNX_DYNAMO_AVAILABLE,
     TORCH_DIM_HINTS_AVAILABLE,
@@ -134,3 +168,73 @@ def test_onnx_export_mixin__forwards_verify(
     _Model().export_onnx(tmp_path / "model.onnx", simplify=False, verify=verify)
 
     assert export.call_args.kwargs["verify"] is verify
+
+
+@pytest.mark.requires(
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+    TORCH_DIM_HINTS_AVAILABLE,
+    "onnx",
+    "onnxruntime",
+)
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="Requires an MPS device."
+)
+def test_onnx_export_mixin__exports_mps_model_on_cpu(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    export = mocker.spy(torch.onnx, "export")
+    model = _Model().to("mps")
+
+    model.export_onnx(tmp_path / "model.onnx", simplify=False, verify=True)
+
+    program = export.call_args.args[0]
+    assert program.example_inputs[1]["images"].device.type == "cpu"
+    assert model.weight.device.type == "mps"
+
+
+def test_assert_query_outputs_close__ignores_query_order_and_cancellation() -> None:
+    # The values sum up to almost zero.
+    scores = torch.tensor([[10.0, -10.0, 0.01]])
+    exported = torch.tensor([[-10.0, 0.01, 10.02]])
+
+    assert_query_outputs_close(
+        torch_outputs=_Output(scores=scores), exported_outputs=_Output(scores=exported)
+    )
+
+
+@pytest.mark.parametrize(
+    "exported", [[0.0, 0.0, 0.0], [10.0, -7.0, 0.01], [20.0, -20.0, 0.01]]
+)
+def test_assert_query_outputs_close__raises(exported: list[float]) -> None:
+    with pytest.raises(AssertionError, match='failed for output "scores"'):
+        assert_query_outputs_close(
+            torch_outputs=_Output(scores=torch.tensor([[10.0, -10.0, 0.01]])),
+            exported_outputs=_Output(scores=torch.tensor([exported])),
+        )
+
+
+def test_assert_query_outputs_close__logits_ignore_query_order() -> None:
+    logits = torch.full((1, 300, 2), -6.0)
+    logits[0, 0, 0] = 3.0
+
+    assert_query_outputs_close(
+        torch_outputs=_LogitsOutput(logits=logits),
+        exported_outputs=_LogitsOutput(logits=logits.flip(1)),
+    )
+
+
+@pytest.mark.parametrize("exported_class", [None, 1])
+def test_assert_query_outputs_close__raises_for_lost_detection(
+    exported_class: int | None,
+) -> None:
+    logits = torch.full((1, 300, 2), -6.0)
+    exported = logits.clone()
+    logits[0, 0, 0] = 3.0
+    if exported_class is not None:
+        exported[0, 0, exported_class] = 3.0
+
+    with pytest.raises(AssertionError, match="failed for the scores"):
+        assert_query_outputs_close(
+            torch_outputs=_LogitsOutput(logits=logits),
+            exported_outputs=_LogitsOutput(logits=exported),
+        )

@@ -699,7 +699,8 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin
                 If True, the ONNX graph will have a dynamic batch dimension for the
                 input. If False, the batch dimension is fixed to `batch_size`.
             opset_version:
-                ONNX opset version to target. If None, PyTorch's default opset is used.
+                ONNX opset version to target. Must be at least 18. If None, PyTorch's
+                default opset is used.
             simplify:
                 If True, run onnxslim to simplify and overwrite the exported model.
             verify:
@@ -715,7 +716,8 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin
                 Custom shape overrides are not supported for PicoDet.
 
         Raises:
-            ValueError: If ``shape_overrides`` is not None.
+            ValueError: If ``shape_overrides`` is not None or ``opset_version`` is
+                below 18.
         """
         if shape_overrides is not None:
             raise ValueError(
