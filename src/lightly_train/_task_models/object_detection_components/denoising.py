@@ -12,7 +12,16 @@
 # limitations under the License.#
 """Copyright(c) 2023 lyuwenyu. All Rights Reserved."""
 
+# Modifications Copyright 2026 Lightly AG:
+# - Return ``DenoisingQueries`` instead of a tuple. The class embedding is applied in
+#   the decoder, so that creating the queries does not need any model weights.
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
 import torch
+from torch import Tensor
 
 from lightly_train._task_models.object_detection_components.box_ops import (
     box_cxcywh_to_xyxy,
@@ -21,18 +30,45 @@ from lightly_train._task_models.object_detection_components.box_ops import (
 from lightly_train._task_models.object_detection_components.utils import inverse_sigmoid
 
 
-def get_contrastive_denoising_training_group(
+@dataclass
+class DenoisingQueries:
+    """Noised ground truth passed to the decoder as extra queries during training.
+
+    Attributes:
+        labels: Shape ``(B, N)``. Noised class ids. Padding has id ``num_classes``.
+        boxes_unact: Shape ``(B, N, 4)``. Noised ``cxcywh`` boxes before the sigmoid.
+        attn_mask:
+            Shape ``(N + num_queries, N + num_queries)``. True where attention is
+            blocked.
+        meta: Information needed to split the decoder outputs and match them to targets.
+    """
+
+    labels: Tensor
+    boxes_unact: Tensor
+    attn_mask: Tensor
+    meta: dict[str, Any]
+
+
+def get_contrastive_denoising_queries(
     targets,
     num_classes,
     num_queries,
-    class_embed,
     num_denoising=100,
     label_noise_ratio=0.5,
     box_noise_scale=1.0,
-):
-    """cnd"""
+) -> DenoisingQueries | None:
+    """Create contrastive denoising queries from the ground truth.
+
+    Args:
+        targets:
+            One dict per image with ``"labels"`` of shape ``(n,)`` and normalized
+            ``cxcywh`` ``"boxes"`` of shape ``(n, 4)``.
+
+    Returns:
+        The denoising queries, or None if ``num_denoising`` is 0.
+    """
     if num_denoising <= 0:
-        return None, None, None, None
+        return None
 
     num_gts = [len(t["labels"]) for t in targets]
     device = targets[0]["labels"].device
@@ -99,8 +135,6 @@ def get_contrastive_denoising_training_group(
         input_query_bbox = box_xyxy_to_cxcywh(known_bbox)
         input_query_bbox_unact = inverse_sigmoid(input_query_bbox)
 
-    input_query_logits = class_embed(input_query_class)
-
     tgt_size = num_denoising + num_queries
     attn_mask = torch.full([tgt_size, tgt_size], False, dtype=torch.bool, device=device)
     # match query cannot see the reconstruction
@@ -132,8 +166,9 @@ def get_contrastive_denoising_training_group(
         "dn_num_split": [num_denoising, num_queries],
     }
 
-    # print(input_query_class.shape) # torch.Size([4, 196, 256])
-    # print(input_query_bbox.shape) # torch.Size([4, 196, 4])
-    # print(attn_mask.shape) # torch.Size([496, 496])
-
-    return input_query_logits, input_query_bbox_unact, attn_mask, dn_meta
+    return DenoisingQueries(
+        labels=input_query_class,
+        boxes_unact=input_query_bbox_unact,
+        attn_mask=attn_mask,
+        meta=dn_meta,
+    )
