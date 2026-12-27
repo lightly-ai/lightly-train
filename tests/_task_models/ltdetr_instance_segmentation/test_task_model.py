@@ -492,6 +492,19 @@ def test_export_onnx__matches_predict(
     assert abs(onnx_area - area) <= max(1, round(0.01 * area))
 
 
+def test_export_onnx__rejects_shape_overrides(
+    model: LTDETRInstanceSegmentation, tmp_path: Path
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match="shape_overrides is not supported for LT-DETR instance segmentation.",
+    ):
+        model.export_onnx(
+            out=tmp_path / "model.onnx",
+            shape_overrides={"images": (3, None, None)},
+        )
+
+
 @pytest.mark.requires("openvino", TORCH_DIM_HINTS_AVAILABLE)
 @pytest.mark.parametrize(
     "precision, dynamic_batch_size", [("fp32", False), ("fp16", True)]

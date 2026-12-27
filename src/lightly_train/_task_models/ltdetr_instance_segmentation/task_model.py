@@ -453,3 +453,66 @@ class LTDETRInstanceSegmentation(
                 self(batch[start:end]), row_sizes[start:end], threshold
             )
         return self.postprocessor.postprocess_images(rows, metadata)
+
+    @torch.no_grad()
+    def export_onnx(
+        self,
+        out: PathLike,
+        *,
+        precision: Literal["fp32", "fp16"] = "fp32",
+        batch_size: int = 1,
+        dynamic_batch_size: bool = True,
+        opset_version: int | None = None,
+        simplify: bool = True,
+        verify: bool = True,
+        format_args: dict[str, Any] | None = None,
+        shape_overrides: dict[str, tuple[int | None, ...]] | None = None,
+    ) -> None:
+        """Export the model to ONNX.
+
+        The exported graph returns raw class logits, normalized ``cxcywh`` boxes, and
+        mask logits. Preprocessing and postprocessing are not part of the graph.
+
+        Args:
+            out:
+                Path where the ONNX model will be written.
+            precision:
+                Precision for the ONNX model. Either "fp32", or "fp16".
+            batch_size:
+                Batch size for the ONNX input when ``dynamic_batch_size`` is False.
+            dynamic_batch_size:
+                If True, the ONNX graph will have a dynamic batch dimension.
+            opset_version:
+                ONNX opset version to target. Must be at least 18. If None, PyTorch's
+                default opset is used.
+            simplify:
+                If True, run onnxslim to simplify and overwrite the exported model.
+            verify:
+                If True, validate the ONNX file and compare outputs to a float32 CPU
+                reference forward pass.
+            format_args:
+                Optional extra keyword arguments forwarded to ``torch.onnx.export``.
+            shape_overrides:
+                Reserved for compatibility with the shared ONNX export interface.
+                Custom shape overrides are not supported for LT-DETR instance
+                segmentation.
+
+        Raises:
+            ValueError:
+                If ``shape_overrides`` is not None or ``opset_version`` is below 18.
+        """
+        if shape_overrides is not None:
+            raise ValueError(
+                "shape_overrides is not supported for LT-DETR instance segmentation."
+            )
+
+        super().export_onnx(
+            out,
+            precision=precision,
+            batch_size=batch_size,
+            dynamic_batch_size=dynamic_batch_size,
+            opset_version=opset_version,
+            simplify=simplify,
+            verify=verify,
+            format_args=format_args,
+        )
