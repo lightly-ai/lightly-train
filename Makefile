@@ -106,6 +106,7 @@ add-header:
 		-x src/lightly_train/_models/ecvit/ecvit.py \
 		-x src/lightly_train/_debug/huggingface_debug_utils.py \
 		-x src/lightly_train/_task_models/ema.py \
+		-x src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py \
 		-x src/lightly_train/_task_models/ltdetr_components/box_ops.py \
 		-x src/lightly_train/_task_models/ltdetr_components/denoising.py \
 		-x src/lightly_train/_task_models/ltdetr_components/dfine_criterion.py \
@@ -185,6 +186,7 @@ add-header:
 	# Apply the Apache 2.0 license header to EdgeCrafter derived files
 	uv run --frozen licenseheaders -t dev_tools/edgecrafter_licenseheader.tmpl \
 		-f src/lightly_train/_models/ecvit/ecvit.py \
+		src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py \
 		-E py
 
 	# Apply the Apache 2.0 license header to HuggingFace Transformers derived files
