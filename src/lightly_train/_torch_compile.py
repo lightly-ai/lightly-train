@@ -71,6 +71,7 @@ def try_compile(fn: _T, name: str, torch_compile_args: TorchCompileArgs) -> _T:
     version if any error occurs."""
     if torch_compile_args.disable:
         return fn
+    # TODO (Lionel, 12/26): Check if still the case.
     if not hasattr(torch, "compile"):
         return fn
     if sys.platform.startswith("win"):
