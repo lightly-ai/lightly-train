@@ -68,6 +68,7 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransform,
 )
+from lightly_train._torch_testing import TORCH_CPU_HALF_CONV2D_AVAILABLE
 from lightly_train._visualize import object_detection
 from lightly_train.types import ObjectDetectionBatch
 
@@ -688,6 +689,38 @@ def test_forward__autocast_unsupported_device(
         output = model(torch.zeros(1, 3, 256, 256))
 
     assert output.boxes.shape == (1, 300, 4)
+
+
+@pytest.mark.requires(TORCH_CPU_HALF_CONV2D_AVAILABLE)
+@pytest.mark.parametrize("decoder_name", ["rtdetrv2", "dfine"])
+@pytest.mark.parametrize("deploy", [False, True])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_forward__half_precision_weights(
+    decoder_name: Literal["rtdetrv2", "dfine"], deploy: bool, dtype: torch.dtype
+) -> None:
+    model = LTDETRObjectDetection(
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        classes={0: "class_0", 1: "class_1"},
+        image_size=(256, 256),
+        decoder_name=decoder_name,
+        load_weights=False,
+    )
+    # Overflows in fp16, the bbox refinement must run in fp32.
+    torch.manual_seed(0)
+    for parameter in model.decoder.dec_bbox_head.parameters():
+        nn.init.normal_(parameter, std=200)
+    model.eval()
+    model.to(dtype)
+    if deploy:
+        model.deploy()
+
+    with torch.no_grad():
+        output = model(torch.zeros(1, 3, 256, 256, dtype=dtype))
+
+    assert output.boxes.shape == (1, 300, 4)
+    assert output.boxes.dtype == dtype
+    assert output.boxes.isfinite().all()
+    assert output.logits.isfinite().all()
 
 
 @pytest.mark.parametrize(

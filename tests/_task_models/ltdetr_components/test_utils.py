@@ -71,3 +71,57 @@ def test_deformable_attention_core__bilinear_gather_matches_default() -> None:
     )
 
     torch.testing.assert_close(gather, default, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_deformable_attention_core__half_precision_cpu(
+    dtype: torch.dtype,
+) -> None:
+    torch.manual_seed(0)
+    value = torch.randn(1, 16, 2, 4, dtype=dtype)
+    sampling_locations = torch.rand(1, 5, 2, 3, 2, dtype=dtype)
+    attention_weights = torch.rand(1, 5, 2, 3, dtype=dtype)
+
+    output = deformable_attention_core_func_v2(
+        value=value,
+        value_spatial_shapes=[(4, 4)],
+        sampling_locations=sampling_locations,
+        attention_weights=attention_weights,
+        num_points_list=[3],
+    )
+    expected = deformable_attention_core_func_v2(
+        value=value.float(),
+        value_spatial_shapes=[(4, 4)],
+        sampling_locations=sampling_locations.float(),
+        attention_weights=attention_weights.float(),
+        num_points_list=[3],
+    )
+
+    assert output.dtype == dtype
+    torch.testing.assert_close(output.float(), expected, atol=0.05, rtol=0.05)
+
+
+def test_deformable_attention_core__cpu_autocast() -> None:
+    torch.manual_seed(0)
+    value = torch.randn(1, 16, 2, 4, dtype=torch.bfloat16)
+    sampling_locations = torch.rand(1, 5, 2, 3, 2, dtype=torch.bfloat16)
+    attention_weights = torch.rand(1, 5, 2, 3)
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        output = deformable_attention_core_func_v2(
+            value=value,
+            value_spatial_shapes=[(4, 4)],
+            sampling_locations=sampling_locations,
+            attention_weights=attention_weights,
+            num_points_list=[3],
+        )
+    expected = deformable_attention_core_func_v2(
+        value=value.float(),
+        value_spatial_shapes=[(4, 4)],
+        sampling_locations=sampling_locations.float(),
+        attention_weights=attention_weights,
+        num_points_list=[3],
+    )
+
+    # The sampled values must stay in fp32.
+    assert torch.equal(output, expected)

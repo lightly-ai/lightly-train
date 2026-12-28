@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -38,10 +38,14 @@ from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPreprocessor,
     ObjectDetectionSAHIConfig,
 )
+from lightly_train._task_models.ltdetr_object_detection.task_model import (
+    LTDETRObjectDetection,
+)
 from lightly_train._task_models.picodet_object_detection.task_model import (
     PicoDetObjectDetection,
 )
 from lightly_train._task_models.task_model import TaskModel
+from lightly_train._torch_testing import TORCH_CPU_HALF_CONV2D_AVAILABLE
 
 
 class _RecordingPostprocessor(ObjectDetectionPostprocessor):
@@ -236,6 +240,28 @@ class TestTorchBackend:
 
         assert model.norm.weight.dtype == torch.bfloat16
         assert model.input_dtypes == [torch.bfloat16]
+
+    @pytest.mark.requires(TORCH_CPU_HALF_CONV2D_AVAILABLE)
+    @pytest.mark.parametrize("decoder_name", ["rtdetrv2", "dfine"])
+    @pytest.mark.parametrize("precision", ["16-true", "bf16-true"])
+    def test_forward__true_precision_ltdetr(
+        self, precision: str, decoder_name: Literal["rtdetrv2", "dfine"]
+    ) -> None:
+        model = LTDETRObjectDetection(
+            model_name="dinov3/vitt16-notpretrained-ltdetr",
+            classes={0: "class_0", 1: "class_1"},
+            image_size=(256, 256),
+            decoder_name=decoder_name,
+            load_weights=False,
+        )
+        backend = _torch_backend(model, precision=precision)
+
+        with torch.no_grad():
+            raw = backend(torch.zeros(1, 3, 256, 256, dtype=backend.input_dtype))
+
+        assert raw.boxes.shape == (1, 300, 4)
+        assert raw.boxes.isfinite().all()
+        assert raw.logits.isfinite().all()
 
     @pytest.mark.parametrize(
         "precision, expected_dtype",

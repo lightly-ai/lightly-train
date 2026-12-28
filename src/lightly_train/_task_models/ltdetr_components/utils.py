@@ -21,6 +21,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
+from lightly_train import _torch_helpers
+
 
 def inverse_sigmoid(x: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:
     x = x.clip(min=0.0, max=1.0)
@@ -200,13 +202,22 @@ def deformable_attention_core_func_v2(
         sampling_grid_l: torch.Tensor = sampling_locations_list[level]
 
         if method == "default":
+            # Sample in fp32, fp16 and bf16 are not supported on CPU by all torch
+            # versions. Autocast already does this and keeps the output in fp32.
+            sample_in_fp32 = (
+                value_l.device.type == "cpu"
+                and value_l.dtype in (torch.float16, torch.bfloat16)
+                and not _torch_helpers.is_cpu_autocast_enabled()
+            )
             sampling_value_l = F.grid_sample(
-                value_l,
-                sampling_grid_l,
+                value_l.float() if sample_in_fp32 else value_l,
+                sampling_grid_l.float() if sample_in_fp32 else sampling_grid_l,
                 mode="bilinear",
                 padding_mode="zeros",
                 align_corners=False,
             )
+            if sample_in_fp32:
+                sampling_value_l = sampling_value_l.to(value_l.dtype)
 
         elif method == "bilinear_gather":
             # Gather-based equivalent of the "default" grid_sample that exports to

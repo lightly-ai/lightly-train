@@ -365,7 +365,7 @@ class Integral(nn.Module):
     def forward(self, x, project):
         shape = x.shape
         x = F.softmax(x.reshape(-1, self.reg_max + 1), dim=1)
-        x = F.linear(x, project.to(x.device)).reshape(-1, 4)
+        x = F.linear(x, project.to(device=x.device, dtype=x.dtype)).reshape(-1, 4)
         return x.reshape(list(shape[:-1]) + [-1])
 
 
@@ -535,7 +535,7 @@ class TransformerDecoder(nn.Module):
                     # Initial bounding box predictions with inverse sigmoid refinement
                     ref_points_detach_fp32 = ref_points_detach.float()
                     pre_bboxes_fp32 = F.sigmoid(
-                        pre_bbox_head(output_fp32)
+                        _torch_helpers.call_in_fp32(pre_bbox_head, output_fp32)
                         + inverse_sigmoid(ref_points_detach_fp32)
                     )
                     ref_points_initial_fp32 = pre_bboxes_fp32.detach()
@@ -548,7 +548,9 @@ class TransformerDecoder(nn.Module):
                 if isinstance(output_detach, torch.Tensor):
                     output_detach_fp32 = output_detach.float()
                     bbox_head_input_fp32 = bbox_head_input_fp32 + output_detach_fp32
-                pred_corners_fp32 = bbox_head[i](bbox_head_input_fp32)
+                pred_corners_fp32 = _torch_helpers.call_in_fp32(
+                    bbox_head[i], bbox_head_input_fp32
+                )
                 if isinstance(pred_corners_undetach, torch.Tensor):
                     pred_corners_undetach_fp32 = pred_corners_undetach.float()
                     pred_corners_fp32 = pred_corners_fp32 + pred_corners_undetach_fp32
@@ -562,9 +564,13 @@ class TransformerDecoder(nn.Module):
             if self.training or i == self.eval_idx:
                 with _torch_helpers.autocast_disabled(output.device.type):
                     output_fp32 = output.float()
-                    scores_fp32 = score_head[i](output_fp32)
+                    scores_fp32 = _torch_helpers.call_in_fp32(
+                        score_head[i], output_fp32
+                    )
                     # Lqe does not affect the performance here.
-                    scores_fp32 = self.lqe_layers[i](scores_fp32, pred_corners_fp32)
+                    scores_fp32 = _torch_helpers.call_in_fp32(
+                        self.lqe_layers[i], scores_fp32, pred_corners_fp32
+                    )
 
                 if self.training:
                     # Use FP32 for training (loss numerical stability).
