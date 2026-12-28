@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -107,6 +107,84 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
     assert (image_examples_dir / "train_labels_0.jpg").exists()
     assert (image_examples_dir / "val_labels_0.jpg").exists()
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+def test_train_image_classification__skips_nonfinite_gradient_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: LogCaptureFixture
+) -> None:
+    from lightly_train._task_models.image_classification.train_model import (
+        ImageClassificationTrain,
+    )
+
+    def clip_gradients_to_nan(
+        self: ImageClassificationTrain, fabric: Any, optimizer: Any
+    ) -> torch.Tensor:
+        for parameter in self.parameters():
+            if parameter.grad is not None:
+                parameter.grad.fill_(float("nan"))
+        return torch.tensor(float("nan"))
+
+    # The model has no BatchNorm. Add one that gets a NaN input in every forward
+    # pass, like a forward pass that turns non-finite.
+    original_init = ImageClassificationTrain.__init__
+    original_training_step = ImageClassificationTrain.training_step
+
+    def init_with_batch_norm(
+        self: ImageClassificationTrain, *args: Any, **kwargs: Any
+    ) -> None:
+        original_init(self, *args, **kwargs)
+        self.nan_batch_norm = torch.nn.BatchNorm1d(4)
+
+    def training_step_with_nan_batch_norm(
+        self: ImageClassificationTrain, *args: Any, **kwargs: Any
+    ) -> Any:
+        parameter = next(self.parameters())
+        batch_norm = cast(torch.nn.Module, self.nan_batch_norm)
+        batch_norm(torch.full((2, 4), float("nan"), device=parameter.device))
+        return original_training_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        ImageClassificationTrain, "clip_gradients", clip_gradients_to_nan
+    )
+    monkeypatch.setattr(ImageClassificationTrain, "__init__", init_with_batch_norm)
+    monkeypatch.setattr(
+        ImageClassificationTrain, "training_step", training_step_with_nan_batch_norm
+    )
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        lightly_train.train_image_classification(
+            out=out,
+            model="dinov3/vitt16-notpretrained",
+            data={
+                "train": data / "train",
+                "val": data / "val",
+                "classes": {0: "class_0", 1: "class_1"},
+            },
+            steps=2,
+            batch_size=2,
+            num_workers=0,
+            devices=1,
+            accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        )
+
+    assert "Skipped 2 steps so far." in caplog.text
+    checkpoint = torch.load(
+        out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False
+    )
+    state_dict = checkpoint["train_model"]
+    assert "nan_batch_norm.running_mean" in state_dict
+    assert all(
+        torch.isfinite(value).all()
+        for value in state_dict.values()
+        if value.is_floating_point()
+    )
 
 
 def test_train_image_classification__multilabel(tmp_path: Path) -> None:
