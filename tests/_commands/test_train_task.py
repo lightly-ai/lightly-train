@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import torch
@@ -55,12 +55,74 @@ from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
 from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
+from lightly_train._task_models.image_classification.train_model import (
+    ImageClassificationTrain,
+)
 from lightly_train._transforms.albumentations_helpers import ALBUMENTATIONS_GEQ_2_0_0
 from lightly_train.errors import LightlyTrainError
 
 from .. import helpers
 
 pytestmark = pytest.mark.requires(ALBUMENTATIONS_GEQ_2_0_0, TORCHMETRICS_GEQ_1_5)
+
+
+@pytest.mark.parametrize(
+    ("precision", "expected_dtype"),
+    [("bf16-mixed", torch.bfloat16), ("32-true", torch.float32)],
+)
+def test_train_image_classification__autocast(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    precision: Literal["bf16-mixed", "32-true"],
+    expected_dtype: torch.dtype,
+) -> None:
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+    linear = torch.nn.Linear(2, 2)
+    observed: set[str] = set()
+
+    def check_step(method: Any) -> Any:
+        def wrapped(self: ImageClassificationTrain, **kwargs: Any) -> Any:
+            if hasattr(torch, "get_autocast_dtype"):
+                enabled = torch.is_autocast_enabled("cpu")
+            else:  # PyTorch < 2.4
+                enabled = torch.is_autocast_cpu_enabled()
+            assert enabled == (precision == "bf16-mixed")
+            assert linear(torch.ones(1, 2)).dtype == expected_dtype
+            result = method(self, **kwargs)
+            assert torch.isfinite(result.loss)
+            observed.add(method.__name__)
+            return result
+
+        return wrapped
+
+    for name in ("training_step", "validation_step"):
+        monkeypatch.setattr(
+            ImageClassificationTrain,
+            name,
+            check_step(getattr(ImageClassificationTrain, name)),
+        )
+
+    lightly_train.train_image_classification(
+        out=tmp_path / "out",
+        model="dinov3/vitt16-notpretrained",
+        data={
+            "train": data / "train",
+            "val": data / "val",
+            "classes": {0: "class_0", 1: "class_1"},
+        },
+        steps=1,
+        batch_size=2,
+        num_workers=0,
+        devices=1,
+        accelerator="cpu",
+        precision=precision,
+    )
+    assert observed == {"training_step", "validation_step"}
 
 
 def test_train_image_classification__multiclass(tmp_path: Path) -> None:

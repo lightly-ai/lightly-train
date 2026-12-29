@@ -1791,9 +1791,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     # Type ignore is needed because `train_model` is not recognized as an
                     # instance of `_FabricModule`
                     with fabric.no_backward_sync(train_model, enabled=is_accumulating):  # type: ignore[arg-type]
-                        train_result = train_model.training_step(
-                            fabric=fabric, batch=batch, step=step
-                        )
+                        with fabric.autocast():
+                            train_result = train_model.training_step(
+                                fabric=fabric, batch=batch, step=step
+                            )
                         fabric.backward(
                             train_result.loss / config.gradient_accumulation_steps
                         )
@@ -1922,7 +1923,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         timer.end_step("val_dataload")
 
                         # Validation forward pass.
-                        with torch.no_grad():
+                        with torch.no_grad(), fabric.autocast():
                             val_result = train_model.validation_step(
                                 fabric=fabric,
                                 batch=val_batch,
