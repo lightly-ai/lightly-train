@@ -18,6 +18,7 @@ import yaml
 from lightning_utilities.core.imports import RequirementCache
 from pydantic import ValidationError
 from pytest import LogCaptureFixture
+from pytest_mock import MockerFixture
 
 import lightly_train
 from lightly_train._commands import train_task
@@ -61,6 +62,9 @@ from lightly_train._data.yolo_object_detection_dataset import (
 from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
 from lightly_train._task_models.ltdetr_keypoint_detection.task_model import (
     LTDETRKeypointDetection,
+)
+from lightly_train._task_models.ltdetr_object_detection.train_model import (
+    LTDETRObjectDetectionTrain,
 )
 from lightly_train._transforms.albumentations_helpers import ALBUMENTATIONS_GEQ_2_0_0
 from lightly_train.errors import LightlyTrainError
@@ -284,6 +288,53 @@ def test_train_object_detection_yolo(tmp_path: Path, num_workers: int) -> None:
     assert (image_examples_dir / "train_labels_0.jpg").exists()
     assert (image_examples_dir / "val_labels_0.jpg").exists()
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+@pytest.mark.parametrize(
+    "num_workers",
+    [0, pytest.param(2, marks=pytest.mark.long_running_test)],
+    ids=["fast", "multi_worker_dataloader"],
+)
+def test_train_object_detection__largest_scale_jitter_size_first(
+    tmp_path: Path, mocker: MockerFixture, num_workers: int
+) -> None:
+    data = tmp_path / "data"
+    helpers.create_yolo_object_detection_dataset(data, split_first=True, num_files=20)
+    training_step = mocker.spy(LTDETRObjectDetectionTrain, "training_step")
+
+    lightly_train.train_object_detection(
+        out=tmp_path / "out",
+        model="dinov2/_vittest14-ltdetrv2",
+        data={
+            "path": data,
+            "train": Path("train", "images"),
+            "val": Path("val", "images"),
+            "names": {0: "class_0", 1: "class_1"},
+        },
+        transform_args={
+            "image_size": (112, 112),
+            # The largest size is rare to make random draws distinguishable.
+            "scale_jitter": {
+                "sizes": [(112, 112)] * 99 + [(168, 168)],
+                "step_stop": None,
+            },
+        },
+        loader_args={"persistent_workers": True} if num_workers > 0 else None,
+        steps=5,
+        batch_size=2,
+        gradient_accumulation_steps=2,
+        num_workers=num_workers,
+        devices=1,
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+    )
+
+    sizes = [
+        tuple(call.kwargs["batch"]["image"].shape[-2:])
+        for call in training_step.call_args_list
+    ]
+    assert len(sizes) == 10
+    assert sizes[:4] == [(168, 168)] * 4
+    assert (112, 112) in sizes[4:]
 
 
 def test_train_instance_segmentation(
