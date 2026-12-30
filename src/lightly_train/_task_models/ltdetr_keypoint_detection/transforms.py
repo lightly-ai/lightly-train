@@ -86,14 +86,16 @@ class LTDETRKeypointDetectionMosaicArgs(MosaicArgs):
 
 
 class LTDETRKeypointDetectionMixUpArgs(MixUpArgs):
-    prob: float = 0.5
+    # ECPose applies its mixup probability of 0.5 twice.
+    prob: float = 0.25
     step_start: int | Literal["auto"] = "auto"
     step_stop: int | Literal["auto"] | None = "auto"
 
 
 class LTDETRKeypointDetectionCopyBlendArgs(CopyBlendArgs):
-    # Only applied to batches without mixup.
-    prob: float = 1.0
+    # Only applied to batches without mixup. Results in 25% mixup, 50% copyblend, and
+    # 25% unchanged batches.
+    prob: float = 2 / 3
     area_threshold: int = 100
     num_objects: int = 3
     expand_ratios: tuple[float, float] = (0.0, 0.0)

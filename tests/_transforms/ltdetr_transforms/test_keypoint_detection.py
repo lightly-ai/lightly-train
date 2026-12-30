@@ -286,7 +286,7 @@ class TestLTDETRKeypointDetectionCollateFunction:
             split="train",
             transform_args=_train_args(
                 copyblend=LTDETRKeypointDetectionCopyBlendArgs(
-                    step_start=0, step_stop=None
+                    prob=1.0, step_start=0, step_stop=None
                 )
             ),
         )
@@ -302,3 +302,21 @@ class TestLTDETRKeypointDetectionCollateFunction:
             pixel = image[:, int(y * 120), int(x * 200)]
             assert pixel.argmax() == channel
             assert pixel[channel] > 0.4
+
+    def test___call____default_probabilities(self) -> None:
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split="train",
+            transform_args=_train_args(
+                mixup=LTDETRKeypointDetectionMixUpArgs(step_start=0, step_stop=None),
+                copyblend=LTDETRKeypointDetectionCopyBlendArgs(
+                    step_start=0, step_stop=None
+                ),
+            ),
+        )
+        np.random.seed(0)
+        # Every image has 1 instance if unchanged, 2 after mixup, and 3 after copyblend.
+        num_instances = [
+            len(collate([_item(), _item()])["bboxes"][0]) for _ in range(2000)
+        ]
+        fractions = np.bincount(num_instances, minlength=4) / len(num_instances)
+        np.testing.assert_allclose(fractions, [0.0, 0.25, 0.25, 0.5], atol=0.04)
