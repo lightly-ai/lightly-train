@@ -200,7 +200,9 @@ class TestLTDETRKeypointDetectionTrainTransformArgs:
     def test_resolve_step_schedule(self) -> None:
         transform_args = LTDETRKeypointDetectionTrainTransformArgs()
         transform_args.resolve_step_schedule(
-            total_steps=920, train_num_batches=10, gradient_accumulation_steps=1
+            total_steps=920,
+            num_batches_per_epoch_per_device=10,
+            gradient_accumulation_steps=1,
         )
         assert transform_args.mosaic is not None
         assert transform_args.mixup is not None
