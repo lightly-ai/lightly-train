@@ -353,7 +353,7 @@ def test_get_transform_args__flip_idx(flip_idx: list[int] | None) -> None:
         ignore_index=None,
         model_init_args={},
         total_steps=1000,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
         flip_idx=flip_idx,
     )

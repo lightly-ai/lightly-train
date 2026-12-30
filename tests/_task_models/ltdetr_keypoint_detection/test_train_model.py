@@ -51,7 +51,7 @@ def _resolve_model_args(
     model_args.resolve_auto(
         total_steps=total_steps,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=_MODEL_NAME,
         model_init_args={},
         data_args=_create_data_args(),
@@ -179,7 +179,9 @@ class TestLTDETRKeypointDetectionTrain:
     def test_get_optimizer(self) -> None:
         train_model = _create_train_model()
 
-        optimizer, _ = train_model.get_optimizer(total_steps=1000, global_batch_size=32)
+        optimizer, _ = train_model.get_optimizer(
+            total_steps=1000, effective_global_batch_size=32
+        )
 
         lrs = {group["name"]: group["initial_lr"] for group in optimizer.param_groups}
         assert lrs == {

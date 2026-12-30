@@ -84,7 +84,7 @@ _LOSS_NAMES = ["loss", "loss_vfl", "loss_keypoints", "loss_oks"]
 class LTDETRKeypointDetectionTrainArgs(TrainModelArgs):
     """Training args for LTDETR (EdgeCrafter/ECViT) keypoint detection."""
 
-    default_batch_size: ClassVar[int] = 32
+    reference_effective_global_batch_size: ClassVar[int] = 32
     # ECPose S/M schedule: 92 epochs on the COCO images with labeled keypoints.
     default_steps: ClassVar[int] = 162_656
 
@@ -149,7 +149,7 @@ class LTDETRKeypointDetectionTrainArgs(TrainModelArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: Any,
@@ -430,7 +430,7 @@ class LTDETRKeypointDetectionTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         _, params_no_wd_list = optimizer_helpers.get_weight_decay_parameters(
             modules=[self.model]
@@ -439,7 +439,8 @@ class LTDETRKeypointDetectionTrain(TrainModel):
 
         param_groups = []
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
         backbone_lr = lr * self.model_args.backbone_lr_factor
 
