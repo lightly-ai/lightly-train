@@ -145,17 +145,17 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
     def resolve_step_schedule(
         self,
         total_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         gradient_accumulation_steps: int,
     ) -> None:
         step_start = resolve_ltdetr_step_schedule(
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         ).step_start
         step_stop = total_steps - resolve_no_aug_steps(
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
         # Unlike in object detection, mixup does not stop together with mosaic.
@@ -164,7 +164,7 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
             mosaic_mixup_step_stop=step_start + (step_stop - step_start) // 2,
             strong_aug_step_stop=step_stop,
