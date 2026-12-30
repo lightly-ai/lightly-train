@@ -1870,7 +1870,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         task=config.task,
                         timer_agg=timer_agg,
                         global_batch_size=batch_info.effective_global_batch_size,
-                        gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                         learning_rate=current_lr,
                         gradient_norm=grad_norm_value,
                     )
@@ -1879,7 +1878,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         log_dict=train_log_dict,
                         split="train",
                         global_batch_size=batch_info.effective_global_batch_size,
-                        gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                     )
                     helpers.log_fabric(
                         fabric=fabric,
@@ -1982,7 +1980,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 log_dict=val_result.log_dict,
                                 split="val",
                                 global_batch_size=batch_info.global_batch_size,
-                                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                             )
                             helpers.log_fabric(
                                 fabric=fabric,

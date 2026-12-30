@@ -26,6 +26,7 @@ from torch.utils.data import (
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
     TrainBatchInfo,
+    add_timer_logs,
     get_best_metrics,
     get_train_batch_info,
     get_train_dataloader,
@@ -805,7 +806,6 @@ def test_log_step__includes_gradient_norm(caplog: LogCaptureFixture) -> None:
             task="image_classification",
             timer_agg=_make_timer_agg(),
             global_batch_size=4,
-            gradient_accumulation_steps=1,
             learning_rate=1e-3,
             gradient_norm=12.3456,
         )
@@ -823,8 +823,59 @@ def test_log_step__omits_gradient_norm_when_none(caplog: LogCaptureFixture) -> N
             task="image_classification",
             timer_agg=_make_timer_agg(),
             global_batch_size=4,
-            gradient_accumulation_steps=1,
             learning_rate=1e-3,
             gradient_norm=None,
         )
     assert "grad_norm" not in caplog.text
+
+
+def _make_accumulation_timer_agg() -> TimerAggregateMetrics:
+    # 2 train steps with 4 gradient accumulation steps and 5 val steps.
+    return TimerAggregateMetrics(
+        step_total_times={
+            "train_step": 4.0,
+            "train_dataload": 1.0,
+            "val_step": 5.0,
+            "val_dataload": 0.5,
+        },
+        step_counts={
+            "train_step": 2,
+            "train_dataload": 8,
+            "val_step": 5,
+            "val_dataload": 5,
+        },
+        phase_gpu_utils={},
+        phase_gpu_max_mem={},
+    )
+
+
+@pytest.mark.parametrize("split, expected", [("train", "0.50s"), ("val", "0.10s")])
+def test_log_step__data_time(
+    split: Literal["train", "val"], expected: str, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("INFO"):
+        log_step(
+            split=split,
+            step=0,
+            max_steps=10,
+            epoch=0,
+            agg_metric_values=None,
+            task="image_classification",
+            timer_agg=_make_accumulation_timer_agg(),
+            global_batch_size=4,
+        )
+    assert f"Data Time {expected}" in caplog.text
+
+
+@pytest.mark.parametrize("split, expected", [("train", 0.5), ("val", 0.1)])
+def test_add_timer_logs__data_time(
+    split: Literal["train", "val"], expected: float
+) -> None:
+    log_dict: dict[str, float] = {}
+    add_timer_logs(
+        timer_agg=_make_accumulation_timer_agg(),
+        log_dict=log_dict,
+        split=split,
+        global_batch_size=4,
+    )
+    assert log_dict[f"profiling/{split}_data_time_sec"] == pytest.approx(expected)
