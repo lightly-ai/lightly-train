@@ -14,10 +14,12 @@ import pytest
 import torch
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from torch.utils.data import DataLoader, DistributedSampler, TensorDataset
 
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
     get_best_metrics,
+    get_num_batches_per_device,
     get_train_model_args,
     get_train_model_cls,
     get_transform_args,
@@ -436,6 +438,26 @@ def test_get_train_model_cls__dinov2_ltdetr_dsp_is_unsupported() -> None:
         get_train_model_cls(
             model_name="dinov2/vits14-ltdetr-dsp", task="object_detection"
         )
+
+
+@pytest.mark.parametrize("num_samples", [3, 31, 32, 100])
+@pytest.mark.parametrize("num_devices", [1, 2, 4])
+@pytest.mark.parametrize("drop_last", [True, False])
+def test_get_num_batches_per_device(
+    num_samples: int, num_devices: int, drop_last: bool
+) -> None:
+    dataset = TensorDataset(torch.zeros(num_samples))
+    dataloader = DataLoader(dataset, batch_size=8, shuffle=True, drop_last=drop_last)
+    distributed_dataloader = DataLoader(
+        dataset,
+        batch_size=8,
+        sampler=DistributedSampler(dataset, num_replicas=num_devices, rank=0),
+        drop_last=drop_last,
+    )
+    assert get_num_batches_per_device(
+        dataloader=dataloader,  # type: ignore[arg-type]
+        num_devices=num_devices,
+    ) == len(distributed_dataloader)
 
 
 def test_get_best_metrics__no_previous_best() -> None:

@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass
 from json import JSONEncoder
 from pathlib import Path
@@ -692,6 +693,24 @@ def get_train_dataloader(
         loader_args.pop("num_workers", None)
         dataloader_kwargs.update(**loader_args)
     return DataLoader(**dataloader_kwargs)
+
+
+def get_num_batches_per_device(
+    dataloader: DataLoader[TaskDatasetItem], num_devices: int
+) -> int:
+    """Returns the number of batches per epoch and device.
+
+    Args:
+        dataloader: Dataloader that is not yet set up with Fabric. Its length does not
+            account for the number of devices.
+        num_devices: Total number of devices across all nodes.
+    """
+    # Same rounding as torch.utils.data.DistributedSampler.
+    num_samples = math.ceil(len(dataloader.sampler) / num_devices)  # type: ignore[arg-type]
+    assert dataloader.batch_size is not None
+    if dataloader.drop_last:
+        return num_samples // dataloader.batch_size
+    return math.ceil(num_samples / dataloader.batch_size)
 
 
 def get_val_dataloader(

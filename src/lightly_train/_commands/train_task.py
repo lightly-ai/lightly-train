@@ -1387,9 +1387,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     ) as train_mmap_filepath, helpers.get_dataset_temp_mmap_path(
         fabric=fabric, data_hash=config.data.val_data_mmap_hash(), out=config.out
     ) as val_mmap_filepath:
-        # Build datasets without a transform first. We need to know
-        # `len(train_dataloader)` (which depends only on the dataset + batch
-        # size + drop_last) before we can fully resolve transform args. The
+        # Build datasets without a transform first. We need to know the number of
+        # train batches (which depends only on the dataset + batch size + drop_last +
+        # number of devices) before we can fully resolve transform args. The
         # transform is installed explicitly on the dataset further below.
         train_dataset: TaskDataset = helpers.get_dataset(
             fabric=fabric,
@@ -1457,7 +1457,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )
-        train_num_batches = len(train_dataloader)
+        train_num_batches = helpers.get_num_batches_per_device(
+            dataloader=train_dataloader, num_devices=fabric.world_size
+        )
         if train_num_batches == 0:
             raise RuntimeError(
                 "Training dataloader is empty. This can happen because training "
