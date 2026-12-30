@@ -247,6 +247,51 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
             with pytest.raises(ValueError, match="must be larger than output_size"):
                 transform_args.resolve_auto(model_init_args={"patch_size": 16})
 
+    @pytest.mark.parametrize(
+        "transform_args_cls, patch_size, default",
+        [
+            (LTDETRObjectDetectionTrainTransformArgs, 16, 640),
+            (LTDETRv2ObjectDetectionTrainTransformArgs, 16, 640),
+            (DINOv2LTDETRObjectDetectionTrainTransformArgsV2, 14, 644),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "resize, expected",
+        [
+            (None, (None, None)),
+            ({}, (None, None)),
+            ({"height": 1120}, (1120, None)),
+            ({"height": 1120, "width": 896}, (1120, 896)),
+        ],
+    )
+    def test_resolve_auto__image_size_from_resize(
+        self,
+        transform_args_cls: type[LTDETRObjectDetectionTransformArgs],
+        patch_size: int,
+        default: int,
+        resize: dict[str, int] | None,
+        expected: tuple[int | None, int | None],
+    ) -> None:
+        if resize is not None:
+            resize = {"height": "auto", "width": "auto", **resize}  # type: ignore
+        transform_args = transform_args_cls.model_validate({"resize": resize})
+        transform_args.resolve_auto(model_init_args={"patch_size": patch_size})
+        expected_size = (expected[0] or default, expected[1] or default)
+        assert transform_args.image_size == expected_size
+        if transform_args.resize is not None:
+            resize_args = transform_args.resize
+            assert (resize_args.height, resize_args.width) == expected_size
+
+    def test_resolve_auto__image_size_from_resize_over_model(self) -> None:
+        transform_args = LTDETRObjectDetectionTrainTransformArgs.model_validate(
+            {"resize": {"height": 1024, "width": 1024}}
+        )
+        transform_args.resolve_auto(
+            model_init_args={"patch_size": 16, "image_size": (640, 640)}
+        )
+        assert transform_args.image_size == (1024, 1024)
+        assert max(_get_effective_sizes(transform_args)) == (1280, 1280)
+
     def test_resolve_auto__collate_batch_sizes(self) -> None:
         transform_args = LTDETRObjectDetectionTrainTransformArgs(
             image_size=(1280, 1280), mixup=None, copyblend=None

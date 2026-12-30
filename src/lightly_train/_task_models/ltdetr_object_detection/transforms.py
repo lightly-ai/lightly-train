@@ -26,6 +26,7 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
     resolve_image_size_for_patch_size,
+    resolve_image_size_from_resize,
     resolve_ltdetr_step_schedule_for_augmentation,
 )
 from lightly_train._transforms.transform import (
@@ -246,10 +247,13 @@ class LTDETRObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs
         patch_size: int | None = model_init_args.get("patch_size")
 
         if self.image_size == "auto":
-            self.image_size = resolve_image_size_for_patch_size(
-                model_init_args,
-                default_image_size=(640, 640),
-                patch_size=patch_size,
+            self.image_size = resolve_image_size_from_resize(
+                self.resize,
+                default_image_size=resolve_image_size_for_patch_size(
+                    model_init_args,
+                    default_image_size=(640, 640),
+                    patch_size=patch_size,
+                ),
             )
 
         # Must be resolved before scale_jitter.sizes.
@@ -608,7 +612,10 @@ class DINOv2LTDETRObjectDetectionTrainTransformArgsV2(
         super().resolve_auto(model_init_args=model_init_args)
 
         if self.image_size == "auto":
-            self.image_size = tuple(model_init_args.get("image_size", (644, 644)))
+            self.image_size = resolve_image_size_from_resize(
+                self.resize,
+                default_image_size=tuple(model_init_args.get("image_size", (644, 644))),
+            )
 
         height, width = self.image_size
         for field_name in self.__class__.model_fields:
