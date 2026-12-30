@@ -131,11 +131,15 @@ class YOLOOrientedObjectDetectionDataset(TaskDataset):
         )
 
         bboxes_np = yolo_helpers.oriented_bbox_from_corners(corners_np)
+        # Torchvision expects counter-clockwise angles in degrees.
+        bboxes_np[:, 4] = -np.rad2deg(bboxes_np[:, 4])
 
         tv_bboxes = tv_tensors.BoundingBoxes(  # type: ignore[call-arg]
             torch.from_numpy(bboxes_np),
             format=tv_tensors.BoundingBoxFormat.CXCYWHR,
             canvas_size=(h, w),
+            # Clamping would shrink boxes that are partially outside of the image.
+            clamping_mode=None,
         )
 
         transform_input = {
