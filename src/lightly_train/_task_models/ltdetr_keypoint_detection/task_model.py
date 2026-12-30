@@ -78,8 +78,7 @@ class LTDETRKeypointDetection(
 
         Args:
             model_name:
-                The model name. For example ``"ltdetrv2-pose-s"`` or
-                ``"edgecrafter/ecvitt-ltdetr-pose"``.
+                The model name. For example ``"ltdetrv2-pose-s"``.
             classes:
                 A dict mapping class IDs to class names.
             image_size:
@@ -203,25 +202,6 @@ class LTDETRKeypointDetection(
     @classmethod
     def list_model_names(cls) -> list[str]:
         return LTDETR_POSE_MODEL_REGISTRY.list_model_names()
-
-    @classmethod
-    def parse_model_name(cls, model_name: str) -> dict[str, str]:
-        """Resolve a registered model alias into its package/backbone parts."""
-        try:
-            config = LTDETR_POSE_MODEL_REGISTRY.get(alias=model_name)()
-        except KeyError:
-            raise ValueError(
-                f"Model name '{model_name}' is not supported. Available "
-                f"models are: {cls.list_model_names()}."
-            )
-        package_name, backbone_name = package_helpers.parse_model_name(
-            config.backbone_name
-        )
-        return {
-            "package_name": package_name,
-            "model_name": f"{package_name}/{backbone_name}-{cls.model_suffix}",
-            "backbone_name": backbone_name,
-        }
 
     @property
     def model_input_spec(self) -> ModelInputSpec:

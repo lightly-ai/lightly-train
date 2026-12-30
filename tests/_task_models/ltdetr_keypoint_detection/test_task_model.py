@@ -31,13 +31,6 @@ from lightly_train._task_models.ltdetr_keypoint_detection.task_model import (
 
 from ...helpers import assert_onnx_outputs_close
 
-MODEL_NAMES = [
-    ("ltdetrv2-pose-s", "edgecrafter/ecvitt-ltdetr-pose", "ecvitt"),
-    ("ltdetrv2-pose-m", "edgecrafter/ecvittplus-ltdetr-pose", "ecvittplus"),
-    ("ltdetrv2-pose-l", "edgecrafter/ecvits-ltdetr-pose", "ecvits"),
-    ("ltdetrv2-pose-x", "edgecrafter/ecvitsplus-ltdetr-pose", "ecvitsplus"),
-]
-
 
 def _create_model(
     model_name: str = "_ltdetrv2-pose-s-notpretrained",
@@ -93,18 +86,13 @@ class TestLTDETRKeypointDetection:
         assert not any(p.requires_grad for p in model.backbone.parameters())
         assert not model.backbone.training
 
-    @pytest.mark.parametrize("alias, canonical, backbone_name", MODEL_NAMES)
-    def test_parse_model_name(
-        self, alias: str, canonical: str, backbone_name: str
-    ) -> None:
-        for name in (alias, canonical):
-            assert LTDETRKeypointDetection.is_supported_model(name)
-            assert name in LTDETRKeypointDetection.list_model_names()
-            assert LTDETRKeypointDetection.parse_model_name(name) == {
-                "package_name": "edgecrafter",
-                "model_name": canonical,
-                "backbone_name": backbone_name,
-            }
+    def test_list_model_names(self) -> None:
+        assert LTDETRKeypointDetection.list_model_names() == [
+            "ltdetrv2-pose-s",
+            "ltdetrv2-pose-m",
+            "ltdetrv2-pose-l",
+            "ltdetrv2-pose-x",
+        ]
 
     @pytest.mark.parametrize(
         "model_name, num_layers, dim_feedforward",

@@ -27,23 +27,7 @@ LTDETR_POSE_MODEL_REGISTRY: ModelRegistry[LTDETRConfig] = ModelRegistry()
 
 
 class LTDETRv2PoseConfigRegistry(ConfigsNamespace):
-    @LTDETR_POSE_MODEL_REGISTRY.register("edgecrafter/_ecvittest-ltdetr-pose")
-    class EdgeCrafterECViTTest(LTDETRBaseConfig.ViTTest):
-        version: Literal["v2"] = "v2"
-        backbone_name: str = "edgecrafter/_ecvittest-notpretrained"
-        transformer: PoseTransformerConfig = Field(
-            default_factory=LTDETRPoseTransformerConfig.ViTTest
-        )
-        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
-            default_factory=ECViTBackboneWrapperConfig
-        )
-        backbone_args: dict[str, Any] = Field(
-            default_factory=lambda: {"patch_size": 16}
-        )
-
-    @LTDETR_POSE_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitt-ltdetr-pose", "ltdetrv2-pose-s"
-    )
+    @LTDETR_POSE_MODEL_REGISTRY.register("ltdetrv2-pose-s")
     class EdgeCrafterECViTTiny(LTDETRBaseConfig.ViTTiny):
         version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/ecvitt"
@@ -79,9 +63,7 @@ class LTDETRv2PoseConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
-    @LTDETR_POSE_MODEL_REGISTRY.register(
-        "edgecrafter/ecvittplus-ltdetr-pose", "ltdetrv2-pose-m"
-    )
+    @LTDETR_POSE_MODEL_REGISTRY.register("ltdetrv2-pose-m")
     class EdgeCrafterECViTTinyPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/ecvittplus"
@@ -98,9 +80,7 @@ class LTDETRv2PoseConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
-    @LTDETR_POSE_MODEL_REGISTRY.register(
-        "edgecrafter/ecvits-ltdetr-pose", "ltdetrv2-pose-l"
-    )
+    @LTDETR_POSE_MODEL_REGISTRY.register("ltdetrv2-pose-l")
     class EdgeCrafterECViTSmall(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/ecvits"
@@ -117,9 +97,7 @@ class LTDETRv2PoseConfigRegistry(ConfigsNamespace):
             default_factory=lambda: {"patch_size": 16}
         )
 
-    @LTDETR_POSE_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitsplus-ltdetr-pose", "ltdetrv2-pose-x"
-    )
+    @LTDETR_POSE_MODEL_REGISTRY.register("ltdetrv2-pose-x")
     class EdgeCrafterECViTSmallPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/ecvitsplus"
