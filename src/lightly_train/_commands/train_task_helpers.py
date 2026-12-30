@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass
 from json import JSONEncoder
 from pathlib import Path
@@ -36,9 +37,10 @@ from pydantic import TypeAdapter
 from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
+from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
 from lightly_train._data._serialize import memory_mapped_sequence
@@ -127,6 +129,9 @@ except ImportError:
     mlflow = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+# Default drop_last of the train dataloader.
+TRAIN_DROP_LAST = True
 
 _CheckpointLoadResult: TypeAlias = Tuple[
     Optional[CheckpointDict],
@@ -667,10 +672,116 @@ def get_dataset(
     )
 
 
-def get_train_dataloader(
-    fabric: Fabric,
+@dataclass(frozen=True)
+class TrainBatchInfo:
+    """Batch sizes and counts of a training run.
+
+    Naming:
+        - batch: One forward/backward pass on one device.
+        - step: One optimizer step. Consists of `gradient_accumulation_steps` batches
+          on every device.
+        - per_device: Value for a single device.
+        - global: Sum over all devices and nodes.
+        - effective: Includes gradient accumulation.
+        - per_step, per_epoch, per_training: Period that a count refers to.
+
+    Attributes:
+        batch_size_per_device: Number of samples per batch.
+        global_batch_size: `batch_size_per_device * num_devices`. Resolved value of
+            the public `batch_size` argument.
+        gradient_accumulation_steps: Number of batches per step and device.
+        effective_global_batch_size:
+            `global_batch_size * gradient_accumulation_steps`.
+        num_batches_per_epoch_per_device: Number of batches in one pass over the
+            dataset. Independent of gradient accumulation.
+    """
+
+    batch_size_per_device: int
+    global_batch_size: int
+    gradient_accumulation_steps: int
+    effective_global_batch_size: int
+    num_batches_per_epoch_per_device: int
+
+
+def get_train_batch_info(
+    batch_size: int | Literal["auto"],
+    gradient_accumulation_steps: int | Literal["auto"],
+    reference_effective_global_batch_size: int,
     dataset: TaskDataset,
-    batch_size: int,
+    num_devices: int,
+    loader_args: dict[str, Any] | None,
+) -> TrainBatchInfo:
+    """Resolves all batch sizes and counts for training.
+
+    Args:
+        batch_size: Global batch size. 'auto' uses
+            `reference_effective_global_batch_size`.
+        gradient_accumulation_steps: Number of batches per optimizer step. 'auto' keeps
+            the effective global batch size close to
+            `reference_effective_global_batch_size`.
+        reference_effective_global_batch_size: Effective global batch size for which the
+            model's default hyperparameters are tuned.
+        dataset: Train dataset.
+        num_devices: Total number of devices across all nodes.
+        loader_args: Additional dataloader arguments set by the user.
+
+    Raises:
+        ValueError: If gradient_accumulation_steps < 1 or if the global batch size is
+            not divisible by num_devices.
+    """
+    global_batch_size = common_helpers.get_global_batch_size(
+        global_batch_size=(
+            reference_effective_global_batch_size
+            if batch_size == "auto"
+            else batch_size
+        ),
+        dataset=dataset,
+        total_num_devices=num_devices,
+        loader_args=loader_args,
+    )
+    batch_size_per_device = global_batch_size // num_devices
+
+    accumulation_steps = (
+        max(1, reference_effective_global_batch_size // global_batch_size)
+        if gradient_accumulation_steps == "auto"
+        else gradient_accumulation_steps
+    )
+    if accumulation_steps < 1:
+        raise ValueError(
+            f"gradient_accumulation_steps must be >= 1, got {accumulation_steps}."
+        )
+
+    loader_args = {} if loader_args is None else loader_args
+    sampler = loader_args.get("sampler")
+    if num_devices > 1 and isinstance(sampler, (RandomSampler, SequentialSampler)):
+        # Fabric replaces these samplers with a DistributedSampler over the dataset.
+        sampler = None
+    num_samples_per_epoch_global = len(dataset if sampler is None else sampler)
+    # Same rounding as torch.utils.data.DistributedSampler.
+    num_samples_per_epoch_per_device = math.ceil(
+        num_samples_per_epoch_global / num_devices
+    )
+    if loader_args.get("drop_last", TRAIN_DROP_LAST):
+        num_batches_per_epoch_per_device = (
+            num_samples_per_epoch_per_device // batch_size_per_device
+        )
+    else:
+        num_batches_per_epoch_per_device = math.ceil(
+            num_samples_per_epoch_per_device / batch_size_per_device
+        )
+
+    return TrainBatchInfo(
+        batch_size_per_device=batch_size_per_device,
+        global_batch_size=global_batch_size,
+        gradient_accumulation_steps=accumulation_steps,
+        effective_global_batch_size=global_batch_size * accumulation_steps,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
+    )
+
+
+def get_train_dataloader(
+    dataset: TaskDataset,
+    batch_size_per_device: int,
     num_workers: int,
     loader_args: dict[str, Any] | None = None,
 ) -> DataLoader[TaskDatasetItem]:
@@ -678,10 +789,10 @@ def get_train_dataloader(
     # TODO(Guarin, 07/25): Persistent workers by default?
     dataloader_kwargs: dict[str, Any] = dict(
         dataset=dataset,
-        batch_size=batch_size // fabric.world_size,
+        batch_size=batch_size_per_device,
         shuffle=True,
         num_workers=num_workers,
-        drop_last=True,
+        drop_last=TRAIN_DROP_LAST,
         timeout=timeout,
     )
     if loader_args is not None:
@@ -744,38 +855,6 @@ def disable_persistent_workers_for_step_aware_transforms(
 
 def get_steps(steps: int | Literal["auto"], default_steps: int) -> int:
     return default_steps if steps == "auto" else steps
-
-
-def get_gradient_accumulation_steps(
-    gradient_accumulation_steps: int | Literal["auto"],
-    global_batch_size: int,
-    default_batch_size: int,
-) -> int:
-    """Returns the number of gradient accumulation steps.
-
-    When 'auto', activates gradient accumulation when global_batch_size is
-    smaller than default_batch_size. The number of steps is set to
-    max(1, default_batch_size // global_batch_size) to keep the effective
-    batch size as close as possible to the model's default batch size.
-
-    Args:
-        gradient_accumulation_steps: Number of steps or 'auto'.
-        global_batch_size: The global batch size across all devices.
-        default_batch_size: The model's default batch size.
-
-    Returns:
-        The number of gradient accumulation steps.
-
-    Raises:
-        ValueError: If gradient_accumulation_steps < 1.
-    """
-    if gradient_accumulation_steps == "auto":
-        return max(1, default_batch_size // global_batch_size)
-    if gradient_accumulation_steps < 1:
-        raise ValueError(
-            f"gradient_accumulation_steps must be >= 1, got {gradient_accumulation_steps}."
-        )
-    return gradient_accumulation_steps
 
 
 def get_train_model_cls(model_name: str, task: str) -> type[TrainModel]:

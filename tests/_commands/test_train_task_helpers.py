@@ -8,22 +8,34 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import Any, Literal, cast
 
 import pytest
 import torch
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from torch.utils.data import (
+    DistributedSampler,
+    RandomSampler,
+    Sampler,
+    SequentialSampler,
+    TensorDataset,
+    WeightedRandomSampler,
+)
 
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
+    TrainBatchInfo,
     get_best_metrics,
+    get_train_batch_info,
+    get_train_dataloader,
     get_train_model_args,
     get_train_model_cls,
     get_transform_args,
     load_checkpoint,
     log_step,
 )
+from lightly_train._data.task_dataset import TaskDataset
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
@@ -435,6 +447,108 @@ def test_get_train_model_cls__dinov2_ltdetr_dsp_is_unsupported() -> None:
     with pytest.raises(ValueError, match="Unsupported model name"):
         get_train_model_cls(
             model_name="dinov2/vits14-ltdetr-dsp", task="object_detection"
+        )
+
+
+def _make_dataset(num_samples: int) -> TaskDataset:
+    return cast(TaskDataset, TensorDataset(torch.zeros(num_samples)))
+
+
+@pytest.mark.parametrize(
+    "batch_size, gradient_accumulation_steps, num_devices, expected",
+    [
+        ("auto", "auto", 1, TrainBatchInfo(16, 16, 1, 16, 6)),
+        ("auto", "auto", 2, TrainBatchInfo(8, 16, 1, 16, 6)),
+        (4, "auto", 2, TrainBatchInfo(2, 4, 4, 16, 24)),
+        (6, "auto", 2, TrainBatchInfo(3, 6, 2, 12, 16)),
+        (32, "auto", 2, TrainBatchInfo(16, 32, 1, 32, 3)),
+        (8, 2, 2, TrainBatchInfo(4, 8, 2, 16, 12)),
+        (8, 1, 2, TrainBatchInfo(4, 8, 1, 8, 12)),
+    ],
+)
+def test_get_train_batch_info(
+    batch_size: int | Literal["auto"],
+    gradient_accumulation_steps: int | Literal["auto"],
+    num_devices: int,
+    expected: TrainBatchInfo,
+) -> None:
+    info = get_train_batch_info(
+        batch_size=batch_size,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        reference_effective_global_batch_size=16,
+        dataset=_make_dataset(num_samples=96),
+        num_devices=num_devices,
+        loader_args=None,
+    )
+    assert info == expected
+
+
+@pytest.mark.parametrize("num_samples", [3, 31, 32, 100])
+@pytest.mark.parametrize("num_devices", [1, 2, 4])
+@pytest.mark.parametrize("drop_last", [None, True, False])
+def test_get_train_batch_info__num_batches_matches_distributed_dataloader(
+    num_samples: int, num_devices: int, drop_last: bool | None
+) -> None:
+    dataset = _make_dataset(num_samples=num_samples)
+    loader_args: dict[str, Any] = {"batch_size": 8}
+    if drop_last is not None:
+        loader_args["drop_last"] = drop_last
+    info = get_train_batch_info(
+        batch_size="auto",
+        gradient_accumulation_steps="auto",
+        reference_effective_global_batch_size=16,
+        dataset=dataset,
+        num_devices=num_devices,
+        loader_args=loader_args,
+    )
+    dataloader = get_train_dataloader(
+        dataset=dataset,
+        batch_size_per_device=info.batch_size_per_device,
+        num_workers=0,
+        loader_args={
+            **loader_args,
+            "sampler": DistributedSampler(dataset, num_replicas=num_devices, rank=0),
+            "shuffle": False,
+        },
+    )
+    assert info.batch_size_per_device == 8
+    assert info.num_batches_per_epoch_per_device == len(dataloader)
+
+
+@pytest.mark.parametrize(
+    "sampler, num_devices, expected",
+    [
+        (RandomSampler(range(96), replacement=True, num_samples=40), 1, 5),
+        # Fabric replaces the sampler and ignores its length.
+        (RandomSampler(range(96), replacement=True, num_samples=40), 2, 12),
+        (SequentialSampler(range(40)), 2, 12),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 1, 5),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 2, 5),
+    ],
+)
+def test_get_train_batch_info__sampler(
+    sampler: Sampler[int], num_devices: int, expected: int
+) -> None:
+    info = get_train_batch_info(
+        batch_size=8,
+        gradient_accumulation_steps=1,
+        reference_effective_global_batch_size=16,
+        dataset=_make_dataset(num_samples=96),
+        num_devices=num_devices,
+        loader_args={"sampler": sampler},
+    )
+    assert info.num_batches_per_epoch_per_device == expected
+
+
+def test_get_train_batch_info__invalid_gradient_accumulation_steps() -> None:
+    with pytest.raises(ValueError, match="gradient_accumulation_steps must be >= 1"):
+        get_train_batch_info(
+            batch_size=8,
+            gradient_accumulation_steps=0,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=1,
+            loader_args=None,
         )
 
 
