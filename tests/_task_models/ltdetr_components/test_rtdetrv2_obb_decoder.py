@@ -43,34 +43,38 @@ def _create_features(image_size: tuple[int, int] = (64, 64)) -> list[Tensor]:
 
 class TestOrientedMSDeformableAttention:
     @pytest.mark.parametrize(
-        "spatial_shape, angle, expected_offset",
+        "spatial_shape, angle, expected_size",
         [
-            # Box size is 0.4 x 0.2. The offset scale is 0.5.
-            ((8, 8), 0.0, (0.2, 0.1)),
-            ((8, 8), 0.5, (-0.1, 0.2)),
+            ((8, 8), 0.0, (0.4, 0.2)),
+            ((8, 8), 0.5, (-0.2, 0.4)),
             # w and h are relative to the width, which is the longer side.
-            ((4, 8), 0.0, (0.2, 0.2)),
-            ((4, 8), 0.5, (-0.1, 0.4)),
+            ((4, 8), 0.0, (0.4, 0.4)),
+            ((4, 8), 0.5, (-0.2, 0.8)),
         ],
     )
     def test_get_sampling_locations(
         self,
         spatial_shape: tuple[int, int],
         angle: float,
-        expected_offset: tuple[float, float],
+        expected_size: tuple[float, float],
     ) -> None:
         attention = OrientedMSDeformableAttention(  # type: ignore[no-untyped-call]
-            embed_dim=16, num_heads=2, num_levels=1, num_points=1
+            embed_dim=16, num_heads=2, num_levels=1, num_points=4
         )
+        sampling_offsets = torch.randn(1, 1, 2, 4, 2)
 
         locations = attention.get_sampling_locations(
             reference_points=torch.tensor([[[[0.5, 0.6, 0.4, 0.2, angle]]]]),
-            sampling_offsets=torch.ones(1, 1, 2, 1, 2),
+            sampling_offsets=sampling_offsets,
+            num_points_scale=torch.full((4, 1), 0.25),
             value_spatial_shapes=[spatial_shape],
         )
 
-        expected = torch.tensor([0.5, 0.6]) + torch.tensor(expected_offset)
-        torch.testing.assert_close(locations, expected.expand(1, 1, 2, 1, 2))
+        # The size is rotated and not the offsets. The offset scale is 0.5.
+        expected = torch.tensor([0.5, 0.6]) + (
+            sampling_offsets * 0.25 * torch.tensor(expected_size) * 0.5
+        )
+        torch.testing.assert_close(locations, expected)
 
 
 class TestRTDETRTransformerv2OBB:
@@ -119,5 +123,12 @@ class TestRTDETRTransformerv2OBB:
 
         assert anchors.shape == (1, 84, 5)
         assert valid_mask.shape == (1, 84, 1)
+        # Anchors are squares that double in size with every level.
+        sizes = anchors[0, :, 2:4].sigmoid()
+        expected_sizes = torch.tensor([0.05] * 64 + [0.1] * 16 + [0.2] * 4)
+        is_valid = valid_mask[0, :, 0]
+        torch.testing.assert_close(
+            sizes[is_valid], expected_sizes[is_valid, None].expand(-1, 2)
+        )
         angles = anchors[..., 4].sigmoid() * math.pi
         torch.testing.assert_close(angles, torch.full_like(angles, math.pi / 2))
