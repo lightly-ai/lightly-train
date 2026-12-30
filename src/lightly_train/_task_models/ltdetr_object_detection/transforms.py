@@ -12,6 +12,7 @@ from typing import Any, Literal, Sequence
 from albumentations import BboxParams
 from pydantic import Field
 
+from lightly_train._configs.validate import no_auto
 from lightly_train._task_models.ltdetr_components.ltdetr_geometry import (
     ltdetr_image_size_divisor,
 )
@@ -43,6 +44,19 @@ from lightly_train._transforms.transform import (
     ScaleJitterArgs,
 )
 from lightly_train.types import ImageSizeTuple
+
+# Sizes for image size 640. The image size is repeated to be sampled more often.
+_SCALE_JITTER_SIZES = (
+    *(480, 512, 544, 576, 608),
+    *([640] * 20),
+    *(672, 704, 736, 768, 800),
+)
+# Sizes for image size 644. Multiples of 2 * patch size.
+_DINOV2_SCALE_JITTER_SIZES = (
+    *(476, 504, 532, 560, 588, 616),
+    *([644] * 20),
+    *(672, 700, 728, 756, 784, 812),
+)
 
 
 class LTDETRObjectDetectionRandomPhotometricDistortArgs(RandomPhotometricDistortArgs):
@@ -103,38 +117,8 @@ class LTDETRObjectDetectionRandomFlipArgs(RandomFlipArgs):
 
 
 class LTDETRObjectDetectionScaleJitterArgs(ScaleJitterArgs):
-    sizes: Sequence[tuple[int, int]] | None = [
-        (480, 480),
-        (512, 512),
-        (544, 544),
-        (576, 576),
-        (608, 608),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (640, 640),
-        (672, 672),
-        (704, 704),
-        (736, 736),
-        (768, 768),
-        (800, 800),
-    ]
+    # "auto" scales the default sizes with the image size.
+    sizes: Sequence[tuple[int, int]] | Literal["auto"] | None = "auto"
     min_scale: float | None = None
     max_scale: float | None = None
     num_scales: int | None = None
@@ -145,6 +129,15 @@ class LTDETRObjectDetectionScaleJitterArgs(ScaleJitterArgs):
     # no_aug_epoch is scaled following a certain rule. See :func:`resolve_ltdetr_step_schedule` for the full algorithm.
     # None means scale jitter is always on.
     step_stop: int | Literal["auto"] | None = "auto"
+
+    def resolve_auto(self, height: int, width: int) -> None:
+        if self.sizes == "auto":
+            self.sizes = _scale_sizes(
+                sizes=_SCALE_JITTER_SIZES,
+                base_size=640,
+                image_size=(height, width),
+                divisible_by=no_auto(self.divisible_by) or 32,
+            )
 
 
 class LTDETRObjectDetectionMixUpArgs(MixUpArgs):
@@ -178,7 +171,7 @@ class LTDETRObjectDetectionCopyBlendArgs(CopyBlendArgs):
 class LTDETRObjectDetectionMosaicArgs(MosaicArgs):
     prob: float = 0.5
 
-    output_size: int = 320
+    output_size: int | Literal["auto"] = "auto"
     max_size: int | None = None
     rotation_range: float = 10.0
     translation_range: tuple[float, float] = (0.1, 0.1)
@@ -259,6 +252,22 @@ class LTDETRObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs
                 patch_size=patch_size,
             )
 
+        # Must be resolved before scale_jitter.sizes.
+        if self.scale_jitter is not None:
+            if self.scale_jitter.divisible_by == "auto":
+                if patch_size is not None:
+                    # This is multiplied by 2 to account for the common ViT design. In
+                    # our case (05/26) the ViT output a single (H)x(W) scale feature
+                    # map and we make a multi-scale from it with the next scales
+                    # (H/2)x(W/2), (H)x(W) and (2H)x(2W). That's why we need it to be divisible_by
+                    # 2*patch_size, to account for this 2x smaller feature map.
+                    # You can take a look at the forward of the DINOv3STAs class.
+                    self.scale_jitter.divisible_by = ltdetr_image_size_divisor(
+                        patch_size
+                    )
+                else:
+                    self.scale_jitter.divisible_by = None
+
         height, width = self.image_size
         for field_name in self.__class__.model_fields:
             field = getattr(self, field_name)
@@ -285,21 +294,6 @@ class LTDETRObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs
                     self.num_channels = 3
                 else:
                     self.num_channels = len(self.normalize.mean)
-
-        if self.scale_jitter is not None:
-            if self.scale_jitter.divisible_by == "auto":
-                if patch_size is not None:
-                    # This is multiplied by 2 to account for the common ViT design. In
-                    # our case (05/26) the ViT output a single (H)x(W) scale feature
-                    # map and we make a multi-scale from it with the next scales
-                    # (H/2)x(W/2), (H)x(W) and (2H)x(2W). That's why we need it to be divisible_by
-                    # 2*patch_size, to account for this 2x smaller feature map.
-                    # You can take a look at the forward of the DINOv3STAs class.
-                    self.scale_jitter.divisible_by = ltdetr_image_size_divisor(
-                        patch_size
-                    )
-                else:
-                    self.scale_jitter.divisible_by = None
 
     def resolve_step_schedule(
         self,
@@ -483,41 +477,8 @@ class DINOv2LTDETRObjectDetectionRandomFlipArgsV2(RandomFlipArgs):
 
 
 class DINOv2LTDETRObjectDetectionScaleJitterArgsV2(ScaleJitterArgs):
-    # Sizes must be multiples of patch size * 2
-    sizes: Sequence[tuple[int, int]] | None = [
-        (476, 476),
-        (504, 504),
-        (532, 532),
-        (560, 560),
-        (588, 588),
-        (616, 616),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (644, 644),
-        (672, 672),
-        (700, 700),
-        (728, 728),
-        (756, 756),
-        (784, 784),
-        (812, 812),
-    ]
+    # "auto" scales the default sizes with the image size.
+    sizes: Sequence[tuple[int, int]] | Literal["auto"] | None = "auto"
     min_scale: float | None = None
     max_scale: float | None = None
     num_scales: int | None = None
@@ -528,6 +489,15 @@ class DINOv2LTDETRObjectDetectionScaleJitterArgsV2(ScaleJitterArgs):
     # no_aug_epoch is scaled following a certain rule. See :func:`resolve_ltdetr_step_schedule` for the full algorithm.
     # None means scale jitter is always on.
     step_stop: int | Literal["auto"] | None = "auto"
+
+    def resolve_auto(self, height: int, width: int) -> None:
+        if self.sizes == "auto":
+            self.sizes = _scale_sizes(
+                sizes=_DINOV2_SCALE_JITTER_SIZES,
+                base_size=644,
+                image_size=(height, width),
+                divisible_by=no_auto(self.divisible_by) or 28,
+            )
 
 
 class DINOv2LTDETRObjectDetectionMixUpArgsV2(MixUpArgs):
@@ -561,7 +531,7 @@ class DINOv2LTDETRObjectDetectionCopyBlendArgsV2(CopyBlendArgs):
 class DINOv2LTDETRObjectDetectionMosaicArgsV2(MosaicArgs):
     prob: float = 0.5
 
-    output_size: int = 320
+    output_size: int | Literal["auto"] = "auto"
     max_size: int | None = None
     rotation_range: float = 10.0
     translation_range: tuple[float, float] = (0.1, 0.1)
@@ -754,3 +724,26 @@ class DINOv2LTDETRObjectDetectionTrainTransformV2(LTDETRObjectDetectionTransform
 
 class DINOv2LTDETRObjectDetectionValTransformV2(LTDETRObjectDetectionTransform):
     transform_args_cls = DINOv2LTDETRObjectDetectionValTransformArgsV2
+
+
+def _scale_sizes(
+    sizes: Sequence[int],
+    base_size: int,
+    image_size: tuple[int, int],
+    divisible_by: int,
+) -> list[tuple[int, int]]:
+    """Scale square sizes by image_size / base_size and round to divisible_by."""
+
+    def _round(size: float) -> int:
+        return max(round(size / divisible_by), 1) * divisible_by
+
+    # Round before scaling so that the base size always maps to the image size.
+    base_size = _round(base_size)
+    height, width = image_size
+    return [
+        (
+            _round(_round(size) * height / base_size),
+            _round(_round(size) * width / base_size),
+        )
+        for size in sizes
+    ]
