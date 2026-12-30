@@ -90,6 +90,14 @@ class TestRTDETRTransformerv2OBB:
         assert output["pred_boxes"].min() >= 0
         assert output["pred_boxes"].max() <= 1
 
+    def test_forward__eval_boxes_are_fp32_with_autocast(self) -> None:
+        decoder = _create_decoder().eval()
+
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            output = decoder(_create_features())
+
+        assert output["pred_boxes"].dtype == torch.float32
+
     def test_forward__train_boxes_match_eval_boxes(self) -> None:
         decoder = _create_decoder()
         features = _create_features()

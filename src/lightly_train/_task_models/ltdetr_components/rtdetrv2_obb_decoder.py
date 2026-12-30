@@ -119,7 +119,8 @@ class OrientedTransformerDecoder(TransformerDecoder):
                 all_logits.append(score_head[i](output))
             elif i == self.eval_idx:
                 all_logits.append(score_head[i](output))
-                all_boxes.append(next_boxes.to(dtype=output.dtype))
+                # Half precision is not enough for small boxes.
+                all_boxes.append(next_boxes)
                 break
             boxes = next_boxes.to(dtype=output.dtype)
         return torch.stack(all_boxes), torch.stack(all_logits)
