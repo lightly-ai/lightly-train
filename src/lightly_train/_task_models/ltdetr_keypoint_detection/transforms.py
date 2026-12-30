@@ -158,15 +158,14 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
-        # Unlike in object detection, mixup does not stop together with mosaic.
-        if self.mixup is not None and self.mixup.step_stop == "auto":
-            self.mixup.step_stop = step_stop
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
             mosaic_mixup_step_stop=step_start + (step_stop - step_start) // 2,
+            # Unlike in object detection, mixup does not stop together with mosaic.
+            mixup_step_stop=step_stop,
             strong_aug_step_stop=step_stop,
         )
 

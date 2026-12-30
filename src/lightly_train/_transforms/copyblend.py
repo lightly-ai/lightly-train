@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 import numpy as np
 
-from lightly_train._transforms.keypoint_labels import KeypointLabels
+from lightly_train._transforms.keypoint_labels import BORDER_TOLERANCE, KeypointLabels
 
 if TYPE_CHECKING:
     _Int64Array = np.ndarray[Any, np.dtype[np.int64]]
@@ -320,7 +320,9 @@ def _copy_keypoint_labels(
 ) -> KeypointLabels:
     """Moves keypoints with their box. Keypoints outside of the box are not copied."""
     offset = labels.keypoints - source_bbox[:2]
-    is_in_bbox = (np.abs(offset) <= source_bbox[2:] / 2.0).all(axis=-1)
+    is_in_bbox = (np.abs(offset) <= source_bbox[2:] / 2.0 + BORDER_TOLERANCE).all(
+        axis=-1
+    )
     visibility = np.where(is_in_bbox, labels.visibility, 0)
     return KeypointLabels(
         keypoints=np.where(visibility[..., None] > 0, dest_bbox[:2] + offset, 0.0),
