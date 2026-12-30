@@ -32,7 +32,7 @@ from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
 )
 from lightly_train.types import KeypointDetectionBatch
 
-_MODEL_NAME = "edgecrafter/_ecvittest-ltdetr-pose"
+_MODEL_NAME = "_ltdetrv2-pose-test"
 
 
 def _create_data_args() -> YOLOKeypointDetectionDataArgs:

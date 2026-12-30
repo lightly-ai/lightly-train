@@ -366,7 +366,7 @@ def test_train_keypoint_detection(tmp_path: Path, data_format: str) -> None:
     lightly_train.train_keypoint_detection(
         out=out,
         data=data_args,
-        model="edgecrafter/_ecvittest-ltdetr-pose",
+        model="_ltdetrv2-pose-test",
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
         devices=1,
         batch_size=2,
@@ -405,7 +405,7 @@ def test_train_keypoint_detection__checkpoint_with_other_classes_and_keypoints(
                 "train": {"annotations": str(data / "train.json"), "images": "train"},
                 "val": {"annotations": str(data / "val.json"), "images": "val"},
             },
-            model="edgecrafter/_ecvittest-ltdetr-pose",
+            model="_ltdetrv2-pose-test",
             checkpoint=checkpoint,
             accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
             devices=1,
