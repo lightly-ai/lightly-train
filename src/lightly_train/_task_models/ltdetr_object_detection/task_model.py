@@ -98,7 +98,7 @@ def _resolve_transformer_config(
     config: LTDETRConfig, decoder_name: _LTDETRDecoderName | None
 ) -> _TransformerConfig:
     """Make backwards-compatible transformer config resolution for LTDETR task models."""
-    assert config.transformer.decoder_name != "pose"
+    assert config.transformer.decoder_name in ("rtdetrv2", "dfine")
     resolved_decoder_name = decoder_name or config.transformer.decoder_name
     if resolved_decoder_name == config.transformer.decoder_name:
         return config.transformer

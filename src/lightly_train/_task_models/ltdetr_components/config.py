@@ -218,6 +218,10 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
         act: str = "silu"
         upsample: bool = True
 
+    class ViTLargeOBB(ViTLarge):
+        hidden_dim: int = 384
+        dim_feedforward: int = 2048
+
     class ViTGiant(HybridEncoderConfig):
         in_channels: list[int] = [1536, 1536, 1536]
         feat_strides: list[int] | Literal["auto"] = "auto"
@@ -366,6 +370,45 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
         num_queries: int = 300
         num_points: list[int] = [3, 6, 3]
         dim_feedforward: int = 12288
+
+
+class RTDETRTransformerv2OBBConfig(PydanticConfig):
+    decoder_name: Literal["rtdetrv2_obb"] = "rtdetrv2_obb"
+    feat_channels: list[int]
+    feat_strides: list[int] | Literal["auto"] = "auto"
+    hidden_dim: int
+    num_levels: int = 3
+    num_layers: int
+    num_queries: int = 300
+    num_denoising: int = 100
+    label_noise_ratio: float = 0.5
+    box_noise_scale: float = 1.0
+    eval_idx: int = -1
+    num_points: list[int] = Field(default_factory=lambda: [4, 4, 4])
+    dim_feedforward: int
+
+    def resolve_auto(self, patch_size: int | None) -> None:
+        patch_size = patch_size or 16
+        if self.feat_strides == "auto":
+            self.feat_strides = [
+                int(patch_size * (2 ** (i - 1))) for i in range(self.num_levels)
+            ]
+
+
+class LTDETRRTDETRTransformerv2OBBConfig(ConfigsNamespace):
+    class ViTTest(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [8, 8, 8]
+        hidden_dim: int = 8
+        num_layers: int = 2
+        num_queries: int = 20
+        dim_feedforward: int = 32
+
+    # Same size as the X model of RiO-DETR.
+    class ViTLarge(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [384, 384, 384]
+        hidden_dim: int = 384
+        num_layers: int = 4
+        dim_feedforward: int = 2048
 
 
 class DFINETransformerConfig(PydanticConfig):
@@ -735,7 +778,10 @@ class LTDETRConfig(PydanticConfig):
     backbone_name: str  # full "package/backbone" string, e.g. "dinov3/vits16"
     hybrid_encoder: HybridEncoderConfig
     transformer: Annotated[
-        RTDETRTransformerv2Config | DFINETransformerConfig | PoseTransformerConfig,
+        RTDETRTransformerv2Config
+        | RTDETRTransformerv2OBBConfig
+        | DFINETransformerConfig
+        | PoseTransformerConfig,
         Field(discriminator="decoder_name"),
     ]
     rtdetr_postprocessor: RTDETRPostProcessorConfig
