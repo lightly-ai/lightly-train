@@ -1455,14 +1455,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         )
 
         # TODO(Guarin, 07/25): Handle auto batch_size/num_workers.
-        # Build dataloaders without a collate function; we install the
-        # fully-resolved collate on the dataloader further below.
-        train_dataloader = helpers.get_train_dataloader(
-            dataset=train_dataset,
-            batch_size_per_device=batch_info.batch_size_per_device,
-            num_workers=config.num_workers,
-            loader_args=config.loader_args,
-        )
+        # Build the val dataloader without a collate function; we install the
+        # fully-resolved collate on the dataloader further below. The train dataloader
+        # is built further below because its arguments depend on the transforms.
         # TODO(Guarin, 07/25): Different batch_size/num_workers for validation?
         val_dataloader = helpers.get_val_dataloader(
             dataset=val_dataset,
@@ -1551,11 +1546,16 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         val_collate_fn = val_dataset.get_batch_collate_fn_cls()(
             split="val", transform_args=val_transform_args
         )
+        train_dataloader = helpers.get_train_dataloader(
+            dataset=train_dataset,
+            batch_size_per_device=batch_info.batch_size_per_device,
+            num_workers=config.num_workers,
+            loader_args=helpers.disable_persistent_workers_for_step_aware_transforms(
+                config.loader_args, train_transform, train_collate_fn
+            ),
+        )
         train_dataloader.collate_fn = train_collate_fn  # type: ignore[assignment]
         val_dataloader.collate_fn = val_collate_fn  # type: ignore[assignment]
-        helpers.disable_persistent_workers_for_step_aware_transforms(
-            train_dataloader, train_transform, train_collate_fn
-        )
         # Wrap dataloaders with fabric *after* installing the collate function.
         # fabric's _FabricDataLoader snapshots the underlying dataloader; assigning
         # collate_fn on the wrapper would not reach the iterator.
