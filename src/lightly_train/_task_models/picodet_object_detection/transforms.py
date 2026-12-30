@@ -137,7 +137,9 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
     random_rotate_90: RandomRotate90Args | None = None
     random_rotate: RandomRotationArgs | None = None
     image_size: tuple[int, int] | Literal["auto"] = "auto"
-    resize: ResizeArgs | None = None
+    resize: ResizeArgs | None = Field(
+        default_factory=lambda: ResizeArgs(height="auto", width="auto")
+    )
     scale_jitter: PicoDetScaleJitterArgs | None = Field(
         default_factory=PicoDetScaleJitterArgs
     )
@@ -165,6 +167,9 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
             )
 
         height, width = self.image_size
+        if self.scale_jitter is not None:
+            self.scale_jitter.resolve_auto(height=height, width=width)
+        self._resolve_scale_jitter_resize(image_size=(height, width))
         for field_name in self.__class__.model_fields:
             field = getattr(self, field_name)
             if hasattr(field, "resolve_auto"):

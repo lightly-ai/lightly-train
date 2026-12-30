@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from albumentations import BboxParams
 
 from lightly_train._task_models.ltdetr_object_detection.transforms import (
+    LTDETRObjectDetectionScaleJitterArgs,
     LTDETRObjectDetectionTrainTransformArgs,
 )
 from lightly_train._transforms.ltdetr_transforms.components import (
@@ -410,3 +412,27 @@ class TestStepScheduledCompose:
         assert sample_transform.requires_dataloader_reinitialization() is True
         sample_transform.mark_dataloader_as_reinitialized()
         assert sample_transform.requires_dataloader_reinitialization() is False
+
+    def test_get_transform__scale_jitter_resize(self) -> None:
+        args = self._get_args()
+        args.scale_jitter = LTDETRObjectDetectionScaleJitterArgs(
+            sizes=[(96, 128)], step_stop=10
+        )
+        sample_transform = StepScheduledCompose(args, scale_jitter_resize=(96, 128))
+        assert sample_transform.uses_step_dependent_worker_state() is True
+
+        shapes = []
+        for step in (8, 9, 10):
+            sample_transform.set_step(step)
+            transform = sample_transform.get_transform(skip_zoomout_ioucrop=False)
+            out = transform(
+                image=np.zeros((50, 40, 3), dtype=np.uint8),
+                bboxes=np.zeros((0, 4)),
+                class_labels=np.zeros(0, dtype=np.int64),
+            )
+            shapes.append(out["image"].shape[:2])
+            if step == 9:
+                sample_transform.mark_dataloader_as_reinitialized()
+                assert not sample_transform.requires_dataloader_reinitialization()
+        assert shapes == [(96, 128), (96, 128), _get_image_size()]
+        assert sample_transform.requires_dataloader_reinitialization() is True

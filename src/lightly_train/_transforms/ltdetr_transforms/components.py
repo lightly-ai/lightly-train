@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Callable
 
 import numpy as np
-from albumentations import Compose
+from albumentations import Compose, Resize
 
 from lightly_train._configs.validate import no_auto
 from lightly_train._transforms.ltdetr_transforms.transform_args import (
@@ -66,8 +66,23 @@ class StepScheduledCompose:
     inherit from.
     """
 
-    def __init__(self, transform_args: LTDETRTransformArgs) -> None:
+    def __init__(
+        self,
+        transform_args: LTDETRTransformArgs,
+        scale_jitter_resize: tuple[int, int] | None = None,
+    ) -> None:
+        """
+        Args:
+            scale_jitter_resize:
+                (height, width) that replaces transform_args.resize while scale jitter
+                is active.
+        """
         self.transform_args = transform_args
+        self._scale_jitter_resize = (
+            None
+            if scale_jitter_resize is None
+            else Resize(height=scale_jitter_resize[0], width=scale_jitter_resize[1])
+        )
         self._transform_parts = build_ltdetr_sample_transform_parts(transform_args)
         self.photometric_distort = self._transform_parts["photometric_distort"]
         self.random_zoom_out = self._transform_parts["random_zoom_out"]
@@ -89,7 +104,7 @@ class StepScheduledCompose:
         # Rebuilding an albumentations Compose for every sample is unnecessary
         # because these step-aware sample transforms only change at a few step
         # boundaries. Cache the effective pipelines and reuse them per worker.
-        self._compose_cache: dict[tuple[bool, bool, bool], Compose] = {}
+        self._compose_cache: dict[tuple[bool, bool, bool, bool], Compose] = {}
         self._activation = StepActivationTracker(
             self._get_transform_active_status_at_step
         )
@@ -135,6 +150,14 @@ class StepScheduledCompose:
             return False
         return self.transform_args.mosaic.is_active(step)
 
+    def _is_scale_jitter_resize_active_at_step(self, step: int) -> bool:
+        return (
+            self._scale_jitter_resize is not None
+            and self.transform_args.scale_jitter is not None
+            and self.transform_args.scale_jitter.prob > 0.0
+            and self.transform_args.scale_jitter.is_active(step)
+        )
+
     def should_apply_mosaic(self) -> bool:
         return (
             self._is_mosaic_active_at_step(self.step)
@@ -143,17 +166,18 @@ class StepScheduledCompose:
 
     def _get_transform_active_status_at_step(
         self, step: int
-    ) -> tuple[bool, bool, bool, bool]:
+    ) -> tuple[bool, bool, bool, bool, bool]:
         return (
             self._is_photometric_distort_active_at_step(step),
             self._is_random_zoom_out_active_at_step(step),
             self._is_random_iou_crop_active_at_step(step),
             self._is_mosaic_active_at_step(step),
+            self._is_scale_jitter_resize_active_at_step(step),
         )
 
     def _get_transform_cache_key(
         self, *, step: int, skip_zoomout_ioucrop: bool
-    ) -> tuple[bool, bool, bool]:
+    ) -> tuple[bool, bool, bool, bool]:
         return (
             self._is_photometric_distort_active_at_step(step),
             (
@@ -164,12 +188,21 @@ class StepScheduledCompose:
                 self._is_random_iou_crop_active_at_step(step)
                 and not skip_zoomout_ioucrop
             ),
+            self._is_scale_jitter_resize_active_at_step(step),
         )
 
-    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
-        photometric_distort_active, random_zoom_out_active, random_iou_crop_active = key
+    def _build_transform(self, key: tuple[bool, bool, bool, bool]) -> Compose:
+        (
+            photometric_distort_active,
+            random_zoom_out_active,
+            random_iou_crop_active,
+            scale_jitter_resize_active,
+        ) = key
+        transform_parts = self._transform_parts
+        if scale_jitter_resize_active:
+            transform_parts = {**transform_parts, "resize": self._scale_jitter_resize}
         transforms = ordered_ltdetr_sample_transforms(
-            self._transform_parts,
+            transform_parts,
             photometric_distort_active=photometric_distort_active,
             random_zoom_out_active=random_zoom_out_active,
             random_iou_crop_active=random_iou_crop_active,
@@ -221,6 +254,11 @@ class StepScheduledCompose:
                 self.transform_args.mosaic is not None
                 and self.transform_args.mosaic.prob > 0.0
                 and is_step_start_or_stop_configured(self.transform_args.mosaic)
+            )
+            or (
+                self._is_scale_jitter_resize_active_at_step(0)
+                and self.transform_args.scale_jitter is not None
+                and self.transform_args.scale_jitter.step_stop is not None
             )
         )
 

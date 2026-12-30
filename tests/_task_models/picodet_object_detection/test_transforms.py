@@ -74,6 +74,14 @@ class TestPicoDetObjectDetectionTrainTransformArgs:
             == expected
         )
 
+    def test_resolve_auto__scale_jitter_resize(self) -> None:
+        transform_args = PicoDetObjectDetectionTrainTransformArgs()
+        transform_args.resolve_auto(model_init_args={"model_name": "picodet/s-416"})
+        assert transform_args.scale_jitter_resize == (480, 480)
+        assert transform_args.resize is not None
+        assert transform_args.resize.height == 416
+        assert transform_args.resize.width == 416
+
     def test_resolve_auto__image_size_from_resize(self) -> None:
         transform_args = PicoDetObjectDetectionTrainTransformArgs.model_validate(
             {"resize": {"height": 640, "width": "auto"}}

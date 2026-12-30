@@ -434,7 +434,49 @@ def test_get_transform_args__user_image_size() -> None:
     assert train_transform_args.scale_jitter.sizes[0] == (960, 960)
     assert train_transform_args.scale_jitter.sizes[-1] == (1600, 1600)
     assert train_transform_args.mosaic is not None
-    assert train_transform_args.mosaic.output_size == 640
+    # Half of the largest scale jitter size.
+    assert train_transform_args.mosaic.output_size == 800
+    assert train_transform_args.scale_jitter_resize == (1600, 1600)
+
+
+@pytest.mark.parametrize(
+    "total_steps, gradient_accumulation_steps, expected_resize, expected_output_size",
+    [
+        (1000, 1, (800, 800), 400),
+        # Scale jitter is disabled because its step window is empty.
+        (1, 100, None, 320),
+    ],
+)
+def test_get_transform_args__scale_jitter_resize(
+    total_steps: int,
+    gradient_accumulation_steps: int,
+    expected_resize: tuple[int, int] | None,
+    expected_output_size: int,
+) -> None:
+    train_transform_args, val_transform_args = get_transform_args(
+        train_model_cls=LTDETRObjectDetectionTrain,
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        # Mosaic with fixed steps is not disabled by short schedules.
+        transform_args={"mosaic": {"step_start": 0, "step_stop": None}},
+        ignore_index=None,
+        model_init_args={"patch_size": 16},
+        total_steps=total_steps,
+        num_batches_per_epoch_per_device=1,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+    )
+
+    train_transform_args = cast(
+        LTDETRObjectDetectionTrainTransformArgs, train_transform_args
+    )
+    assert (train_transform_args.scale_jitter is None) == (expected_resize is None)
+    assert train_transform_args.scale_jitter_resize == expected_resize
+    assert train_transform_args.image_size == (640, 640)
+    assert train_transform_args.resize is not None
+    assert train_transform_args.resize.height == 640
+    assert train_transform_args.mosaic is not None
+    assert train_transform_args.mosaic.output_size == expected_output_size
+    assert not train_transform_args.has_auto()
+    assert not val_transform_args.has_auto()
 
 
 def test_get_train_model_cls__dinov2_ltdetr_routes_to_generic_pipeline() -> None:

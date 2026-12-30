@@ -11,9 +11,9 @@ from typing import Literal
 
 import numpy as np
 import torch
-from albumentations import BboxParams, Compose
+from albumentations import BboxParams, Compose, OneOf, Resize
 from albumentations.pytorch.transforms import ToTensorV2
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr
 from typing_extensions import NotRequired
 
 from lightly_train._configs.validate import no_auto
@@ -29,7 +29,10 @@ from lightly_train._transforms.ltdetr_transforms.utils import (
     normalize_bboxes_and_labels,
 )
 from lightly_train._transforms.mixup import MixUp
-from lightly_train._transforms.scale_jitter import ScaleJitter
+from lightly_train._transforms.scale_jitter import (
+    ScaleJitter,
+    generate_discrete_sizes,
+)
 from lightly_train._transforms.task_transform import (
     TaskCollateFunction,
     TaskTransform,
@@ -106,6 +109,48 @@ class LTDETRObjectDetectionTransformArgs(TaskTransformArgs):
     # Necessary for BboxParams, which are not serializable by pydantic.
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    _scale_jitter_resize: tuple[int, int] | None = PrivateAttr(default=None)
+
+    @property
+    def scale_jitter_resize(self) -> tuple[int, int] | None:
+        """(height, width) that replaces resize while scale jitter is active.
+
+        None if resize is always used.
+        """
+        return self._scale_jitter_resize
+
+    def _resolve_scale_jitter_resize(self, image_size: tuple[int, int]) -> None:
+        """Resolve scale_jitter_resize and the mosaic output size that depends on it.
+
+        Must be called after scale_jitter and before resize and mosaic are resolved.
+        """
+        scale_jitter = self.scale_jitter
+        if (
+            scale_jitter is None
+            or scale_jitter.prob <= 0.0
+            or self.resize is None
+            or self.resize.height != "auto"
+            or self.resize.width != "auto"
+        ):
+            return
+
+        sizes = generate_discrete_sizes(
+            sizes=no_auto(scale_jitter.sizes),
+            target_size=image_size if scale_jitter.sizes is None else None,
+            scale_range=scale_jitter.scale_range,
+            num_scales=scale_jitter.num_scales,
+            divisible_by=no_auto(scale_jitter.divisible_by),
+        )
+        heights, widths = zip(image_size, *sizes)
+        self._scale_jitter_resize = (max(heights), max(widths))
+
+        if self.mosaic is not None and self.mosaic.output_size == "auto":
+            output_size = max(self._scale_jitter_resize) // 2
+            if self.mosaic.max_size is not None:
+                # Keep every max_size valid that is larger than half of the image size.
+                output_size = min(output_size, self.mosaic.max_size - 1)
+            self.mosaic.output_size = max(output_size, max(image_size) // 2)
+
 
 class LTDETRObjectDetectionTransform(TaskTransform):
     transform_args_cls: type[LTDETRObjectDetectionTransformArgs] = (
@@ -120,7 +165,10 @@ class LTDETRObjectDetectionTransform(TaskTransform):
         self.transform_args: LTDETRObjectDetectionTransformArgs = transform_args
         # The step-scheduling and Compose-caching machinery is a component the
         # transform holds, not a base class it inherits from.
-        self._transform_compose = StepScheduledCompose(transform_args)
+        self._transform_compose = StepScheduledCompose(
+            transform_args,
+            scale_jitter_resize=transform_args.scale_jitter_resize,
+        )
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)
@@ -193,6 +241,11 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
                 area_threshold=self.transform_args.copyblend.area_threshold,
                 num_objects=self.transform_args.copyblend.num_objects,
                 expand_ratios=self.transform_args.copyblend.expand_ratios,
+                area_threshold_image_size=(
+                    no_auto(self.transform_args.image_size)
+                    if self.transform_args.scale_jitter_resize is not None
+                    else None
+                ),
             )
 
         if self.transform_args.scale_jitter is not None:
@@ -208,8 +261,23 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
                 divisible_by=no_auto(self.transform_args.scale_jitter.divisible_by),
                 p=self.transform_args.scale_jitter.prob,
             )
+            transform: ScaleJitter | OneOf = scale_jitter
+            if (
+                self.transform_args.scale_jitter_resize is not None
+                and 0.0 < scale_jitter.p < 1.0
+            ):
+                # Batches without scale jitter must be scaled down to the image size.
+                # OneOf uses the probabilities of the transforms as weights.
+                height, width = no_auto(self.transform_args.image_size)
+                transform = OneOf(
+                    [
+                        scale_jitter,
+                        Resize(height=height, width=width, p=1.0 - scale_jitter.p),
+                    ],
+                    p=1.0,
+                )
             self.scale_jitter = BatchReplayCompose(
-                transforms=[scale_jitter],
+                transforms=[transform],
                 bbox_params=self.transform_args.bbox_params,
             )
             batch_sizes = list(zip(scale_jitter.heights, scale_jitter.widths))
