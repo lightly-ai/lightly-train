@@ -718,3 +718,42 @@ def test_train_and_validation_step__non_contiguous_class_ids(
     # The metric resolves without an out-of-range class name lookup.
     metric_values = train_model.val_metrics.compute_aggregated_values().metric_values
     assert any("map" in key for key in metric_values)
+
+
+@pytest.mark.parametrize("split", ["train", "val"])
+def test_train_and_validation_step__fp32_losses_under_autocast(
+    split: str, mocker: MockerFixture
+) -> None:
+    """Losses are computed in fp32. In bf16, confident scores round to 1.0, which
+    makes the SimOTA cost infinite or NaN, and pixel coordinates lose precision."""
+    torch.manual_seed(0)
+    train_model = _create_train_model(PicoDetObjectDetectionTrainArgs())
+    fabric = Fabric(accelerator="cpu", devices=1)
+    batch = _detection_batch()
+
+    model: nn.Module = train_model.model
+    step_fn = train_model.training_step
+    if split == "val":
+        train_model.eval()
+        model = train_model.ema_model.model
+        step_fn = train_model.validation_step
+    with torch.no_grad():
+        outputs = model._forward_train(batch["image"])  # type: ignore[operator]
+    # sigmoid(10) is 1.0 in bf16 but smaller than 1.0 in fp32.
+    outputs = {
+        name: [(10 * torch.randn_like(t)).bfloat16() for t in tensors]
+        for name, tensors in outputs.items()
+    }
+    mocker.patch.object(model, "_forward_train", return_value=outputs)
+    assign = mocker.spy(train_model.assigner, "_compute_vfl_cost")
+
+    with torch.no_grad(), torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        loss = step_fn(fabric=fabric, batch=batch, step=0).loss
+    assert torch.isfinite(assign.spy_return).all()
+
+    outputs_fp32 = {name: [t.float() for t in ts] for name, ts in outputs.items()}
+    mocker.patch.object(model, "_forward_train", return_value=outputs_fp32)
+    with torch.no_grad():
+        expected = step_fn(fabric=fabric, batch=batch, step=0).loss
+    assert loss.dtype == torch.float32
+    torch.testing.assert_close(loss, expected)
