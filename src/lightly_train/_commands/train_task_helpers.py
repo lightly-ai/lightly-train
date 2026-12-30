@@ -40,6 +40,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
+import lightly_train
 from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
@@ -1654,7 +1655,12 @@ def resume_from_checkpoint(
     # Need context manager because fabric.load doesn't expose weights_only parameter and
     # the checkpoint contains more than just model weights.
     with _torch_weights_only_false():
-        fabric.load(path=checkpoint_path, state=state)  # type: ignore[arg-type]
+        # Returns the checkpoint items that are not in state.
+        remainder = fabric.load(path=checkpoint_path, state=state)  # type: ignore[arg-type]
+    if fabric.global_rank == 0:
+        _warn_if_version_mismatch(
+            checkpoint_version=remainder.get("lightly_train_version")
+        )
 
 
 def finetune_from_checkpoint(
@@ -1827,3 +1833,20 @@ def _get_auto_global_batch_size(
             "gradient_accumulation_steps to use the default."
         )
     return batch_size_per_device * num_devices
+
+
+def _warn_if_version_mismatch(checkpoint_version: str | None) -> None:
+    version = lightly_train.__version__
+    if checkpoint_version == version:
+        return
+    checkpoint_version_str = (
+        "an older LightlyTrain version"
+        if checkpoint_version is None
+        else f"LightlyTrain {checkpoint_version}"
+    )
+    logger.warning(
+        f"Resuming from a checkpoint that was saved with {checkpoint_version_str}, but "
+        f"the installed version is {version}. Defaults and training schedules can differ "
+        "between versions, which can change the results. Resume with the original "
+        "version or start a new run to avoid this."
+    )

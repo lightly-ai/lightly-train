@@ -831,6 +831,9 @@ def test_train_semantic_segmentation__resume_interrupted(
 
     assert f"Resuming training from model checkpoint '{last_ckpt_path}'" in caplog.text
     assert "Resuming training from step 1/1..." in caplog.text
+    assert "Resuming from a checkpoint that was saved with" not in caplog.text
+    checkpoint = torch.load(last_ckpt_path, map_location="cpu", weights_only=False)
+    assert checkpoint["lightly_train_version"] == lightly_train.__version__
 
 
 def test_train_semantic_segmentation_multihead__integration__runs_with_multiple_heads(

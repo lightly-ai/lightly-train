@@ -29,6 +29,8 @@ class TrainTaskState(TypedDict):
     model_class_path: str
     model_init_args: dict[str, Any]
     license_info: NotRequired[str]
+    # Missing in checkpoints from older versions.
+    lightly_train_version: NotRequired[str]
 
 
 class CheckpointDict(TypedDict):
@@ -38,3 +40,5 @@ class CheckpointDict(TypedDict):
     model_class_path: str
     model_init_args: dict[str, Any]
     license_info: NotRequired[str]
+    # Missing in checkpoints from older versions.
+    lightly_train_version: NotRequired[str]

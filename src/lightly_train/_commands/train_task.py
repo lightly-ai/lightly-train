@@ -20,6 +20,7 @@ from pydantic import ConfigDict, Field, field_validator
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from typing_extensions import Annotated, override
 
+import lightly_train
 from lightly_train import (
     _float32_matmul_precision,
     _logging,
@@ -1691,8 +1692,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     checkpoint_path=checkpoint_path,
                 )
 
-            # Add license info after loading as it might be missing from the checkpoint.
+            # Add license info and version after loading as they might be missing from
+            # the checkpoint.
             state["license_info"] = LICENSE_INFO
+            state["lightly_train_version"] = lightly_train.__version__
 
             # TODO(Guarin, 07/25): Replace with infinite batch sampler instead to avoid
             # reloading dataloader after every epoch? Is this preferred over persistent workers?
