@@ -119,15 +119,6 @@ class SemanticSegmentationMultihead(TaskModel):
             load_weights=load_weights and backbone_weights is None,
         )
 
-        try:
-            mask_token = self.backbone.mask_token  # type: ignore[attr-defined]
-        except AttributeError:
-            pass
-        else:
-            # The segmentation model does not use the mask token. We disable grads
-            # for the mask token to avoid issues with DDP and find_unused_parameters.
-            mask_token.requires_grad = False
-
         # Load the backbone weights if a path is provided.
         if load_weights and backbone_weights is not None:
             self.load_backbone_weights(backbone_weights)

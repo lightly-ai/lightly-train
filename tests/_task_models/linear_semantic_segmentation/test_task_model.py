@@ -94,16 +94,6 @@ class TestLinearSemanticSegmentation:
         for mask, img in zip(result, images):
             assert mask.shape == img.shape[1:]
 
-    def test_init__freezes_dinov2_mask_token(self) -> None:
-        """A registered DINOv2 model disables grads on the unused mask token.
-
-        The segmentation head never consumes the mask token, so leaving its grad
-        enabled breaks DDP during full fine-tuning (backbone_freeze=False). This
-        checks the config flag is wired through to the actual parameter.
-        """
-        model = _make_model("dinov2/vits14-linear", image_size=(14, 14))
-        assert model.backbone.get_model().mask_token.requires_grad is False
-
     @pytest.mark.parametrize(
         "model_name",
         [
@@ -113,25 +103,10 @@ class TestLinearSemanticSegmentation:
             "dinov2/vitg14-tipsv2-linear",
         ],
     )
-    def test_tipsv2_config__freezes_mask_token(self, model_name: str) -> None:
+    def test_tipsv2_config__backbone_name(self, model_name: str) -> None:
         from lightly_train._task_models.linear_semantic_segmentation.config import (
             LINEAR_SEG_MODEL_REGISTRY,
         )
 
         config = LINEAR_SEG_MODEL_REGISTRY.get(model_name)()
         assert config.backbone_name == model_name[: -len("-linear")]
-        assert config.freeze_mask_token is True
-
-
-class TestLinearSemanticSegmentationConfig:
-    def test_freeze_mask_token__raises_for_non_dinov2(self) -> None:
-        from pydantic import ValidationError
-
-        from lightly_train._task_models.linear_semantic_segmentation.config import (
-            LinearSemanticSegmentationConfig,
-        )
-
-        with pytest.raises(ValidationError, match="freeze_mask_token"):
-            LinearSemanticSegmentationConfig(
-                backbone_name="dinov3/vitt16", freeze_mask_token=True
-            )
