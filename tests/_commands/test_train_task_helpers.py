@@ -406,6 +406,29 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
     ]
 
 
+def test_get_transform_args__user_image_size() -> None:
+    train_transform_args, _ = get_transform_args(
+        train_model_cls=LTDETRObjectDetectionTrain,
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        transform_args={"image_size": (1280, 1280)},
+        ignore_index=None,
+        model_init_args={"patch_size": 16},
+        total_steps=1000,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+    )
+
+    train_transform_args = cast(
+        LTDETRObjectDetectionTrainTransformArgs, train_transform_args
+    )
+    assert train_transform_args.scale_jitter is not None
+    assert train_transform_args.scale_jitter.sizes is not None
+    assert train_transform_args.scale_jitter.sizes[0] == (960, 960)
+    assert train_transform_args.scale_jitter.sizes[-1] == (1600, 1600)
+    assert train_transform_args.mosaic is not None
+    assert train_transform_args.mosaic.output_size == 640
+
+
 def test_get_train_model_cls__dinov2_ltdetr_routes_to_generic_pipeline() -> None:
     assert (
         get_train_model_cls(model_name="dinov2/vits14-ltdetr", task="object_detection")

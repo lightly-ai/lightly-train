@@ -642,6 +642,7 @@ customized parameters are listed in the table below:
 | [`random_rotate_90`](#random_rotate_90) | `dict`            | 90-degree rotation probability.                            |
 | [`color_jitter`](#color_jitter)         | `dict`            | Strength of color jitter augmentation.                     |
 | [`channel_drop`](#channel_drop)         | `dict`            | Channel dropping configuration for multi-channel datasets. |
+| [`mosaic`](#mosaic)                     | `dict`            | Mosaic augmentation configuration.                         |
 | [`val`](#val)                           | `dict`            | Validation transform configuration.                        |
 
 Check the respective task pages for the default transforms applied:
@@ -656,7 +657,8 @@ Check the respective task pages for the default transforms applied:
 
 Tuple specifying the height and width of input images after cropping and resizing. The
 default size depends on the selected model. Increase for higher-resolution inputs or
-decrease to speed up training. Not all image sizes are supported by all models.
+decrease to speed up training. Not all image sizes are supported by all models. Larger
+sizes also need more CPU memory if [`mosaic`](#mosaic) is enabled.
 
 ```python
 import lightly_train
@@ -790,6 +792,31 @@ lightly_train.train_object_detection(
     },
 )
 ```
+
+#### `mosaic`
+
+Dictionary to configure mosaic augmentation, which combines four images into one. Only
+supported by LTDETR models. `output_size` is the size of the shorter side of each image
+before combining. By default, it is half of the longer side of
+[`image_size`](#image_size).
+
+```python
+import lightly_train
+
+lightly_train.train_object_detection(
+    ...,
+    transform_args={
+        "mosaic": {
+            "prob": 0.5,
+            "max_cached_images": 20,  # Default is 50
+        },
+    },
+)
+```
+
+Every dataloader worker caches up to `max_cached_images` images. The CPU memory needed
+for the cache increases with `image_size`. Reduce `max_cached_images` or
+[`num_workers`](#num_workers) if the training runs out of CPU memory.
 
 #### `val`
 
