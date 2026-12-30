@@ -12,6 +12,7 @@ import itertools
 import multiprocessing
 from typing import Any, Literal
 
+import cv2
 import numpy as np
 import pytest
 from albumentations import BboxParams
@@ -685,15 +686,15 @@ class TestObjectDetectionCollateFunction:
         ids=["default", "mixup_mosaic", "copyblend_mosaic"],
     )
     @pytest.mark.parametrize(
-        "scale_jitter, step, expected_sample_size, expected_sizes",
+        "scale_jitter, step, resized_in_collate, expected_sizes",
         [
             # The first two steps use the largest area.
-            ({"step_stop": 10}, 1, (96, 128), {(64, 128)}),
-            ({"step_stop": 10}, 9, (96, 128), set(_SCALE_JITTER_SIZES)),
-            ({"step_stop": 10}, 10, (64, 64), {(64, 64)}),
-            ({"prob": 0.75}, 9, (96, 128), {*_SCALE_JITTER_SIZES, (64, 64)}),
-            ({"prob": 0.0}, 9, (64, 64), {(64, 64)}),
-            (None, 9, (64, 64), {(64, 64)}),
+            ({"step_stop": 10}, 1, True, {(64, 128)}),
+            ({"step_stop": 10}, 9, True, set(_SCALE_JITTER_SIZES)),
+            ({"step_stop": 10}, 10, True, {(64, 64)}),
+            ({"prob": 0.75}, 9, True, {*_SCALE_JITTER_SIZES, (64, 64)}),
+            ({"prob": 0.0}, 9, False, {(64, 64)}),
+            (None, 9, False, {(64, 64)}),
         ],
     )
     def test__call____scale_jitter_sizes(
@@ -702,7 +703,7 @@ class TestObjectDetectionCollateFunction:
         augmentations: dict[str, Any],
         scale_jitter: dict[str, Any] | None,
         step: int,
-        expected_sample_size: tuple[int, int],
+        resized_in_collate: bool,
         expected_sizes: set[tuple[int, int]],
     ) -> None:
         if scale_jitter is not None:
@@ -720,7 +721,11 @@ class TestObjectDetectionCollateFunction:
         items = _get_items()
         sizes = {tuple(pipeline(items)["image"].shape[-2:]) for _ in range(100)}
         assert sizes == expected_sizes
-        assert pipeline.sample_sizes == {expected_sample_size}
+        if resized_in_collate:
+            # Twice the pixels of the largest size.
+            assert max(h * w for h, w in pipeline.sample_sizes) <= 2 * 96 * 128
+        else:
+            assert pipeline.sample_sizes == {(64, 64)}
 
     def test__call____scale_jitter_explicit_resize(self) -> None:
         pipeline = _Pipeline(
@@ -755,25 +760,96 @@ class TestObjectDetectionCollateFunction:
             PicoDetObjectDetectionTrainTransformArgs,
         ],
     )
-    def test__call____scale_jitter_keeps_detail(
+    def test__call____scale_jitter_single_resize(
         self, transform_args_cls: type[LTDETRObjectDetectionTransformArgs]
     ) -> None:
         pipeline = _Pipeline(
             {
                 **_NO_SAMPLE_AUGMENTATIONS,
                 "image_size": (64, 64),
-                "scale_jitter": {"sizes": [(64, 64), (96, 96)], "divisible_by": None},
+                "scale_jitter": {
+                    "sizes": _SCALE_JITTER_SIZES,
+                    "divisible_by": None,
+                    "step_stop": 10,
+                },
+                "mixup": None,
+                "copyblend": None,
+                "mosaic": None,
             },
             transform_args_cls=transform_args_cls,
         )
-        # Images with the largest scale jitter size are never resampled.
-        items = _get_items(image_sizes=((96, 96),))
-        out = pipeline(items)
-        np.testing.assert_allclose(
-            out["image"][0].permute(1, 2, 0).numpy(),
-            items[0]["image"] / 255.0,
-            atol=1e-6,
+        items = _get_items(image_sizes=((48, 64), (90, 50), (100, 200)))
+        for step in (0, *range(2, 11)):
+            pipeline.set_step(step)
+            images = pipeline(items)["image"]
+            height, width = images.shape[-2:]
+            for item, image in zip(items, images):
+                expected = cv2.resize(np.asarray(item["image"]), (width, height))
+                np.testing.assert_allclose(
+                    image.permute(1, 2, 0).numpy(), expected / 255.0, atol=1e-5
+                )
+
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+    @pytest.mark.parametrize("num_channels", [1, 3, 5])
+    def test__call____scale_jitter_normalize(
+        self, dtype: type[Any], num_channels: int
+    ) -> None:
+        mean = tuple(0.4 + 0.01 * i for i in range(num_channels))
+        std = tuple(0.2 + 0.01 * i for i in range(num_channels))
+        pipelines = [
+            _Pipeline(
+                {
+                    **_NO_SAMPLE_AUGMENTATIONS,
+                    "normalize": {"mean": mean, "std": std},
+                    "image_size": (64, 64),
+                    "scale_jitter": scale_jitter,
+                    "mixup": None,
+                    "copyblend": None,
+                    "mosaic": None,
+                }
+            )
+            for scale_jitter in ({"sizes": [(64, 64)], "divisible_by": None}, None)
+        ]
+        item = _get_items()[0]
+        image = np.random.randint(0, 256, (48, 80, num_channels)).astype(dtype)
+        item["image"] = image / 255 if dtype == np.float32 else image  # type: ignore
+        item["image"] = item["image"].astype(dtype)  # type: ignore
+        out, expected = [pipeline([item])["image"] for pipeline in pipelines]
+        assert out.dtype == expected.dtype
+        np.testing.assert_allclose(out.numpy(), expected.numpy(), atol=1e-5)
+
+    @pytest.mark.parametrize("mosaic", [None, _MOSAIC])
+    def test__call____scale_jitter_bboxes_at_border(
+        self, mosaic: dict[str, Any] | None
+    ) -> None:
+        # Crops at box borders result in almost degenerate boxes.
+        pipeline = _Pipeline(
+            {
+                "image_size": (64, 64),
+                "photometric_distort": None,
+                "random_zoom_out": None,
+                "random_iou_crop": {"prob": 1.0, **_ALWAYS_ACTIVE},
+                "mixup": _MIXUP,
+                "copyblend": None,
+                "mosaic": mosaic,
+            }
         )
+        pipeline.set_step(2)
+        rng = np.random.default_rng(0)
+        for _ in range(150):
+            items = _get_items(image_sizes=((120, 210), (90, 330)))
+            for item in items:
+                height, width = item["original_size"]
+                x1, x2 = np.sort(rng.integers(0, width + 1, (2, 100)), axis=0)
+                y1, y2 = np.sort(rng.integers(0, height + 1, (2, 100)), axis=0)
+                valid = (x1 < x2) & (y1 < y2)
+                bboxes = np.stack([x1 + x2, y1 + y2, 2 * (x2 - x1), 2 * (y2 - y1)], 1)
+                bboxes = bboxes / (2 * np.array([width, height, width, height]))
+                item["bboxes"] = bboxes[valid]
+                item["classes"] = np.zeros(valid.sum(), dtype=np.int64)
+            out = pipeline(items)
+            for out_bboxes in out["bboxes"]:
+                assert (out_bboxes[:, 2:] > 0).all()
 
     def test__call____scale_jitter_bboxes(self) -> None:
         pipeline = _Pipeline(

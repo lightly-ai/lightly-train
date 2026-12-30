@@ -169,7 +169,7 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
         height, width = self.image_size
         if self.scale_jitter is not None:
             self.scale_jitter.resolve_auto(height=height, width=width)
-        self._resolve_scale_jitter_resize(image_size=(height, width))
+        self._resolve_scale_jitter_max_size(image_size=(height, width))
         for field_name in self.__class__.model_fields:
             field = getattr(self, field_name)
             if hasattr(field, "resolve_auto"):

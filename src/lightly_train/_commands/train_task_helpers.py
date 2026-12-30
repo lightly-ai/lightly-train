@@ -423,14 +423,12 @@ def get_transform_args(
     train_transform_args = validate.pydantic_model_validate(
         train_transform_args_cls, transform_args
     )
-    # Must be called before resolve_auto because it can disable augmentations that other
-    # "auto" values depend on.
+    train_transform_args.resolve_auto(model_init_args=model_init_args)
     train_transform_args.resolve_step_schedule(
         total_steps=total_steps,
         num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
-    train_transform_args.resolve_auto(model_init_args=model_init_args)
     train_transform_args.resolve_incompatible()
 
     # Take defaults from train transform.
@@ -447,12 +445,12 @@ def get_transform_args(
     val_transform_args = validate.pydantic_model_validate(
         val_transform_args_cls, val_args_dict
     )
+    val_transform_args.resolve_auto(model_init_args=model_init_args)
     val_transform_args.resolve_step_schedule(
         total_steps=total_steps,
         num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
-    val_transform_args.resolve_auto(model_init_args=model_init_args)
     val_transform_args.resolve_incompatible()
 
     logger.debug(

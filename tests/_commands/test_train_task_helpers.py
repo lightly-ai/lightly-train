@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import numpy as np
 import pytest
 import torch
 from lightning_fabric import Fabric
@@ -436,47 +437,53 @@ def test_get_transform_args__user_image_size() -> None:
     assert train_transform_args.mosaic is not None
     # Half of the largest scale jitter size.
     assert train_transform_args.mosaic.output_size == 800
-    assert train_transform_args.scale_jitter_resize == (1600, 1600)
+    assert train_transform_args.scale_jitter_max_size == (1600, 1600)
 
 
-@pytest.mark.parametrize(
-    "total_steps, gradient_accumulation_steps, expected_resize, expected_output_size",
-    [
-        (1000, 1, (800, 800), 400),
-        # Scale jitter is disabled because its step window is empty.
-        (1, 100, None, 320),
-    ],
-)
-def test_get_transform_args__scale_jitter_resize(
-    total_steps: int,
-    gradient_accumulation_steps: int,
-    expected_resize: tuple[int, int] | None,
-    expected_output_size: int,
-) -> None:
+def test_get_transform_args__scale_jitter_disabled_by_schedule() -> None:
     train_transform_args, val_transform_args = get_transform_args(
         train_model_cls=LTDETRObjectDetectionTrain,
         model_name="dinov3/vitt16-notpretrained-ltdetr",
-        # Mosaic with fixed steps is not disabled by short schedules.
-        transform_args={"mosaic": {"step_start": 0, "step_stop": None}},
+        transform_args=None,
         ignore_index=None,
         model_init_args={"patch_size": 16},
-        total_steps=total_steps,
+        total_steps=1,
         num_batches_per_epoch_per_device=1,
-        gradient_accumulation_steps=gradient_accumulation_steps,
+        gradient_accumulation_steps=100,
     )
 
     train_transform_args = cast(
         LTDETRObjectDetectionTrainTransformArgs, train_transform_args
     )
-    assert (train_transform_args.scale_jitter is None) == (expected_resize is None)
-    assert train_transform_args.scale_jitter_resize == expected_resize
-    assert train_transform_args.image_size == (640, 640)
-    assert train_transform_args.resize is not None
-    assert train_transform_args.resize.height == 640
-    assert train_transform_args.mosaic is not None
-    assert train_transform_args.mosaic.output_size == expected_output_size
+    assert train_transform_args.scale_jitter is None
+    assert train_transform_args.mosaic is None
     assert not train_transform_args.has_auto()
     assert not val_transform_args.has_auto()
+
+    # Images must have the image size and not the largest scale jitter size.
+    transform = LTDETRObjectDetectionTransform(train_transform_args)
+    collate_fn = LTDETRObjectDetectionCollateFunction(
+        split="train", transform_args=train_transform_args
+    )
+    sample = transform(
+        {
+            "image": np.zeros((900, 1600, 3), dtype=np.uint8),
+            "bboxes": np.array([[0.5, 0.5, 0.5, 0.5]]),
+            "class_labels": np.array([0]),
+        }
+    )
+    batch = collate_fn(
+        [
+            {
+                "image_path": "img.png",
+                "image": sample["image"],  # type: ignore[typeddict-item]
+                "bboxes": sample["bboxes"],  # type: ignore[typeddict-item]
+                "classes": sample["class_labels"],  # type: ignore[typeddict-item]
+                "original_size": (1600, 900),
+            }
+        ]
+    )
+    assert batch["image"].shape == (1, 3, 640, 640)
 
 
 def test_get_train_model_cls__dinov2_ltdetr_routes_to_generic_pipeline() -> None:

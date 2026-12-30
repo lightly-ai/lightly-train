@@ -107,7 +107,7 @@ class _MaskAwareStepScheduledCompose(StepScheduledCompose):
     image and the per-instance masks together, keeping them aligned.
     """
 
-    def _build_transform(self, key: tuple[bool, bool, bool, bool]) -> Compose:
+    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
         transform = super()._build_transform(key)
         transform.transforms.append(ToTensorV2())
         return transform

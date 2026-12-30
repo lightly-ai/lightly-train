@@ -272,35 +272,35 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
             ({"resize": {"height": 640, "width": "auto"}}, None),
         ],
     )
-    def test_resolve_auto__scale_jitter_resize(
+    def test_resolve_auto__scale_jitter_max_size(
         self, transform_args: dict[str, Any], expected: tuple[int, int] | None
     ) -> None:
         args = LTDETRObjectDetectionTrainTransformArgs.model_validate(transform_args)
         args.resolve_auto(model_init_args={"patch_size": 16})
-        assert args.scale_jitter_resize == expected
+        assert args.scale_jitter_max_size == expected
         if args.resize is not None:
             assert (args.resize.height, args.resize.width) == args.image_size
 
-    def test_scale_jitter_resize__copy(self) -> None:
+    def test_scale_jitter_max_size__copy(self) -> None:
         args = LTDETRObjectDetectionTrainTransformArgs()
         args.resolve_auto(model_init_args={"patch_size": 16})
         # Dataloader workers can receive a pickled copy.
-        assert pickle.loads(pickle.dumps(args)).scale_jitter_resize == (800, 800)
-        assert args.model_copy(deep=True).scale_jitter_resize == (800, 800)
+        assert pickle.loads(pickle.dumps(args)).scale_jitter_max_size == (800, 800)
+        assert args.model_copy(deep=True).scale_jitter_max_size == (800, 800)
         # Resolving again has no effect.
         args.resolve_auto(model_init_args={"patch_size": 16})
-        assert args.scale_jitter_resize == (800, 800)
+        assert args.scale_jitter_max_size == (800, 800)
 
-    def test_scale_jitter_resize__not_configurable(self) -> None:
-        with pytest.raises(ValidationError, match="scale_jitter_resize"):
+    def test_scale_jitter_max_size__not_configurable(self) -> None:
+        with pytest.raises(ValidationError, match="scale_jitter_max_size"):
             LTDETRObjectDetectionTrainTransformArgs.model_validate(
-                {"scale_jitter_resize": (800, 800)}
+                {"scale_jitter_max_size": (800, 800)}
             )
 
-    def test_resolve_auto__scale_jitter_resize_dinov2(self) -> None:
+    def test_resolve_auto__scale_jitter_max_size_dinov2(self) -> None:
         args = DINOv2LTDETRObjectDetectionTrainTransformArgsV2()
         args.resolve_auto(model_init_args={"patch_size": 14})
-        assert args.scale_jitter_resize == (812, 812)
+        assert args.scale_jitter_max_size == (812, 812)
         assert args.mosaic is not None
         assert args.mosaic.output_size == 406
 
