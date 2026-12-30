@@ -341,7 +341,7 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
         for item in augment_batch:
             # Some albumentations versions return lists of tuples instead of arrays.
             if isinstance(item["bboxes"], list):
-                item["bboxes"] = np.array(item["bboxes"])
+                item["bboxes"] = np.array(item["bboxes"]).reshape(-1, 4)
             if isinstance(item["class_labels"], list):
                 item["class_labels"] = np.array(item["class_labels"])
 

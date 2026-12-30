@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from albumentations import BboxParams
@@ -65,6 +66,19 @@ class LTDETRKeypointDetectionRandomZoomOutArgs(RandomZoomOutArgs):
     step_stop: int | Literal["auto"] | None = "auto"
 
 
+class LTDETRKeypointDetectionRandomIoUCropArgs(RandomIoUCropArgs):
+    prob: float = 0.8
+    min_scale: float = 0.3
+    max_scale: float = 1.0
+    min_aspect_ratio: float = 0.5
+    max_aspect_ratio: float = 2.0
+    sampler_options: Sequence[float] | None = None
+    crop_trials: int = 40
+    iou_trials: int = 1000
+    step_start: int | Literal["auto"] = "auto"
+    step_stop: int | Literal["auto"] | None = "auto"
+
+
 class LTDETRKeypointDetectionRandomFlipArgs(RandomFlipArgs):
     horizontal_prob: float = 0.5
     vertical_prob: float = 0.0
@@ -117,7 +131,8 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
     random_zoom_out: LTDETRKeypointDetectionRandomZoomOutArgs | None = Field(
         default_factory=LTDETRKeypointDetectionRandomZoomOutArgs
     )
-    random_iou_crop: RandomIoUCropArgs | None = None
+    # Disabled by default because ECPose doesn't use it.
+    random_iou_crop: LTDETRKeypointDetectionRandomIoUCropArgs | None = None
     random_flip: LTDETRKeypointDetectionRandomFlipArgs | None = Field(
         default_factory=LTDETRKeypointDetectionRandomFlipArgs
     )
@@ -163,7 +178,7 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
             total_steps=total_steps,
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
-            mosaic_mixup_step_stop=step_start + (step_stop - step_start) // 2,
+            mosaic_step_stop=step_start + (step_stop - step_start) // 2,
             # Unlike in object detection, mixup does not stop together with mosaic.
             mixup_step_stop=step_stop,
             strong_aug_step_stop=step_stop,

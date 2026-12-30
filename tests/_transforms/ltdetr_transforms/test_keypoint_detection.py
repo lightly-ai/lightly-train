@@ -18,6 +18,7 @@ from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
     LTDETRKeypointDetectionMixUpArgs,
     LTDETRKeypointDetectionMosaicArgs,
     LTDETRKeypointDetectionRandomFlipArgs,
+    LTDETRKeypointDetectionRandomIoUCropArgs,
     LTDETRKeypointDetectionRandomZoomOutArgs,
     LTDETRKeypointDetectionTrainTransform,
     LTDETRKeypointDetectionTrainTransformArgs,
@@ -30,7 +31,6 @@ from lightly_train._transforms.ltdetr_transforms.keypoint_detection import (
     LTDETRKeypointDetectionTransformOutput,
 )
 from lightly_train._transforms.transform import (
-    RandomIoUCropArgs,
     RandomRotate90Args,
     RandomRotationArgs,
 )
@@ -103,15 +103,8 @@ class TestLTDETRKeypointDetectionTransform:
             {"random_rotate_90": RandomRotate90Args(prob=1.0)},
             {"random_rotate": RandomRotationArgs(prob=1.0, degrees=30)},
             {
-                "random_iou_crop": RandomIoUCropArgs(
-                    prob=1.0,
-                    min_scale=0.5,
-                    max_scale=1.0,
-                    min_aspect_ratio=0.5,
-                    max_aspect_ratio=2.0,
-                    sampler_options=None,
-                    crop_trials=40,
-                    iou_trials=1000,
+                "random_iou_crop": LTDETRKeypointDetectionRandomIoUCropArgs(
+                    prob=1.0, min_scale=0.5, step_start=0, step_stop=None
                 )
             },
             {
@@ -263,6 +256,38 @@ class TestLTDETRKeypointDetectionTransform:
         )
         np.testing.assert_allclose(output["areas"], transform_input["areas"])
 
+    @pytest.mark.parametrize(
+        "random_iou_crop, expected_visibility",
+        [
+            (None, 2),
+            (
+                LTDETRKeypointDetectionRandomIoUCropArgs(
+                    prob=1.0,
+                    max_scale=0.9,
+                    sampler_options=[0.0],
+                    step_start=0,
+                    step_stop=None,
+                ),
+                0,
+            ),
+        ],
+    )
+    def test___call____keypoint_outside_image(
+        self,
+        random_iou_crop: LTDETRKeypointDetectionRandomIoUCropArgs | None,
+        expected_visibility: int,
+    ) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(random_iou_crop=random_iou_crop)
+        )
+        transform_input = _input()
+        transform_input["bboxes"] = np.array([[0.5, 0.5, 1.0, 1.0]])
+        # Annotated outside of the image.
+        transform_input["keypoints"][0, 0] = [1.2, 0.5]
+        for _ in range(10):
+            visibility = transform(transform_input)["keypoint_visibility"]
+            assert visibility[:, 0].tolist() == [expected_visibility]
+
     def test___call____bbox_outside_image(self) -> None:
         transform_args = LTDETRKeypointDetectionValTransformArgs(normalize=None)
         transform_args.resolve_auto(model_init_args={"image_size": (64, 96)})
@@ -349,7 +374,9 @@ class TestLTDETRKeypointDetectionTrainTransformArgs:
             transform_args.resolve_auto(model_init_args={})
 
     def test_resolve_step_schedule(self) -> None:
-        transform_args = LTDETRKeypointDetectionTrainTransformArgs()
+        transform_args = LTDETRKeypointDetectionTrainTransformArgs.model_validate(
+            {"random_iou_crop": {"prob": 0.5}}
+        )
         transform_args.resolve_step_schedule(
             total_steps=920,
             num_batches_per_epoch_per_device=10,
@@ -359,6 +386,7 @@ class TestLTDETRKeypointDetectionTrainTransformArgs:
         assert transform_args.mixup is not None
         assert transform_args.copyblend is not None
         assert transform_args.random_zoom_out is not None
+        assert transform_args.random_iou_crop is not None
         assert transform_args.photometric_distort is not None
         assert (transform_args.mosaic.step_start, transform_args.mosaic.step_stop) == (
             40,
@@ -368,6 +396,7 @@ class TestLTDETRKeypointDetectionTrainTransformArgs:
             transform_args.mixup,
             transform_args.copyblend,
             transform_args.random_zoom_out,
+            transform_args.random_iou_crop,
         ):
             assert (args.step_start, args.step_stop) == (40, 900)
         assert transform_args.photometric_distort.step_stop is None

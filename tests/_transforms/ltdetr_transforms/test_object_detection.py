@@ -328,6 +328,37 @@ class TestObjectDetectionCollateFunction:
         assert all(isinstance(classes, Tensor) for classes in out["classes"])
         assert out["original_size"] == [(128, 128), (64, 64)]
 
+    def test__call____empty_bboxes_list(self) -> None:
+        transform_args = LTDETRObjectDetectionValTransformArgs(
+            image_size=_get_image_size(),
+            bbox_params=_get_bbox_params(),
+        )
+        transform_args.resolve_auto(model_init_args={})
+        collate_fn = LTDETRObjectDetectionCollateFunction(
+            split="val", transform_args=transform_args
+        )
+
+        # Albumentations <1.4 returns boxes as lists.
+        empty_sample: ObjectDetectionDatasetItem = {
+            "image_path": "img1.png",
+            "image": np.zeros((64, 64, 3), dtype=np.uint8),
+            "bboxes": [],  # type: ignore[typeddict-item]
+            "classes": np.array([], dtype=np.int64),
+            "original_size": (64, 64),
+        }
+        sample: ObjectDetectionDatasetItem = {
+            "image_path": "img2.png",
+            "image": np.zeros((64, 64, 3), dtype=np.uint8),
+            "bboxes": np.array([[0.5, 0.5, 0.25, 0.25]]),
+            "classes": np.array([1], dtype=np.int64),
+            "original_size": (64, 64),
+        }
+
+        out = collate_fn([empty_sample, sample])
+
+        assert [tuple(bboxes.shape) for bboxes in out["bboxes"]] == [(0, 4), (1, 4)]
+        assert [tuple(classes.shape) for classes in out["classes"]] == [(0,), (1,)]
+
     def test_requires_dataloader_reinitialization(self) -> None:
         transform_args = LTDETRObjectDetectionTrainTransformArgs(
             image_size=_get_image_size(),

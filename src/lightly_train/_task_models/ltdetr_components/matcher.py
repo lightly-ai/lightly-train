@@ -23,8 +23,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
+from torch.nn.utils.rnn import pad_sequence
 
-from lightly_train._task_models.ltdetr_components.box_ops import (
+from lightly_train._task_models.box_ops import (
     box_cxcywh_to_xyxy,
     generalized_box_iou,
     sanitize_boxes_cxcywh_normalized,
@@ -81,28 +82,28 @@ class HungarianMatcher(nn.Module):
             For each batch element, it holds:
                 len(index_i) = len(index_j) = min(num_queries, num_target_boxes)
         """
-        bs, num_queries = outputs["pred_logits"].shape[:2]
-
-        # We flatten to compute the cost matrices in a batch
+        # [batch_size, num_queries, num_classes]
         if self.use_focal_loss:
-            out_prob = F.sigmoid(outputs["pred_logits"].flatten(0, 1))
+            out_prob = F.sigmoid(outputs["pred_logits"])
         else:
-            out_prob = (
-                outputs["pred_logits"].flatten(0, 1).softmax(-1)
-            )  # [batch_size * num_queries, num_classes]
+            out_prob = outputs["pred_logits"].softmax(-1)
 
-        out_bbox = outputs["pred_boxes"].flatten(0, 1)  # [batch_size * num_queries, 4]
-        out_bbox = sanitize_boxes_cxcywh_normalized(out_bbox)
+        # [batch_size, num_queries, 4]
+        out_bbox = sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"])
 
-        # Also concat the target labels and boxes
-        tgt_ids = torch.cat([v["labels"] for v in targets])
-        tgt_bbox = torch.cat([v["boxes"] for v in targets])
+        # Pad the targets to [batch_size, max_targets] and [batch_size, max_targets, 4]
+        tgt_ids = pad_sequence([v["labels"] for v in targets], batch_first=True)
+        tgt_bbox = pad_sequence([v["boxes"] for v in targets], batch_first=True)
+
+        # Select the target classes: [batch_size, num_queries, max_targets]
+        out_prob = out_prob.gather(
+            2, tgt_ids[:, None].expand(-1, out_prob.shape[1], -1)
+        )
 
         # Compute the classification cost. Contrary to the loss, we don't use the NLL,
         # but approximate it in 1 - proba[target class].
         # The 1 is a constant that doesn't change the matching, it can be ommitted.
         if self.use_focal_loss:
-            out_prob = out_prob[:, tgt_ids]
             neg_cost_class = (
                 (1 - self.alpha)
                 * (out_prob**self.gamma)
@@ -113,7 +114,7 @@ class HungarianMatcher(nn.Module):
             )
             cost_class = pos_cost_class - neg_cost_class
         else:
-            cost_class = -out_prob[:, tgt_ids]
+            cost_class = -out_prob
 
         # Compute the L1 cost between boxes
         cost_bbox = torch.cdist(out_bbox, tgt_bbox, p=1)
@@ -123,13 +124,13 @@ class HungarianMatcher(nn.Module):
             box_cxcywh_to_xyxy(out_bbox), box_cxcywh_to_xyxy(tgt_bbox)
         )
 
-        # Final cost matrix
+        # Final cost matrix: [batch_size, num_queries, max_targets]
         C = (
             self.cost_bbox * cost_bbox
             + self.cost_class * cost_class
             + self.cost_giou * cost_giou
         )
-        C = C.view(bs, num_queries, -1).cpu()
+        C = C.cpu()
 
         # Handle potential NaNs in the cost matrix. This can occur when training with
         # mixed precision. We use the same fix as:
@@ -138,9 +139,7 @@ class HungarianMatcher(nn.Module):
         C = torch.nan_to_num(C, nan=1.0)
 
         sizes = [len(v["boxes"]) for v in targets]
-        indices = [
-            linear_sum_assignment(c[i]) for i, c in enumerate(C.split(sizes, -1))
-        ]
+        indices = [linear_sum_assignment(c[:, :size]) for c, size in zip(C, sizes)]
         indices = [
             (
                 torch.as_tensor(i, dtype=torch.int64),
