@@ -203,7 +203,7 @@ class LTDETROrientedObjectDetectionCollateFunction(TaskCollateFunction):
         self.transform_args: LTDETROrientedObjectDetectionTransformArgs = transform_args
         self.mixup = MixUp()
         self._activation = StepActivationTracker(
-            lambda step: (self._is_mixup_active(step),)
+            self._get_transform_active_status_at_step
         )
 
     def set_step(self, step: int) -> None:
@@ -255,6 +255,9 @@ class LTDETROrientedObjectDetectionCollateFunction(TaskCollateFunction):
             "classes": [torch.from_numpy(item["class_labels"]) for item in items],
             "original_size": [item["original_size"] for item in batch],
         }
+
+    def _get_transform_active_status_at_step(self, step: int) -> tuple[bool, ...]:
+        return (self._is_mixup_active(step),)
 
     def _is_mixup_active(self, step: int) -> bool:
         mixup = self.transform_args.mixup

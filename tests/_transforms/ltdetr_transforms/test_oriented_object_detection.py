@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import pickle
 from typing import Any
 
 import cv2
@@ -341,6 +342,18 @@ class TestLTDETROrientedObjectDetectionCollateFunction:
         assert [tuple(bboxes.shape) for bboxes in batch["bboxes"]] == [(2, 5), (0, 5)]
         assert [classes.tolist() for classes in batch["classes"]] == [[0, 1], []]
         assert batch["original_size"] == [(64, 32), (64, 32)]
+
+    def test___call____pickled(self) -> None:
+        # Dataloader workers receive a pickled copy.
+        collate = pickle.loads(
+            pickle.dumps(
+                LTDETROrientedObjectDetectionCollateFunction(
+                    split="train", transform_args=_train_args()
+                )
+            )
+        )
+
+        assert len(collate([_item([])])["bboxes"]) == 1
 
     @pytest.mark.parametrize("split, expected", [("train", [0]), ("val", [0, 1, 2])])
     def test___call____invalid_boxes(self, split: Any, expected: list[int]) -> None:
