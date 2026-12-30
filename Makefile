@@ -119,6 +119,7 @@ add-header:
 		-x src/lightly_train/_task_models/ltdetr_components/matcher.py \
 		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
 		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py \
 		-x src/lightly_train/_task_models/ltdetr_components/utils.py \
 		-x src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-x src/lightly_train/_task_models/picodet_object_detection/csp_pan.py \
@@ -158,6 +159,7 @@ add-header:
 		src/lightly_train/_task_models/ltdetr_components/matcher.py \
 		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
 		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py \
 		src/lightly_train/_task_models/ltdetr_components/utils.py \
 		src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-E py
