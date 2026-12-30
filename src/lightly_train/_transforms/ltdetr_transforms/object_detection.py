@@ -61,6 +61,10 @@ from lightly_train.types import (
     ObjectDetectionDatasetItem,
 )
 
+# Shows out-of-memory errors right away. Two steps because the optimizer state is only
+# allocated at the end of the first step.
+_NUM_LARGEST_SCALE_JITTER_SIZE_STEPS = 2
+
 
 class LTDETRObjectDetectionTransformInput(TaskTransformInput):
     image: NDArrayImage
@@ -177,6 +181,7 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
         self.transform_args: LTDETRObjectDetectionTransformArgs = transform_args
 
         self.scale_jitter: BatchReplayCompose | None = None
+        self.largest_scale_jitter: BatchReplayCompose | None = None
         self.mixup: MixUp | None = None
         self.copyblend: CopyBlend | None = None
 
@@ -191,23 +196,32 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             )
 
         if self.transform_args.scale_jitter is not None:
+            scale_jitter = ScaleJitter(
+                sizes=no_auto(self.transform_args.scale_jitter.sizes),
+                target_size=(
+                    no_auto(self.transform_args.image_size)
+                    if self.transform_args.scale_jitter.sizes is None
+                    else None
+                ),
+                scale_range=self.transform_args.scale_jitter.scale_range,
+                num_scales=self.transform_args.scale_jitter.num_scales,
+                divisible_by=no_auto(self.transform_args.scale_jitter.divisible_by),
+                p=self.transform_args.scale_jitter.prob,
+            )
             self.scale_jitter = BatchReplayCompose(
-                transforms=[
-                    ScaleJitter(
-                        sizes=no_auto(self.transform_args.scale_jitter.sizes),
-                        target_size=(
-                            no_auto(self.transform_args.image_size)
-                            if self.transform_args.scale_jitter.sizes is None
-                            else None
-                        ),
-                        scale_range=self.transform_args.scale_jitter.scale_range,
-                        num_scales=self.transform_args.scale_jitter.num_scales,
-                        divisible_by=no_auto(
-                            self.transform_args.scale_jitter.divisible_by
-                        ),
-                        p=self.transform_args.scale_jitter.prob,
-                    )
-                ],
+                transforms=[scale_jitter],
+                bbox_params=self.transform_args.bbox_params,
+            )
+            batch_sizes = list(zip(scale_jitter.heights, scale_jitter.widths))
+            if (
+                self.transform_args.scale_jitter.prob < 1.0
+                or self.transform_args.scale_jitter.step_stop is not None
+            ):
+                # Batches without scale jitter use the image size.
+                batch_sizes.append(no_auto(self.transform_args.image_size))
+            largest_size = max(batch_sizes, key=lambda size: size[0] * size[1])
+            self.largest_scale_jitter = BatchReplayCompose(
+                transforms=[ScaleJitter(sizes=[largest_size], p=1.0)],
                 bbox_params=self.transform_args.bbox_params,
             )
 
@@ -253,6 +267,13 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             return False
         return self.transform_args.scale_jitter.is_active(step)
 
+    def _is_largest_scale_jitter_size_active_at_step(self, step: int) -> bool:
+        return (
+            self.split == "train"
+            and step < _NUM_LARGEST_SCALE_JITTER_SIZE_STEPS
+            and self._is_scale_jitter_active_at_step(step)
+        )
+
     def _should_apply_copyblend(self) -> bool:
         return (
             self.transform_args.copyblend is not None
@@ -262,16 +283,18 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
 
     def _get_transform_active_status_at_step(
         self, step: int
-    ) -> tuple[bool, bool, bool]:
+    ) -> tuple[bool, bool, bool, bool]:
         return (
             self._is_scale_jitter_active_at_step(step),
+            self._is_largest_scale_jitter_size_active_at_step(step),
             self._is_mixup_active_at_step(step),
             self._is_copyblend_active_at_step(step),
         )
 
     def uses_step_dependent_worker_state(self) -> bool:
         return (
-            (
+            self._is_largest_scale_jitter_size_active_at_step(0)
+            or (
                 self.scale_jitter is not None
                 and self.transform_args.scale_jitter is not None
                 and self.transform_args.scale_jitter.prob > 0.0
@@ -331,7 +354,12 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             # coordinates in (cx, cy, w, h) format.
             augment_batch = self.copyblend(batch=augment_batch)
 
-        if self.scale_jitter is not None and self._is_scale_jitter_active_at_step(
+        if (
+            self.largest_scale_jitter is not None
+            and self._is_largest_scale_jitter_size_active_at_step(self._activation.step)
+        ):
+            augment_batch = self.largest_scale_jitter(batch=augment_batch)
+        elif self.scale_jitter is not None and self._is_scale_jitter_active_at_step(
             self._activation.step
         ):
             augment_batch = self.scale_jitter(batch=augment_batch)

@@ -844,21 +844,25 @@ def get_val_dataloader(
 
 
 def disable_persistent_workers_for_step_aware_transforms(
-    dataloader: DataLoader[Any],
+    loader_args: dict[str, Any] | None,
     transform: TaskTransform,
     collate_fn: TaskCollateFunction,
-) -> None:
-    """Force ``persistent_workers=False`` when transform/collate are step-aware."""
+) -> dict[str, Any] | None:
+    """Return loader args with ``persistent_workers=False`` for step-aware
+    transform/collate.
+    """
     needs_refresh = (
         transform.uses_step_dependent_worker_state()
         or collate_fn.uses_step_dependent_worker_state()
     )
-    if needs_refresh and dataloader.num_workers > 0 and dataloader.persistent_workers:
+    if needs_refresh and loader_args and loader_args.get("persistent_workers"):
         logger.warning(
             "Step-aware transform/collate requires persistent_workers=False. "
             "Overriding user-provided persistent_workers=True."
         )
-        dataloader.persistent_workers = False
+        # DataLoader doesn't allow changing persistent_workers after init.
+        return {**loader_args, "persistent_workers": False}
+    return loader_args
 
 
 def get_steps(steps: int | Literal["auto"], default_steps: int) -> int:

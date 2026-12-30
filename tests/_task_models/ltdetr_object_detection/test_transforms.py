@@ -263,6 +263,8 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
             "original_size": (64, 64),
         }
 
+        # The first two steps always use the largest size.
+        collate_fn.set_step(2)
         shapes = [tuple(collate_fn([item, item])["image"].shape) for _ in range(30)]
 
         expected_sizes = {960, 1024, 1088, 1152, 1216, 1280}
