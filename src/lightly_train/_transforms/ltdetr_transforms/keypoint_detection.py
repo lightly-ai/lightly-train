@@ -13,9 +13,10 @@ import numpy as np
 import torch
 from albumentations import BboxParams, Compose, KeypointParams
 from numpy.typing import NDArray
-from pydantic import ConfigDict
+from pydantic import ConfigDict, field_validator
 from torch import Tensor
 
+from lightly_train._data import keypoint_helpers
 from lightly_train._transforms.copyblend import CopyBlend
 from lightly_train._transforms.keypoint_labels import KeypointLabels
 from lightly_train._transforms.ltdetr_transforms.components import (
@@ -111,6 +112,13 @@ class LTDETRKeypointDetectionTransformArgs(TaskTransformArgs):
     # Necessary for BboxParams, which are not serializable by pydantic.
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    @field_validator("flip_idx")
+    @classmethod
+    def validate_flip_idx(cls, v: list[int] | None) -> list[int] | None:
+        if v is not None:
+            keypoint_helpers.validate_flip_idx(v, num_keypoints=len(v))
+        return v
+
 
 class LTDETRKeypointDetectionTransform(TaskTransform):
     transform_args_cls: type[LTDETRKeypointDetectionTransformArgs] = (
@@ -140,12 +148,21 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         self, input: LTDETRKeypointDetectionTransformInput
     ) -> LTDETRKeypointDetectionTransformOutput:
         image = input["image"]
-        bboxes = input["bboxes"]
-        class_labels = input["class_labels"]
+        keypoint_helpers.validate_flip_idx(
+            self.transform_args.flip_idx, num_keypoints=input["keypoints"].shape[1]
+        )
+        # Not all albumentations versions clip boxes. Clipping here also makes the area
+        # ratios relative to the visible part of the boxes.
+        bboxes, class_labels, indices = filter_degenerate_yolo_boxes(
+            bboxes=_clip_bboxes(input["bboxes"]),
+            class_labels=input["class_labels"],
+            indices=np.arange(len(input["bboxes"]), dtype=np.int64),
+        )
+        assert indices is not None
         labels = KeypointLabels(
-            keypoints=input["keypoints"],
-            visibility=input["keypoint_visibility"],
-            area_ratios=input["areas"] / _bbox_areas(bboxes),
+            keypoints=input["keypoints"][indices],
+            visibility=input["keypoint_visibility"][indices],
+            area_ratios=input["areas"][indices] / _bbox_areas(bboxes),
         )
 
         apply_mosaic = self._transform_compose.should_apply_mosaic()
@@ -168,6 +185,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
             skip_zoomout_ioucrop=apply_mosaic
         )
         height, width = image.shape[:2]
+        bbox_sizes = bboxes[:, 2:] * [width, height]
         transformed = transform(
             image=image,
             bboxes=bboxes,
@@ -175,7 +193,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
             indices=np.arange(len(bboxes), dtype=np.int64),
             keypoints=np.concatenate(
                 [
-                    _MIRROR_REFERENCE_POINTS,
+                    _REFERENCE_POINTS,
                     (labels.keypoints * [width, height]).reshape(-1, 2),
                 ]
             ),
@@ -193,10 +211,15 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         )
 
         height, width = image.shape[:2]
-        num_reference_points = len(_MIRROR_REFERENCE_POINTS)
+        num_reference_points = len(_REFERENCE_POINTS)
         keypoints = points[num_reference_points:].reshape(labels.keypoints.shape)
-        labels = labels.move(keypoints / [width, height]).select(indices)
-        if _is_mirrored(points[:num_reference_points]):
+        matrix = _get_transform_matrix(points[:num_reference_points])
+        labels = (
+            labels.move(keypoints / [width, height])
+            .correct_area_ratios(bbox_sizes=bbox_sizes, matrix=matrix)
+            .select(indices)
+        )
+        if np.linalg.det(matrix) < 0:  # Mirrored
             assert self.transform_args.flip_idx is not None
             flip_idx = self.transform_args.flip_idx
             labels = KeypointLabels(
@@ -311,16 +334,30 @@ class _KeypointAwareStepScheduledCompose(StepScheduledCompose):
         )
 
 
-# Two perpendicular edges. Their orientation changes only if the image is mirrored.
-_MIRROR_REFERENCE_POINTS: NDArray[np.float64] = np.array(
-    [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
+# Origin and one point on each axis, in pixels. Transformed together with the keypoints to
+# recover the transform matrix.
+_REFERENCE_LENGTH = 100.0
+_REFERENCE_POINTS: NDArray[np.float64] = np.array(
+    [[0.0, 0.0], [_REFERENCE_LENGTH, 0.0], [0.0, _REFERENCE_LENGTH]]
 )
 
 
-def _is_mirrored(reference_points: NDArray[np.float64]) -> bool:
+def _get_transform_matrix(
+    reference_points: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Returns the (2, 2) matrix that moved the reference points, without translation."""
     origin, x_point, y_point = reference_points
-    (x0, y0), (x1, y1) = x_point - origin, y_point - origin
-    return bool(x0 * y1 - x1 * y0 < 0)
+    matrix: NDArray[np.float64] = (
+        np.stack([x_point - origin, y_point - origin], axis=1) / _REFERENCE_LENGTH
+    )
+    return matrix
+
+
+def _clip_bboxes(bboxes: NDArrayBBoxes) -> NDArrayBBoxes:
+    """Clips normalized (x_center, y_center, width, height) boxes to the image."""
+    mins = np.clip(bboxes[:, :2] - bboxes[:, 2:] / 2, 0.0, 1.0)
+    maxs = np.clip(bboxes[:, :2] + bboxes[:, 2:] / 2, 0.0, 1.0)
+    return np.concatenate([(mins + maxs) / 2, maxs - mins], axis=1)
 
 
 def _is_active(args: ActivationPolicyArgs | None, step: int) -> bool:

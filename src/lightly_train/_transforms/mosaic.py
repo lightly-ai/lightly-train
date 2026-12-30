@@ -238,6 +238,7 @@ class MosaicTransform:
             out_keypoint_labels = _mosaic_keypoint_labels(
                 samples=samples,
                 offsets=offsets,
+                boxes=mosaic_boxes,
                 canvas_size=(2 * max_h, 2 * max_w),
                 angle=angle,
                 translate=translate,
@@ -475,6 +476,7 @@ def _apply_affine_to_points(
 def _mosaic_keypoint_labels(
     samples: list[_MosaicCacheItem],
     offsets: list[tuple[int, int]],
+    boxes: NDArrayXYXYBBoxes,
     canvas_size: tuple[int, int],
     angle: float,
     translate: tuple[int, int],
@@ -501,7 +503,11 @@ def _mosaic_keypoint_labels(
         translate=translate,
         scale=scale,
     ).reshape(keypoints.shape)
-    return mosaic_labels.move(transformed_keypoints / canvas_scale)
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return mosaic_labels.move(transformed_keypoints / canvas_scale).correct_area_ratios(
+        bbox_sizes=boxes[:, 2:] - boxes[:, :2],
+        matrix=scale * np.array([[cos, -sin], [sin, cos]]),
+    )
 
 
 def _apply_affine_to_masks(

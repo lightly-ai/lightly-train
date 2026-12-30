@@ -84,6 +84,7 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     gradient_accumulation_steps: int,
     *,
     mosaic_mixup_step_stop: int | None = None,
+    mixup_step_stop: int | None = None,
     strong_aug_step_stop: int | None = None,
 ) -> None:
     """Resolve LT-DETR augmentation step windows from ``"auto"``.
@@ -98,6 +99,7 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     groups respectively. When ``None`` (the default) the values derived from
     ``resolve_ltdetr_step_schedule`` (``step_flat`` and ``step_stop``) are used, which
     preserves the original behavior for callers that do not pass overrides.
+    ``mixup_step_stop`` takes precedence over ``mosaic_mixup_step_stop`` for mixup.
 
     If an augmentation's final integer window is empty, it is disabled instead
     of clamped to a minimum length. In practice this means:
@@ -125,15 +127,21 @@ def resolve_ltdetr_step_schedule_for_augmentation(
             else step_schedule.step_stop
         ),
     )
+    if mosaic_mixup_step_stop is None:
+        mosaic_mixup_step_stop = step_schedule.step_flat
     _resolve_aug_fields(
         args=args,
-        field_names=("mixup", "mosaic"),
+        field_names=("mixup",),
         step_start_resolved=step_schedule.step_start,
         step_stop_resolved=(
-            mosaic_mixup_step_stop
-            if mosaic_mixup_step_stop is not None
-            else step_schedule.step_flat
+            mixup_step_stop if mixup_step_stop is not None else mosaic_mixup_step_stop
         ),
+    )
+    _resolve_aug_fields(
+        args=args,
+        field_names=("mosaic",),
+        step_start_resolved=step_schedule.step_start,
+        step_stop_resolved=mosaic_mixup_step_stop,
     )
 
     scale_jitter = args.scale_jitter
