@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 
 import pytest
 import torch
+from lightning_fabric import Fabric
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 from torch.utils.data import (
@@ -23,6 +24,7 @@ from torch.utils.data import (
     WeightedRandomSampler,
 )
 
+import lightly_train
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
     TrainBatchInfo,
@@ -35,6 +37,7 @@ from lightly_train._commands.train_task_helpers import (
     get_transform_args,
     load_checkpoint,
     log_step,
+    resume_from_checkpoint,
 )
 from lightly_train._data.task_dataset import TaskDataset
 from lightly_train._data.yolo_object_detection_dataset import (
@@ -54,6 +57,7 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionTrainTransformArgs,
     LTDETRObjectDetectionValTransform,
 )
+from lightly_train._train_task_state import TrainTaskState
 from lightly_train._training_step_timer import TimerAggregateMetrics
 
 
@@ -592,6 +596,43 @@ def test_get_train_batch_info__invalid_gradient_accumulation_steps(
             num_devices=1,
             loader_args=None,
         )
+
+
+def _save_and_resume(tmp_path: Path, checkpoint: dict[str, Any]) -> TrainTaskState:
+    fabric = Fabric(accelerator="cpu", devices=1)
+    checkpoint_path = tmp_path / "last.ckpt"
+    fabric.save(path=checkpoint_path, state=checkpoint)
+    state = cast(TrainTaskState, {"step": -1})
+    resume_from_checkpoint(fabric=fabric, state=state, checkpoint_path=checkpoint_path)
+    return state
+
+
+def test_resume_from_checkpoint__same_version(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        state = _save_and_resume(
+            tmp_path=tmp_path,
+            checkpoint={"step": 5, "lightly_train_version": lightly_train.__version__},
+        )
+    assert state["step"] == 5
+    assert "installed version" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "checkpoint, expected",
+    [
+        ({"step": 5, "lightly_train_version": "0.0.1"}, "LightlyTrain 0.0.1"),
+        ({"step": 5}, "an older LightlyTrain version"),
+    ],
+)
+def test_resume_from_checkpoint__different_version(
+    checkpoint: dict[str, Any], expected: str, tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        state = _save_and_resume(tmp_path=tmp_path, checkpoint=checkpoint)
+    assert state["step"] == 5
+    assert f"saved with {expected}" in caplog.text
 
 
 def test_get_best_metrics__no_previous_best() -> None:
