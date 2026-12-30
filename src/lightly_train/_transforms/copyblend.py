@@ -128,7 +128,12 @@ class CopyBlend:
                                 np.array([instance_index])
                             ),
                             source_bbox=batch[source_index]["bboxes"][instance_index],
-                            dest_bbox=placement["bbox"],
+                            shift=np.array(
+                                [
+                                    (dst_x1 - src_x1) / image_width,
+                                    (dst_y1 - src_y1) / image_height,
+                                ]
+                            ),
                         )
                     )
                 copied_any_object = True
@@ -316,16 +321,19 @@ class CopyBlend:
 
 
 def _copy_keypoint_labels(
-    labels: KeypointLabels, source_bbox: _Float64Array, dest_bbox: _Float64Array
+    labels: KeypointLabels, source_bbox: _Float64Array, shift: _Float64Array
 ) -> KeypointLabels:
-    """Moves keypoints with their box. Keypoints outside of the box are not copied."""
+    """Moves keypoints by the normalized (x, y) shift of the copied pixels.
+
+    Keypoints outside of the box are not copied.
+    """
     offset = labels.keypoints - source_bbox[:2]
     is_in_bbox = (np.abs(offset) <= source_bbox[2:] / 2.0 + BORDER_TOLERANCE).all(
         axis=-1
     )
     visibility = np.where(is_in_bbox, labels.visibility, 0)
     return KeypointLabels(
-        keypoints=np.where(visibility[..., None] > 0, dest_bbox[:2] + offset, 0.0),
+        keypoints=np.where(visibility[..., None] > 0, labels.keypoints + shift, 0.0),
         visibility=visibility,
         area_ratios=labels.area_ratios,
     )

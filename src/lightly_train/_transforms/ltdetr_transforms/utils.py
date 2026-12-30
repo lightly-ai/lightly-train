@@ -83,7 +83,7 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
     *,
-    mosaic_mixup_step_stop: int | None = None,
+    mosaic_step_stop: int | None = None,
     mixup_step_stop: int | None = None,
     strong_aug_step_stop: int | None = None,
 ) -> None:
@@ -94,12 +94,12 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     - ``mixup`` and ``mosaic`` use [``step_start_resolved``, ``step_flat_resolved``)
     - ``scale_jitter`` only resolves ``step_stop_resolved``
 
-    ``mosaic_mixup_step_stop`` and ``strong_aug_step_stop`` optionally override the
-    resolved ``step_stop`` for the mixup/mosaic and the photometric/zoom/crop/copyblend
-    groups respectively. When ``None`` (the default) the values derived from
-    ``resolve_ltdetr_step_schedule`` (``step_flat`` and ``step_stop``) are used, which
-    preserves the original behavior for callers that do not pass overrides.
-    ``mixup_step_stop`` takes precedence over ``mosaic_mixup_step_stop`` for mixup.
+    The ``*_step_stop`` arguments override the resolved ``step_stop``:
+
+    - ``mosaic_step_stop`` for ``mosaic``
+    - ``mixup_step_stop`` for ``mixup``
+    - ``strong_aug_step_stop`` for ``photometric_distort``, ``random_zoom_out``,
+      ``random_iou_crop``, and ``copyblend``
 
     If an augmentation's final integer window is empty, it is disabled instead
     of clamped to a minimum length. In practice this means:
@@ -127,21 +127,23 @@ def resolve_ltdetr_step_schedule_for_augmentation(
             else step_schedule.step_stop
         ),
     )
-    if mosaic_mixup_step_stop is None:
-        mosaic_mixup_step_stop = step_schedule.step_flat
+    _resolve_aug_fields(
+        args=args,
+        field_names=("mosaic",),
+        step_start_resolved=step_schedule.step_start,
+        step_stop_resolved=(
+            mosaic_step_stop
+            if mosaic_step_stop is not None
+            else step_schedule.step_flat
+        ),
+    )
     _resolve_aug_fields(
         args=args,
         field_names=("mixup",),
         step_start_resolved=step_schedule.step_start,
         step_stop_resolved=(
-            mixup_step_stop if mixup_step_stop is not None else mosaic_mixup_step_stop
+            mixup_step_stop if mixup_step_stop is not None else step_schedule.step_flat
         ),
-    )
-    _resolve_aug_fields(
-        args=args,
-        field_names=("mosaic",),
-        step_start_resolved=step_schedule.step_start,
-        step_stop_resolved=mosaic_mixup_step_stop,
     )
 
     scale_jitter = args.scale_jitter

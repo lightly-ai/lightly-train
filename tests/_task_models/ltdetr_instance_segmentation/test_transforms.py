@@ -40,3 +40,14 @@ class TestLTDETRInstanceSegmentationTrainTransformArgs:
         transform = LTDETRInstanceSegmentationTransform(transform_args)
         assert transform._transform_compose.mosaic is not None
         assert transform._transform_compose.mosaic.output_size == expected
+
+    def test_resolve_step_schedule(self) -> None:
+        transform_args = LTDETRInstanceSegmentationTrainTransformArgs()
+        transform_args.resolve_step_schedule(
+            total_steps=1000,
+            num_batches_per_epoch_per_device=10,
+            gradient_accumulation_steps=1,
+        )
+        for args in (transform_args.mosaic, transform_args.mixup):
+            assert args is not None
+            assert (args.step_start, args.step_stop) == (40, 510)

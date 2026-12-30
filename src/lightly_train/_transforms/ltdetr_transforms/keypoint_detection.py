@@ -231,6 +231,9 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
             .correct_area_ratios(bbox_sizes=bbox_sizes, matrix=matrix)
             .select(indices)
         )
+        if self.transform_args.random_iou_crop is not None:
+            # Crops can move keypoints annotated outside of the image far away.
+            labels = labels.unlabel_outside()
         if np.linalg.det(matrix) < 0:  # Mirrored
             assert self.transform_args.flip_idx is not None
             flip_idx = self.transform_args.flip_idx
