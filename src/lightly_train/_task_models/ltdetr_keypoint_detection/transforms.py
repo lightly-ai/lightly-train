@@ -153,6 +153,7 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
     )
     bbox_params: BboxParams = Field(default_factory=lambda: _bbox_params(min_area=1.0))
     normalize: NormalizeArgs | Literal["auto"] | None = "auto"
+    min_bbox_size_px: float = 4.0
 
     def resolve_auto(self, model_init_args: dict[str, Any]) -> None:
         _resolve_auto(self, model_init_args=model_init_args)
@@ -211,6 +212,7 @@ class LTDETRKeypointDetectionValTransformArgs(LTDETRKeypointDetectionTransformAr
     copyblend: None = None
     bbox_params: BboxParams = Field(default_factory=lambda: _bbox_params(min_area=0.0))
     normalize: NormalizeArgs | Literal["auto"] | None = "auto"
+    min_bbox_size_px: float = 0.0
 
     def resolve_auto(self, model_init_args: dict[str, Any]) -> None:
         _resolve_auto(self, model_init_args=model_init_args)

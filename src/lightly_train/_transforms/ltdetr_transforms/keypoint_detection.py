@@ -36,6 +36,7 @@ from lightly_train._transforms.ltdetr_transforms.components import (
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
     filter_degenerate_yolo_boxes,
+    filter_normalized_cxcywh_min_size,
     is_step_start_or_stop_configured,
     normalize_bboxes_and_labels,
 )
@@ -119,6 +120,7 @@ class LTDETRKeypointDetectionTransformArgs(TaskTransformArgs):
     resize: ResizeArgs | None
     bbox_params: BboxParams | None
     normalize: NormalizeArgs | Literal["auto"] | None
+    min_bbox_size_px: float = 0.0
 
     # Necessary for BboxParams, which are not serializable by pydantic.
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -306,6 +308,13 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
             # Objects can be copied without any of their keypoints.
             items = [_drop_unlabeled_instances(item) for item in items]
 
+        items = [
+            _drop_small_instances(
+                item, min_size_px=self.transform_args.min_bbox_size_px
+            )
+            for item in items
+        ]
+
         labels: list[KeypointLabels] = [item["keypoint_labels"] for item in items]
         return {
             "image_path": [item["image_path"] for item in batch],
@@ -446,7 +455,21 @@ def _to_collate_item(item: KeypointDetectionDatasetItem) -> dict[str, Any]:
 
 def _drop_unlabeled_instances(item: dict[str, Any]) -> dict[str, Any]:
     labels: KeypointLabels = item["keypoint_labels"]
-    keep = labels.is_labeled()
+    return _select_instances(item, keep=labels.is_labeled())
+
+
+def _drop_small_instances(item: dict[str, Any], min_size_px: float) -> dict[str, Any]:
+    height, width = item["image"].shape[:2]
+    keep = filter_normalized_cxcywh_min_size(
+        torch.from_numpy(item["bboxes"]),
+        image_size=(height, width),
+        min_size_px=min_size_px,
+    )
+    return _select_instances(item, keep=keep.numpy())
+
+
+def _select_instances(item: dict[str, Any], keep: NDArray[np.bool_]) -> dict[str, Any]:
+    labels: KeypointLabels = item["keypoint_labels"]
     return {
         "image": item["image"],
         "bboxes": item["bboxes"][keep],
