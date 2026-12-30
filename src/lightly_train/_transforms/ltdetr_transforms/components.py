@@ -12,6 +12,7 @@ from typing import Callable
 import numpy as np
 from albumentations import Compose
 
+from lightly_train._configs.validate import no_auto
 from lightly_train._transforms.ltdetr_transforms.transform_args import (
     LTDETRTransformArgs,
 )
@@ -75,7 +76,7 @@ class StepScheduledCompose:
         self._mosaic: MosaicTransform | None = None
         if transform_args.mosaic is not None:
             self._mosaic = MosaicTransform(
-                output_size=transform_args.mosaic.output_size,
+                output_size=no_auto(transform_args.mosaic.output_size),
                 max_size=transform_args.mosaic.max_size,
                 rotation_range=transform_args.mosaic.rotation_range,
                 translation_range=transform_args.mosaic.translation_range,

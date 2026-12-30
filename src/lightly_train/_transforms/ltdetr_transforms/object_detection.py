@@ -194,7 +194,7 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             self.scale_jitter = BatchReplayCompose(
                 transforms=[
                     ScaleJitter(
-                        sizes=self.transform_args.scale_jitter.sizes,
+                        sizes=no_auto(self.transform_args.scale_jitter.sizes),
                         target_size=(
                             no_auto(self.transform_args.image_size)
                             if self.transform_args.scale_jitter.sizes is None
