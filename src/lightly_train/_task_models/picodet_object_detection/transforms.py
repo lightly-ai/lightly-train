@@ -23,6 +23,7 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionTransform,
     LTDETRObjectDetectionTransformArgs,
 )
+from lightly_train._transforms.scale_jitter import generate_discrete_sizes
 from lightly_train._transforms.transform import (
     NormalizeArgs,
     RandomFlipArgs,
@@ -89,12 +90,25 @@ class PicoDetRandomFlipArgs(RandomFlipArgs):
 
 
 class PicoDetScaleJitterArgs(ScaleJitterArgs):
-    sizes: Sequence[tuple[int, int]] | None = None
+    # "auto" resolves to the image size +/- 0, 32, and 64 pixels.
+    sizes: Sequence[tuple[int, int]] | Literal["auto"] | None = "auto"
     min_scale: float | None = None
     max_scale: float | None = None
     num_scales: int | None = None
     prob: float = 1.0
-    divisible_by: int | None = None
+    divisible_by: int | None | Literal["auto"] = "auto"
+
+    def resolve_auto(self, height: int, width: int) -> None:
+        if self.divisible_by == "auto":
+            self.divisible_by = 32
+        if self.sizes == "auto":
+            self.sizes = generate_discrete_sizes(
+                sizes=[
+                    (max(height + offset, 32), max(width + offset, 32))
+                    for offset in (-64, -32, 0, 32, 64)
+                ],
+                divisible_by=self.divisible_by or 32,
+            )
 
 
 class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs):
@@ -167,34 +181,6 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
                 self.num_channels = self.channel_drop.num_channels_keep
             else:
                 self.num_channels = 3
-
-        if self.scale_jitter is not None:
-            base = self.image_size[0]
-            if base == 416:
-                self.scale_jitter.sizes = [
-                    (352, 352),
-                    (384, 384),
-                    (416, 416),
-                    (448, 448),
-                    (480, 480),
-                ]
-            elif base == 320:
-                self.scale_jitter.sizes = [
-                    (256, 256),
-                    (288, 288),
-                    (320, 320),
-                    (352, 352),
-                    (384, 384),
-                ]
-            else:
-                self.scale_jitter.sizes = [
-                    (base - 64, base - 64),
-                    (base - 32, base - 32),
-                    (base, base),
-                    (base + 32, base + 32),
-                    (base + 64, base + 64),
-                ]
-            self.scale_jitter.divisible_by = 32
 
 
 class PicoDetObjectDetectionTrainTransform(LTDETRObjectDetectionTransform):

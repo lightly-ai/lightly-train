@@ -111,7 +111,7 @@ class LTDETRInstanceSegmentationRandomFlipArgs(RandomFlipArgs):
 class LTDETRInstanceSegmentationMosaicArgs(MosaicArgs):
     prob: float = 0.75
 
-    output_size: int = 320
+    output_size: int | Literal["auto"] = "auto"
     max_size: int | None = None
     rotation_range: float = 10.0
     translation_range: tuple[float, float] = (0.1, 0.1)
