@@ -140,6 +140,11 @@ class LTDETROrientedObjectDetection(TaskModel, ONNXExportMixin):
         backbone_model_args: dict[str, Any] = dict(config.backbone_args)
         if backbone_args is not None:
             backbone_model_args.update(backbone_args)
+        if backbone_model_args.get("in_chans", 3) != 3:
+            raise ValueError(
+                "LT-DETR oriented object detection only supports RGB images but "
+                f"in_chans is {backbone_model_args['in_chans']}."
+            )
         if backbone_weights is not None:
             backbone_model_args["weights"] = str(backbone_weights)
         backbone = DINOV3_PACKAGE.get_model(

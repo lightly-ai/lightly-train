@@ -45,6 +45,7 @@ class OrientedMSDeformableAttention(MSDeformableAttention):
         self,
         reference_points: Tensor,
         sampling_offsets: Tensor,
+        num_points_scale: Tensor,
         value_spatial_shapes: Sequence[Sequence[int]],
     ) -> Tensor:
         """Returns normalized (x, y) locations.
@@ -52,11 +53,9 @@ class OrientedMSDeformableAttention(MSDeformableAttention):
         Args:
             reference_points: Boxes with shape (B, Q, 1, 5). See RTDETRTransformerv2OBB.
             sampling_offsets: Shape (B, Q, num_heads, num_points, 2).
+            num_points_scale: Shape (num_points, 1).
             value_spatial_shapes: (height, width) per level.
         """
-        num_points_scale: Tensor = self.num_points_scale.to(  # type: ignore[operator, assignment]
-            dtype=sampling_offsets.dtype
-        ).unsqueeze(-1)
         angles = reference_points[..., 4] * math.pi
         cos, sin = angles.cos(), angles.sin()
         w, h = reference_points[..., 2], reference_points[..., 3]
