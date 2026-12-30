@@ -5,7 +5,8 @@
 # the terms of the DINOv3 License Agreement.#
 
 # Modifications Copyright 2025 Lightly AG:
-# - Add is_sat493m_weights parameter to allow SAT493M weights with different filenames
+# - Don't create local_cls_norm by default. It is only used for local crops during
+#   self-supervised training. Set untie_global_and_local_cls_norm=True to create it.
 # - Add small test models
 from __future__ import annotations
 
@@ -470,16 +471,14 @@ def dinov3_vitl16(
     weights: Union[Weights, str] = Weights.LVD1689M,
     check_hash: bool = False,
     in_chans: int = 3,
-    is_sat493m_weights: bool = False,
     **kwargs,
 ):
-    # The architecture must not depend on whether weights are loaded.
-    untie_global_and_local_cls_norm = is_sat493m_weights or weights == Weights.SAT493M
-    if "hash" not in kwargs:
-        if untie_global_and_local_cls_norm:
-            kwargs["hash"] = "eadcf0ff"
-        elif weights == Weights.LVD1689M:
+    if weights == Weights.LVD1689M:
+        if "hash" not in kwargs:
             kwargs["hash"] = "8aa4cbdd"
+    elif weights == Weights.SAT493M:
+        if "hash" not in kwargs:
+            kwargs["hash"] = "eadcf0ff"
     kwargs["version"] = None
     patch_size = kwargs.pop("patch_size", 16)
     return _make_dinov3_vit(
@@ -503,7 +502,6 @@ def dinov3_vitl16(
         proj_bias=True,
         n_storage_tokens=4,
         mask_k_bias=True,
-        untie_global_and_local_cls_norm=untie_global_and_local_cls_norm,
         pretrained=pretrained,
         weights=weights,
         compact_arch_name="vitl",
@@ -607,7 +605,6 @@ def dinov3_vit7b16(
         if "hash" not in kwargs:
             kwargs["hash"] = "a6675841"
     kwargs["version"] = None
-    untie_global_and_local_cls_norm = True
     patch_size = kwargs.pop("patch_size", 16)
     return _make_dinov3_vit(
         img_size=224,
@@ -630,7 +627,6 @@ def dinov3_vit7b16(
         proj_bias=True,
         n_storage_tokens=4,
         mask_k_bias=True,
-        untie_global_and_local_cls_norm=untie_global_and_local_cls_norm,
         pretrained=pretrained,
         weights=weights,
         compact_arch_name="vit7b",

@@ -8,7 +8,7 @@
 # - Add compatibility for PyTorch < 2.2
 # - Add return type to model getters.
 # - Don't change the global torch._dynamo config when creating a model.
-# - Load state dicts with and without local_cls_norm.
+# - Ignore local_cls_norm weights if the model has no local_cls_norm.
 
 from __future__ import annotations
 
@@ -211,7 +211,7 @@ class DinoVisionTransformer(nn.Module):
         self.mask_token = nn.Parameter(torch.empty(1, embed_dim, device=device))
 
         _torch_helpers.register_load_state_dict_pre_hook(
-            self, _local_cls_norm_reuse_or_drop_hook
+            self, _drop_local_cls_norm_hook
         )
 
     def init_weights(self):
@@ -489,27 +489,15 @@ def vit_7b(patch_size=16, **kwargs) -> DinoVisionTransformer:
     return model
 
 
-def _local_cls_norm_reuse_or_drop_hook(
+def _drop_local_cls_norm_hook(
     module: DinoVisionTransformer,
     state_dict: Dict[str, Any],
     prefix: str,
     *args: Any,
     **kwargs: Any,
 ) -> None:
-    """Match the local_cls_norm weights in the state dict to the module.
-
-    - Drops the weights if the module has no local_cls_norm.
-    - Falls back to the norm weights if the state dict has no local_cls_norm.
-    """
+    """Drop the local_cls_norm weights if the module has no local_cls_norm."""
     if module.local_cls_norm is None:
         for key in list(state_dict):
             if key.startswith(f"{prefix}local_cls_norm."):
                 del state_dict[key]
-        return
-    # Without local_cls_norm, local crops use cls_norm if it exists, otherwise norm.
-    fallback = "norm" if module.cls_norm is None else "cls_norm"
-    for name in module.local_cls_norm.state_dict():
-        key = f"{prefix}local_cls_norm.{name}"
-        fallback_key = f"{prefix}{fallback}.{name}"
-        if key not in state_dict and fallback_key in state_dict:
-            state_dict[key] = state_dict[fallback_key].clone()
