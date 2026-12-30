@@ -204,10 +204,11 @@ class TestLTDETRKeypointDetectionTransform:
         transform_args = LTDETRKeypointDetectionValTransformArgs(normalize=None)
         transform_args.resolve_auto(model_init_args={"image_size": (64, 96)})
         transform = LTDETRKeypointDetectionValTransform(transform_args)
-        transform_input = _input(num_instances=2)
-        # The first box is partially and the second box completely outside of the image.
+        transform_input = _input(num_instances=3)
+        # The first box is partially outside of the image, the second completely. The
+        # last one only touches the image.
         transform_input["bboxes"] = np.array(
-            [[0.9, 0.5, 0.4, 0.4], [1.5, 0.5, 0.2, 0.2]]
+            [[0.9, 0.5, 0.4, 0.4], [1.5, 0.5, 0.2, 0.2], [1.005, 0.5, 0.01, 0.2]]
         )
         output = transform(transform_input)
         np.testing.assert_allclose(output["bboxes"], [[0.85, 0.5, 0.3, 0.4]], atol=1e-6)
@@ -230,6 +231,24 @@ class TestLTDETRKeypointDetectionTransform:
         for _ in range(10):
             output = transform(transform_input)
             np.testing.assert_allclose(output["areas"], [0.0125], rtol=1e-3)
+
+    def test___call____mosaic_rotation_keeps_area(self) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(
+                mosaic=LTDETRKeypointDetectionMosaicArgs(
+                    prob=1.0, rotation_range=20.0, step_start=0, step_stop=None
+                ),
+                image_size=(320, 320),
+            )
+        )
+        transform_input = _input()
+        # Stays inside of the mosaic for all rotations.
+        transform_input["bboxes"] = np.array([[0.5, 0.5, 0.05, 0.2]])
+        transform_input["areas"] = np.array([0.005])
+        for _ in range(10):
+            output = transform(transform_input)
+            # Every image covers a quarter of the mosaic.
+            np.testing.assert_allclose(output["areas"], 0.005 / 4, rtol=1e-3)
 
     def test___call____flip_idx_wrong_length(self) -> None:
         transform = LTDETRKeypointDetectionTrainTransform(_train_args(flip_idx=[1, 0]))
@@ -352,7 +371,9 @@ class TestLTDETRKeypointDetectionCollateFunction:
         item = _item()
         # The blue keypoint is outside of the box.
         item["bboxes"] = np.array([[0.5, 0.35, 0.6, 0.4]])
-        batch = collate([item, _item(num_instances=0)])
+        empty_item = _item(num_instances=0)
+        empty_item["image"] = np.zeros_like(empty_item["image"])
+        batch = collate([item, empty_item])
         assert [len(kpts) for kpts in batch["keypoints"]] == [2, 1]
         # The second image only contains the copied object.
         assert batch["keypoint_visibility"][1].tolist() == [[2, 1, 0]]
