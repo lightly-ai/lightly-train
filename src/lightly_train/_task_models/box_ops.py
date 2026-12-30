@@ -15,6 +15,8 @@
 https://github.com/facebookresearch/detr/blob/main/util/box_ops.py
 """
 
+from __future__ import annotations
+
 import logging
 
 import torch
@@ -61,41 +63,77 @@ def sanitize_boxes_cxcywh_normalized(boxes: Tensor) -> Tensor:
     return boxes.clamp(min=0.0, max=1.0)
 
 
-# modified from torchvision to also return the union
-def box_iou(boxes1: Tensor, boxes2: Tensor):
-    area1 = box_area(boxes1)
-    area2 = box_area(boxes2)
+def box_iou(boxes1: Tensor, boxes2: Tensor, eps: float | None = None) -> Tensor:
+    """Compute the IoU between all pairs of boxes.
 
-    lt = torch.max(boxes1[:, None, :2], boxes2[:, :2])  # [N,M,2]
-    rb = torch.min(boxes1[:, None, 2:], boxes2[:, 2:])  # [N,M,2]
+    Args:
+        boxes1: Boxes of shape (..., N, 4) in xyxy format.
+        boxes2: Boxes of shape (..., M, 4) in xyxy format.
+        eps: Lower bound for the denominator. None disables it.
 
-    wh = (rb - lt).clamp(min=0)  # [N,M,2]
-    inter = wh[:, :, 0] * wh[:, :, 1]  # [N,M]
-
-    union = area1[:, None] + area2 - inter
-
-    iou = inter / union
-    return iou, union
-
-
-def generalized_box_iou(boxes1, boxes2):
+    Returns:
+        IoU of shape (..., N, M).
     """
-    Generalized IoU from https://giou.stanford.edu/
+    return box_iou_aligned(boxes1[..., None, :], boxes2[..., None, :, :], eps=eps)
 
-    The boxes should be in [x0, y0, x1, y1] format
 
-    Returns a [N, M] pairwise matrix, where N = len(boxes1)
-    and M = len(boxes2)
+def box_iou_aligned(boxes1: Tensor, boxes2: Tensor, eps: float | None = None) -> Tensor:
+    """Compute the IoU between aligned pairs of boxes.
+
+    Args:
+        boxes1: Boxes of shape (..., 4) in xyxy format.
+        boxes2: Boxes of shape (..., 4) in xyxy format.
+        eps: Lower bound for the denominator. None disables it.
+
+    Returns:
+        IoU of shape (...).
     """
-    iou, union = box_iou(boxes1, boxes2)
+    iou, _ = _iou_and_union(boxes1, boxes2, eps=eps)
+    return iou
 
-    lt = torch.min(boxes1[:, None, :2], boxes2[:, :2])
-    rb = torch.max(boxes1[:, None, 2:], boxes2[:, 2:])
 
-    wh = (rb - lt).clamp(min=0)  # [N,M,2]
-    area = wh[:, :, 0] * wh[:, :, 1]
+def generalized_box_iou(
+    boxes1: Tensor, boxes2: Tensor, eps: float | None = None
+) -> Tensor:
+    """Compute the GIoU between all pairs of boxes.
 
-    return iou - (area - union) / area
+    Args:
+        boxes1: Boxes of shape (..., N, 4) in xyxy format.
+        boxes2: Boxes of shape (..., M, 4) in xyxy format.
+        eps: Lower bound for the denominators. None disables it.
+
+    Returns:
+        GIoU of shape (..., N, M).
+    """
+    return generalized_box_iou_aligned(
+        boxes1[..., None, :], boxes2[..., None, :, :], eps=eps
+    )
+
+
+def generalized_box_iou_aligned(
+    boxes1: Tensor, boxes2: Tensor, eps: float | None = None
+) -> Tensor:
+    """Compute the GIoU between aligned pairs of boxes.
+
+    See https://giou.stanford.edu/
+
+    Args:
+        boxes1: Boxes of shape (..., 4) in xyxy format.
+        boxes2: Boxes of shape (..., 4) in xyxy format.
+        eps: Lower bound for the denominators. None disables it.
+
+    Returns:
+        GIoU of shape (...).
+    """
+    iou, union = _iou_and_union(boxes1, boxes2, eps=eps)
+
+    lt = torch.min(boxes1[..., :2], boxes2[..., :2])
+    rb = torch.max(boxes1[..., 2:], boxes2[..., 2:])
+
+    wh = (rb - lt).clamp(min=0)
+    area = wh[..., 0] * wh[..., 1]
+
+    return iou - (area - union) / _clamp_min(area, eps)
 
 
 def masks_to_boxes(masks):
@@ -123,3 +161,29 @@ def masks_to_boxes(masks):
     y_min = y_mask.masked_fill(~(masks.bool()), 1e8).flatten(1).min(-1)[0]
 
     return torch.stack([x_min, y_min, x_max, y_max], 1)
+
+
+def _iou_and_union(
+    boxes1: Tensor, boxes2: Tensor, eps: float | None
+) -> tuple[Tensor, Tensor]:
+    area1 = _box_area(boxes1)
+    area2 = _box_area(boxes2)
+
+    lt = torch.max(boxes1[..., :2], boxes2[..., :2])
+    rb = torch.min(boxes1[..., 2:], boxes2[..., 2:])
+
+    wh = (rb - lt).clamp(min=0)
+    inter = wh[..., 0] * wh[..., 1]
+
+    union = area1 + area2 - inter
+
+    return inter / _clamp_min(union, eps), union
+
+
+def _box_area(boxes: Tensor) -> Tensor:
+    # box_area only supports inputs of shape (N, 4). It upcasts half precision.
+    return box_area(boxes.reshape(-1, 4)).reshape(boxes.shape[:-1])
+
+
+def _clamp_min(x: Tensor, eps: float | None) -> Tensor:
+    return x if eps is None else x.clamp(min=eps)

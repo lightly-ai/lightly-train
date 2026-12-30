@@ -1,0 +1,79 @@
+#
+# Copyright (c) Lightly AG and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+#
+from __future__ import annotations
+
+import pytest
+import torch
+from torch import Tensor
+
+from lightly_train._task_models.ltdetr_components.matcher import HungarianMatcher
+from lightly_train._task_models.ltdetr_components.rtdetrv2_criterion import (
+    RTDETRCriterionv2,
+)
+
+
+class TestRTDETRCriterionv2:
+    @pytest.mark.parametrize(
+        "num_targets",
+        [[0, 0], [1, 1], [0, 1, 4], [12, 3, 0]],
+        ids=["empty", "one", "uneven", "more_targets_than_queries"],
+    )
+    @pytest.mark.parametrize("nan_boxes", [True, False])
+    def test_forward__matches_per_image_reference(
+        self, num_targets: list[int], nan_boxes: bool
+    ) -> None:
+        torch.manual_seed(0)
+        batch_size = len(num_targets)
+        outputs = {
+            "pred_logits": torch.randn(batch_size, 10, 5),
+            "pred_boxes": 0.1 + 0.8 * torch.rand(batch_size, 10, 4),
+        }
+        if nan_boxes:
+            outputs["pred_boxes"][-1, :3] = torch.nan
+        outputs["pred_boxes"].requires_grad_()
+        targets = [
+            {
+                "labels": torch.randint(0, 5, (n,)),
+                "boxes": 0.1 + 0.8 * torch.rand(n, 4),
+            }
+            for n in num_targets
+        ]
+        weight_dict = {"loss_vfl": 1.0, "loss_bbox": 5.0, "loss_giou": 2.0}
+        criterion = RTDETRCriterionv2(  # type: ignore[no-untyped-call]
+            matcher=HungarianMatcher(  # type: ignore[no-untyped-call]
+                weight_dict={"cost_class": 2.0, "cost_bbox": 5.0, "cost_giou": 2.0},
+                use_focal_loss=True,
+            ),
+            weight_dict=weight_dict,
+            losses=["vfl", "boxes"],
+            num_classes=5,
+        )
+
+        losses = criterion(outputs, targets, world_size=1)
+        # The losses are normalized by the number of targets, but at least by 1.
+        expected = {name: torch.tensor(0.0) for name in weight_dict}
+        for i, num_target in enumerate(num_targets):
+            image_losses = criterion(
+                {k: v[i : i + 1] if v.ndim > 1 else v for k, v in outputs.items()},
+                [targets[i]],
+                world_size=1,
+            )
+            scale = max(num_target, 1) / max(sum(num_targets), 1)
+            for name, loss in image_losses.items():
+                expected[name] = expected[name] + loss * scale
+
+        assert losses.keys() == weight_dict.keys()
+        for name in weight_dict:
+            torch.testing.assert_close(losses[name], expected[name])
+        torch.testing.assert_close(
+            _box_grad(losses, outputs), _box_grad(expected, outputs)
+        )
+
+
+def _box_grad(losses: dict[str, Tensor], outputs: dict[str, Tensor]) -> Tensor:
+    return torch.autograd.grad(sum(losses.values()), outputs["pred_boxes"])[0]  # type: ignore[arg-type]
