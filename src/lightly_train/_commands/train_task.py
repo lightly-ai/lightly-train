@@ -147,7 +147,8 @@ def train_image_classification(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -232,7 +233,9 @@ def train_image_classification(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -327,7 +330,8 @@ def train_image_classification_multihead(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -387,7 +391,9 @@ def train_image_classification_multihead(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -481,7 +487,8 @@ def train_instance_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -569,7 +576,9 @@ def train_instance_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -650,7 +659,8 @@ def train_object_detection(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -738,7 +748,9 @@ def train_object_detection(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -819,7 +831,8 @@ def train_panoptic_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -908,7 +921,9 @@ def train_panoptic_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -989,7 +1004,8 @@ def train_semantic_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -1077,7 +1093,9 @@ def train_semantic_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -1154,7 +1172,8 @@ def train_semantic_segmentation_multihead(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -1211,7 +1230,9 @@ def train_semantic_segmentation_multihead(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are

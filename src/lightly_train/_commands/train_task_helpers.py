@@ -713,12 +713,12 @@ def get_train_batch_info(
 ) -> TrainBatchInfo:
     """Resolves all batch sizes and counts for training.
 
+    'auto' values are chosen to keep the effective global batch size close to
+    `reference_effective_global_batch_size`.
+
     Args:
-        batch_size: Global batch size. 'auto' uses
-            `reference_effective_global_batch_size`.
-        gradient_accumulation_steps: Number of batches per optimizer step. 'auto' keeps
-            the effective global batch size close to
-            `reference_effective_global_batch_size`.
+        batch_size: Global batch size or 'auto'.
+        gradient_accumulation_steps: Number of batches per optimizer step or 'auto'.
         reference_effective_global_batch_size: Effective global batch size for which the
             model's default hyperparameters are tuned.
         dataset: Train dataset.
@@ -729,12 +729,24 @@ def get_train_batch_info(
         ValueError: If gradient_accumulation_steps < 1 or if the global batch size is
             not divisible by num_devices.
     """
+    if gradient_accumulation_steps != "auto" and gradient_accumulation_steps < 1:
+        raise ValueError(
+            f"gradient_accumulation_steps must be >= 1, got {gradient_accumulation_steps}."
+        )
+
+    loader_args = {} if loader_args is None else loader_args
+    if batch_size == "auto":
+        batch_size = reference_effective_global_batch_size
+        if gradient_accumulation_steps != "auto" and "batch_size" not in loader_args:
+            batch_size = _get_auto_global_batch_size(
+                gradient_accumulation_steps=gradient_accumulation_steps,
+                reference_effective_global_batch_size=(
+                    reference_effective_global_batch_size
+                ),
+                num_devices=num_devices,
+            )
     global_batch_size = common_helpers.get_global_batch_size(
-        global_batch_size=(
-            reference_effective_global_batch_size
-            if batch_size == "auto"
-            else batch_size
-        ),
+        global_batch_size=batch_size,
         dataset=dataset,
         total_num_devices=num_devices,
         loader_args=loader_args,
@@ -746,12 +758,7 @@ def get_train_batch_info(
         if gradient_accumulation_steps == "auto"
         else gradient_accumulation_steps
     )
-    if accumulation_steps < 1:
-        raise ValueError(
-            f"gradient_accumulation_steps must be >= 1, got {accumulation_steps}."
-        )
 
-    loader_args = {} if loader_args is None else loader_args
     sampler = loader_args.get("sampler")
     if num_devices > 1 and isinstance(sampler, (RandomSampler, SequentialSampler)):
         # Fabric replaces these samplers with a DistributedSampler over the dataset.
@@ -1814,3 +1821,26 @@ def _save_images_to_dir_and_loggers(
     logger_helpers.log_image_to_loggers(
         loggers=loggers, key=key, image=image, step=step
     )
+
+
+def _get_auto_global_batch_size(
+    gradient_accumulation_steps: int,
+    reference_effective_global_batch_size: int,
+    num_devices: int,
+) -> int:
+    """Returns the largest global batch size that is divisible by num_devices and
+    doesn't exceed the reference after gradient accumulation.
+    """
+    batch_size_per_device = reference_effective_global_batch_size // (
+        gradient_accumulation_steps * num_devices
+    )
+    if batch_size_per_device < 1:
+        batch_size_per_device = 1
+        logger.warning(
+            f"gradient_accumulation_steps={gradient_accumulation_steps} with "
+            f"{num_devices} device(s) results in an effective global batch size of "
+            f"{gradient_accumulation_steps * num_devices}, which is larger than the "
+            f"model's default of {reference_effective_global_batch_size}. Reduce "
+            "gradient_accumulation_steps to use the default."
+        )
+    return batch_size_per_device * num_devices

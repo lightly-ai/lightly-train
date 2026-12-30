@@ -464,6 +464,12 @@ def _make_dataset(num_samples: int) -> TaskDataset:
         (32, "auto", 2, TrainBatchInfo(16, 32, 1, 32, 3)),
         (8, 2, 2, TrainBatchInfo(4, 8, 2, 16, 12)),
         (8, 1, 2, TrainBatchInfo(4, 8, 1, 8, 12)),
+        ("auto", 1, 2, TrainBatchInfo(8, 16, 1, 16, 6)),
+        ("auto", 4, 1, TrainBatchInfo(4, 4, 4, 16, 24)),
+        ("auto", 4, 2, TrainBatchInfo(2, 4, 4, 16, 24)),
+        # Rounded down to a multiple of the number of devices.
+        ("auto", 3, 2, TrainBatchInfo(2, 4, 3, 12, 24)),
+        ("auto", 1, 3, TrainBatchInfo(5, 15, 1, 15, 6)),
     ],
 )
 def test_get_train_batch_info(
@@ -540,10 +546,45 @@ def test_get_train_batch_info__sampler(
     assert info.num_batches_per_epoch_per_device == expected
 
 
-def test_get_train_batch_info__invalid_gradient_accumulation_steps() -> None:
+def test_get_train_batch_info__auto_batch_size_exceeds_reference(
+    caplog: LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        info = get_train_batch_info(
+            batch_size="auto",
+            gradient_accumulation_steps=32,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=2,
+            loader_args=None,
+        )
+    assert info == TrainBatchInfo(1, 2, 32, 64, 48)
+    assert "effective global batch size of 64" in caplog.text
+
+
+def test_get_train_batch_info__loader_args_batch_size_takes_precedence(
+    caplog: LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        info = get_train_batch_info(
+            batch_size="auto",
+            gradient_accumulation_steps=32,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=2,
+            loader_args={"batch_size": 4},
+        )
+    assert info == TrainBatchInfo(4, 8, 32, 256, 12)
+    assert "effective global batch size" not in caplog.text
+
+
+@pytest.mark.parametrize("batch_size", [8, "auto"])
+def test_get_train_batch_info__invalid_gradient_accumulation_steps(
+    batch_size: int | Literal["auto"],
+) -> None:
     with pytest.raises(ValueError, match="gradient_accumulation_steps must be >= 1"):
         get_train_batch_info(
-            batch_size=8,
+            batch_size=batch_size,
             gradient_accumulation_steps=0,
             reference_effective_global_batch_size=16,
             dataset=_make_dataset(num_samples=96),
