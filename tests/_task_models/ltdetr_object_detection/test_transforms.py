@@ -225,6 +225,28 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
         assert transform._transform_compose.mosaic is not None
         assert transform._transform_compose.mosaic.output_size == expected
 
+    @pytest.mark.parametrize(
+        "mosaic, valid",
+        [
+            ({"max_size": 641}, True),
+            ({"max_size": 640}, False),
+            ({"max_size": 512}, False),
+            ({"max_size": 512, "output_size": 320}, True),
+            ({"max_size": 320, "output_size": 320}, False),
+        ],
+    )
+    def test_resolve_auto__mosaic_max_size(
+        self, mosaic: dict[str, Any], valid: bool
+    ) -> None:
+        transform_args = LTDETRObjectDetectionTrainTransformArgs.model_validate(
+            {"image_size": (1280, 1280), "mosaic": mosaic}
+        )
+        if valid:
+            transform_args.resolve_auto(model_init_args={"patch_size": 16})
+        else:
+            with pytest.raises(ValueError, match="must be larger than output_size"):
+                transform_args.resolve_auto(model_init_args={"patch_size": 16})
+
     def test_resolve_auto__collate_batch_sizes(self) -> None:
         transform_args = LTDETRObjectDetectionTrainTransformArgs(
             image_size=(1280, 1280), mixup=None, copyblend=None

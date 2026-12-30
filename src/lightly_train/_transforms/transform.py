@@ -218,6 +218,7 @@ class NormalizeArgs(PydanticConfig):
 
 
 class ScaleJitterArgs(PydanticConfig):
+    # Subclasses that allow "auto" must implement resolve_auto.
     sizes: Sequence[tuple[int, int]] | Literal["auto"] | None
     min_scale: float | None
     max_scale: float | None
@@ -294,6 +295,11 @@ class MosaicArgs(ActivationPolicyArgs):
     def resolve_auto(self, height: int, width: int) -> None:
         if self.output_size == "auto":
             self.output_size = max(height, width) // 2
+        if self.max_size is not None and self.max_size <= self.output_size:
+            raise ValueError(
+                f"mosaic max_size ({self.max_size}) must be larger than output_size "
+                f"({self.output_size})."
+            )
 
 
 class SmallestMaxSizeArgs(PydanticConfig):
