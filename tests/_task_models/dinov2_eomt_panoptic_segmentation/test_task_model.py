@@ -68,7 +68,7 @@ def test_train_args_resolve_auto__uses_registry_num_joint_blocks(
     args.resolve_auto(
         total_steps=90_000,
         gradient_accumulation_steps=1,
-        train_num_batches=10,
+        num_batches_per_epoch_per_device=10,
         model_name=model_name,
         model_init_args={},
         data_args=None,  # type: ignore[arg-type]
@@ -83,7 +83,7 @@ def test_train_args_resolve_auto__model_init_args_override_registry() -> None:
     args.resolve_auto(
         total_steps=90_000,
         gradient_accumulation_steps=1,
-        train_num_batches=10,
+        num_batches_per_epoch_per_device=10,
         model_name="dinov2/vitg14-eomt",
         model_init_args={"num_joint_blocks": 2},
         data_args=None,  # type: ignore[arg-type]

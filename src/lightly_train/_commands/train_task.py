@@ -1441,7 +1441,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             batch_size=config.batch_size,
             gradient_accumulation_steps=config.gradient_accumulation_steps,
             reference_effective_global_batch_size=(
-                train_model_args_cls.default_batch_size
+                train_model_args_cls.reference_effective_global_batch_size
             ),
             dataset=train_dataset,
             num_devices=fabric.world_size,
@@ -1466,7 +1466,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         # TODO(Guarin, 07/25): Different batch_size/num_workers for validation?
         val_dataloader = helpers.get_val_dataloader(
             dataset=val_dataset,
-            batch_size=batch_info.batch_size_per_device,
+            batch_size_per_device=batch_info.batch_size_per_device,
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )
@@ -1483,7 +1483,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             model_args_cls=train_model_args_cls,
             total_steps=no_auto(config.steps),
             gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
-            train_num_batches=batch_info.num_batches_per_epoch_per_device,
+            num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
             model_name=config.model,
             model_init_args=model_init_args,
             data_args=config.data,
@@ -1527,7 +1527,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             ignore_index=getattr(config.data, "ignore_index", None),
             model_init_args=resolved_model_init_args,
             total_steps=no_auto(config.steps),
-            train_num_batches=batch_info.num_batches_per_epoch_per_device,
+            num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
             gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
         )
 
@@ -1593,7 +1593,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         train_model.set_train_mode()
         optimizer, scheduler = train_model.get_optimizer(
             total_steps=config.steps,
-            global_batch_size=batch_info.effective_global_batch_size,
+            effective_global_batch_size=batch_info.effective_global_batch_size,
         )
 
         # Only compile model.forward since compiling the whole model will also compile
@@ -1749,7 +1749,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 state["step"] = step
                 current_epoch = helpers.get_training_epoch(
                     step=step,
-                    train_num_batches=batch_info.num_batches_per_epoch_per_device,
+                    num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
                     gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                 )
                 is_last_step = step + 1 == config.steps
@@ -1872,7 +1872,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         agg_metric_values=train_agg_metric_values,
                         task=config.task,
                         timer_agg=timer_agg,
-                        global_batch_size=batch_info.effective_global_batch_size,
+                        num_samples_per_step_global=batch_info.effective_global_batch_size,
                         learning_rate=current_lr,
                         gradient_norm=grad_norm_value,
                     )
@@ -1880,7 +1880,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         timer_agg=timer_agg,
                         log_dict=train_log_dict,
                         split="train",
-                        global_batch_size=batch_info.effective_global_batch_size,
+                        num_samples_per_step_global=batch_info.effective_global_batch_size,
                     )
                     helpers.log_fabric(
                         fabric=fabric,
@@ -1976,13 +1976,13 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=val_agg_metric_values,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=batch_info.global_batch_size,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                             helpers.add_timer_logs(
                                 timer_agg=timer_agg,
                                 log_dict=val_result.log_dict,
                                 split="val",
-                                global_batch_size=batch_info.global_batch_size,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                             helpers.log_fabric(
                                 fabric=fabric,
@@ -2038,7 +2038,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=None,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=batch_info.global_batch_size,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                     train_model.set_train_mode()
                     fabric.barrier()

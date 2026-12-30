@@ -80,7 +80,7 @@ def resolve_image_size_for_patch_size(
 def resolve_ltdetr_step_schedule_for_augmentation(
     args: LTDETRTransformArgs,
     total_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
     *,
     mosaic_mixup_step_stop: int | None = None,
@@ -106,7 +106,7 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     """
     step_schedule = resolve_ltdetr_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
 

@@ -254,23 +254,23 @@ class LTDETRInstanceSegmentationTrainTransformArgs(
     def resolve_step_schedule(
         self,
         total_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         gradient_accumulation_steps: int,
     ) -> None:
         step_start = resolve_ltdetr_step_schedule(
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         ).step_start
         strong_aug_step_stop = total_steps - resolve_no_aug_steps(
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
             # Mosaic/MixUp stop halfway through the augmentation-enabled portion.
             mosaic_mixup_step_stop=(

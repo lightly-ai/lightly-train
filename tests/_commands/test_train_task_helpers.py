@@ -307,7 +307,7 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
             model_args_cls=LTDETRObjectDetectionTrainArgs,
             total_steps=1000,
             gradient_accumulation_steps=1,
-            train_num_batches=100,
+            num_batches_per_epoch_per_device=100,
             model_name="dinov3/vitt16-notpretrained-ltdetr",
             model_init_args={},
             data_args=data_args,
@@ -325,7 +325,7 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
         ignore_index=None,
         model_init_args=resolved_model_init_args,
         total_steps=1000,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -355,7 +355,7 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
             model_args_cls=DINOv2LTDETRObjectDetectionTrainArgsV2,
             total_steps=1000,
             gradient_accumulation_steps=1,
-            train_num_batches=100,
+            num_batches_per_epoch_per_device=100,
             model_name="dinov2/vits14-ltdetr",
             model_init_args={},
             data_args=data_args,
@@ -373,7 +373,7 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
         ignore_index=None,
         model_init_args=resolved_model_init_args,
         total_steps=1000,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -846,7 +846,7 @@ def test_log_step__includes_gradient_norm(caplog: LogCaptureFixture) -> None:
             agg_metric_values=None,
             task="image_classification",
             timer_agg=_make_timer_agg(),
-            global_batch_size=4,
+            num_samples_per_step_global=4,
             learning_rate=1e-3,
             gradient_norm=12.3456,
         )
@@ -863,7 +863,7 @@ def test_log_step__omits_gradient_norm_when_none(caplog: LogCaptureFixture) -> N
             agg_metric_values=None,
             task="image_classification",
             timer_agg=_make_timer_agg(),
-            global_batch_size=4,
+            num_samples_per_step_global=4,
             learning_rate=1e-3,
             gradient_norm=None,
         )
@@ -903,7 +903,7 @@ def test_log_step__data_time(
             agg_metric_values=None,
             task="image_classification",
             timer_agg=_make_accumulation_timer_agg(),
-            global_batch_size=4,
+            num_samples_per_step_global=4,
         )
     assert f"Data Time {expected}" in caplog.text
 
@@ -917,6 +917,6 @@ def test_add_timer_logs__data_time(
         timer_agg=_make_accumulation_timer_agg(),
         log_dict=log_dict,
         split=split,
-        global_batch_size=4,
+        num_samples_per_step_global=4,
     )
     assert log_dict[f"profiling/{split}_data_time_sec"] == pytest.approx(expected)

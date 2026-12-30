@@ -388,7 +388,7 @@ def get_transform_args(
     ignore_index: int | None,
     model_init_args: dict[str, Any],
     total_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
 ) -> tuple[TaskTransformArgs, TaskTransformArgs]:
     if (
@@ -426,7 +426,7 @@ def get_transform_args(
     train_transform_args.resolve_auto(model_init_args=model_init_args)
     train_transform_args.resolve_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
     train_transform_args.resolve_incompatible()
@@ -448,7 +448,7 @@ def get_transform_args(
     val_transform_args.resolve_auto(model_init_args=model_init_args)
     val_transform_args.resolve_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
     val_transform_args.resolve_incompatible()
@@ -815,19 +815,19 @@ def get_train_dataloader(
 
 def get_val_dataloader(
     dataset: TaskDataset,
-    batch_size: int,
+    batch_size_per_device: int,
     num_workers: int,
     loader_args: dict[str, Any] | None = None,
 ) -> DataLoader[TaskDatasetItem]:
     """Create the val dataloader.
 
     Args:
-        batch_size: Batch size per device.
+        batch_size_per_device: Number of samples per batch.
     """
     timeout = Env.LIGHTLY_TRAIN_DATALOADER_TIMEOUT_SEC.value if num_workers > 0 else 0
     dataloader_kwargs: dict[str, Any] = dict(
         dataset=dataset,
-        batch_size=batch_size,
+        batch_size=batch_size_per_device,
         shuffle=False,
         num_workers=num_workers,
         drop_last=False,
@@ -880,7 +880,7 @@ def get_train_model_args(
     model_args_cls: type[TrainModelArgs],
     total_steps: int,
     gradient_accumulation_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     model_name: str,
     model_init_args: dict[str, Any],
     data_args: TaskDataArgs,
@@ -892,7 +892,7 @@ def get_train_model_args(
     args.resolve_auto(
         total_steps=total_steps,
         gradient_accumulation_steps=gradient_accumulation_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         model_name=model_name,
         model_init_args=model_init_args,
         data_args=data_args,
@@ -915,16 +915,16 @@ def get_current_learning_rate(optimizer: Optimizer, scheduler: LRScheduler) -> f
 
 def get_training_epoch(
     step: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int = 1,
 ) -> int:
     """Returns the number of completed training epochs for logging."""
-    if train_num_batches < 1:
-        raise ValueError("train_num_batches must be >= 1.")
+    if num_batches_per_epoch_per_device < 1:
+        raise ValueError("num_batches_per_epoch_per_device must be >= 1.")
     if gradient_accumulation_steps < 1:
         raise ValueError("gradient_accumulation_steps must be >= 1.")
     completed_batches = (step + 1) * gradient_accumulation_steps
-    return completed_batches // train_num_batches
+    return completed_batches // num_batches_per_epoch_per_device
 
 
 # For compatibility with older versions of PyTorch where `get_last_lr` returns `list[float]` only.
@@ -942,7 +942,7 @@ def log_step(
     agg_metric_values: AggregatedMetricValues | None,
     task: str,
     timer_agg: TimerAggregateMetrics,
-    global_batch_size: int,
+    num_samples_per_step_global: int,
     learning_rate: float | None = None,
     gradient_norm: float | None = None,
 ) -> None:
@@ -1001,7 +1001,7 @@ def log_step(
     profiling_parts.append(f"Data Time {data_time:4.2f}s")
 
     # Throughput (images per second)
-    throughput = global_batch_size / step_time if step_time > 0 else 0.0
+    throughput = num_samples_per_step_global / step_time if step_time > 0 else 0.0
     profiling_parts.append(f"{throughput:4.0f} img/s")
 
     if profiling_parts:
@@ -1217,7 +1217,7 @@ def add_timer_logs(
     timer_agg: TimerAggregateMetrics,
     log_dict: dict[str, float],
     split: Literal["train", "val"],
-    global_batch_size: int,
+    num_samples_per_step_global: int,
 ) -> None:
     """Add profiling metrics to the log dictionary.
 
@@ -1228,7 +1228,8 @@ def add_timer_logs(
         timer_agg: The aggregated metrics dict from timer.get_aggregated_metrics().
         log_dict: The dictionary to add metrics to.
         split: The split ("train" or "val") to get metrics for.
-        global_batch_size: The global batch size across all GPUs.
+        num_samples_per_step_global: Number of samples per step across all devices.
+            Includes gradient accumulation for train steps.
     """
     step_name = f"{split}_step"
     dataload_step_name = f"{split}_dataload"
@@ -1256,7 +1257,7 @@ def add_timer_logs(
     log_dict[f"profiling/{split}_data_time_sec"] = data_time
 
     # Throughput
-    throughput = global_batch_size / step_time if step_time > 0 else 0.0
+    throughput = num_samples_per_step_global / step_time if step_time > 0 else 0.0
     log_dict[f"profiling/{split}_throughput_img_per_sec"] = throughput
 
 

@@ -95,7 +95,7 @@ class PicoDetObjectDetectionTrainArgs(TrainModelArgs):
         ema_warmup_steps: Warmup steps before applying EMA momentum.
     """
 
-    default_batch_size: ClassVar[int] = 80
+    reference_effective_global_batch_size: ClassVar[int] = 80
     default_steps: ClassVar[int] = 90_000
 
     backbone_weights: PathLike | None = None
@@ -847,13 +847,17 @@ class PicoDetObjectDetectionTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         """Create optimizer and learning rate scheduler.
 
         Uses cosine schedule with warmup steps.
         """
-        lr = self.model_args.lr * global_batch_size / self.model_args.default_batch_size
+        lr = (
+            self.model_args.lr
+            * effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
+        )
         params_wd, params_no_wd = optimizer_helpers.get_weight_decay_parameters(
             [self.model]
         )

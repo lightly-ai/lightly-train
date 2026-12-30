@@ -304,7 +304,7 @@ class LTDETRObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs
     def resolve_step_schedule(
         self,
         total_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         gradient_accumulation_steps: int,
     ) -> None:
         """Resolve ``"auto"`` step_start / step_stop values.
@@ -314,7 +314,7 @@ class LTDETRObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArgs
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
 
@@ -670,7 +670,7 @@ class DINOv2LTDETRObjectDetectionTrainTransformArgsV2(
     def resolve_step_schedule(
         self,
         total_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         gradient_accumulation_steps: int,
     ) -> None:
         """Resolve ``"auto"`` step_start / step_stop values.
@@ -680,7 +680,7 @@ class DINOv2LTDETRObjectDetectionTrainTransformArgsV2(
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
-            train_num_batches=train_num_batches,
+            num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
 

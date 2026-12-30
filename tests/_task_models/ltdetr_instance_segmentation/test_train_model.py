@@ -72,7 +72,7 @@ def _create_train_model() -> LTDETRInstanceSegmentationTrain:
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args=model_init_args,
         data_args=data_args,

@@ -29,14 +29,18 @@ class TrainModelArgs(PydanticConfig):
     # Default values that are used if the user didn't specify the value manually.
     # We store this in the model args as these values depend on the model. The values
     # are ClassVar because they have to be accessed before the class is instantiated.
-    default_batch_size: ClassVar[int]
+    #
+    # reference_effective_global_batch_size: Effective global batch size for which the
+    # default hyperparameters are tuned. Used as default batch size, to resolve
+    # gradient accumulation, and to scale the learning rate.
+    reference_effective_global_batch_size: ClassVar[int]
     default_steps: ClassVar[int]
 
     def resolve_auto(
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -112,7 +116,7 @@ class TrainModel(Module):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         raise NotImplementedError()
 

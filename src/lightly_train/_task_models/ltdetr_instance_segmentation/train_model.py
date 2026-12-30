@@ -118,7 +118,7 @@ class LTDETRInstanceSegmentationTrainArgs(TrainModelArgs):
     losses on top of the vfl / box / mask / dice losses.
     """
 
-    default_batch_size: ClassVar[int] = 32
+    reference_effective_global_batch_size: ClassVar[int] = 32
     default_steps: ClassVar[int] = 273_504  # ECSeg schedule (74 epochs at batch 32)
 
     # ECViT (EdgeCrafter) backbones all use a fixed patch size of 16.
@@ -194,7 +194,7 @@ class LTDETRInstanceSegmentationTrainArgs(TrainModelArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: Any,
@@ -211,7 +211,7 @@ class LTDETRInstanceSegmentationTrainArgs(TrainModelArgs):
         ):
             scheduler_step_schedule = resolve_ltdetr_step_schedule(
                 total_steps=total_steps,
-                train_num_batches=train_num_batches,
+                num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
                 gradient_accumulation_steps=gradient_accumulation_steps,
             )
             if self.lr_warmup_steps == "auto":
@@ -221,7 +221,7 @@ class LTDETRInstanceSegmentationTrainArgs(TrainModelArgs):
             if self.scheduler_no_aug_steps == "auto":
                 self.scheduler_no_aug_steps = resolve_no_aug_steps(
                     total_steps=total_steps,
-                    train_num_batches=train_num_batches,
+                    num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
                     gradient_accumulation_steps=gradient_accumulation_steps,
                 )
 
@@ -555,7 +555,7 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         _, params_no_wd_list = optimizer_helpers.get_weight_decay_parameters(
             modules=[self.model]
@@ -564,7 +564,8 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
 
         param_groups = []
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
         backbone_lr = lr * self.model_args.backbone_lr_factor
 
