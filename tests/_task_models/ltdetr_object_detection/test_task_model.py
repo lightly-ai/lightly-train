@@ -1465,6 +1465,27 @@ def test_list_model_names__includes_ltdetrv2_aliases() -> None:
         assert alias in names, f"Expected alias {alias!r} in list_model_names()"
 
 
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "edgecrafter/ecvitt-ltdetr",
+        "edgecrafter/ecvittplus-ltdetr",
+        "edgecrafter/ecvits-ltdetr",
+        "edgecrafter/ecvitsplus-ltdetr",
+        "edgecrafter/ecvitt-ltdetr-coco",
+        "edgecrafter/ecvittplus-ltdetr-coco",
+        "edgecrafter/ecvits-ltdetr-coco",
+    ],
+)
+def test_list_model_names__excludes_legacy_names(model_name: str) -> None:
+    assert model_name not in LTDETRObjectDetection.list_model_names()
+    # Existing checkpoints store the legacy names.
+    assert LTDETRObjectDetection.is_supported_model(model_name)
+    assert LTDETRObjectDetection.parse_model_name(model_name)["package_name"] == (
+        "edgecrafter"
+    )
+
+
 @pytest.mark.parametrize("should_freeze", [True, False])
 def test_freeze_backbone_on_set_train_mode__ecvit(should_freeze: bool) -> None:
     # ECViT's backbone has no mask_token, so the constructor's DINOv3-ViT

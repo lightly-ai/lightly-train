@@ -641,6 +641,9 @@ class LTDETRConfigRegistry(ConfigsNamespace):
 
 
 class LTDETRv2ConfigRegistry(ConfigsNamespace):
+    # Legacy edgecrafter/ names are not listed but must stay registered because existing
+    # checkpoints store them as model_name.
+
     @LTDETR_MODEL_REGISTRY.register(
         "dinov2/_vittest14-ltdetrv2", include_in_model_list=False
     )
@@ -658,14 +661,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitt-ltdetr",
-        ModelAlias(
-            name="edgecrafter/ecvitt-ltdetr-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_ECVITT_COCO_URL,
-                sha256=_ECVITT_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-s",
         ModelAlias(
             name="ltdetrv2-s-coco",
@@ -674,6 +669,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_ECVITT_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_MODEL_REGISTRY.register(
+        "edgecrafter/ecvitt-ltdetr",
+        ModelAlias(
+            name="edgecrafter/ecvitt-ltdetr-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_ECVITT_COCO_URL,
+                sha256=_ECVITT_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTTiny(LTDETRBaseConfig.ViTTiny):
         version: Literal["v2"] = "v2"
@@ -705,14 +711,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_MODEL_REGISTRY.register(
-        "edgecrafter/ecvittplus-ltdetr",
-        ModelAlias(
-            name="edgecrafter/ecvittplus-ltdetr-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_ECVITTPLUS_COCO_URL,
-                sha256=_ECVITTPLUS_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-m",
         ModelAlias(
             name="ltdetrv2-m-coco",
@@ -721,6 +719,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_ECVITTPLUS_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_MODEL_REGISTRY.register(
+        "edgecrafter/ecvittplus-ltdetr",
+        ModelAlias(
+            name="edgecrafter/ecvittplus-ltdetr-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_ECVITTPLUS_COCO_URL,
+                sha256=_ECVITTPLUS_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTTinyPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
@@ -736,14 +745,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_MODEL_REGISTRY.register(
-        "edgecrafter/ecvits-ltdetr",
-        ModelAlias(
-            name="edgecrafter/ecvits-ltdetr-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_ECVITS_COCO_URL,
-                sha256=_ECVITS_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-l",
         ModelAlias(
             name="ltdetrv2-l-coco",
@@ -752,6 +753,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_ECVITS_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_MODEL_REGISTRY.register(
+        "edgecrafter/ecvits-ltdetr",
+        ModelAlias(
+            name="edgecrafter/ecvits-ltdetr-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_ECVITS_COCO_URL,
+                sha256=_ECVITS_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTSmall(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
@@ -767,8 +779,11 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitsplus-ltdetr",
         "ltdetrv2-x",
+    )
+    @LTDETR_MODEL_REGISTRY.register(
+        "edgecrafter/ecvitsplus-ltdetr",
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTSmallPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
