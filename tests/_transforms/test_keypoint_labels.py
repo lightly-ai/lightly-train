@@ -7,7 +7,11 @@
 #
 from __future__ import annotations
 
+import math
+
 import numpy as np
+import pytest
+from numpy.typing import NDArray
 
 from lightly_train._transforms.keypoint_labels import KeypointLabels
 
@@ -41,6 +45,23 @@ class TestKeypointLabels:
         assert moved.visibility.tolist() == [[2, 0, 2]]
         expected = np.array([[[0.7, 0.2], [0.0, 0.0], [2.1, 0.5]]])
         np.testing.assert_allclose(moved.keypoints, expected)
+
+    @pytest.mark.parametrize(
+        "matrix, expected",
+        [
+            ([[-2.0, 0.0], [0.0, 3.0]], 1.0),  # Flip and resize
+            ([[0.0, 1.0], [-1.0, 0.0]], 1.0),  # Rotation by 90 degrees
+            # Rotation by 45 degrees. The 20x100 box becomes a square.
+            (np.array([[1.0, -1.0], [1.0, 1.0]]) / math.sqrt(2), 2000 / 7200),
+        ],
+    )
+    def test_correct_area_ratios(
+        self, matrix: NDArray[np.float64], expected: float
+    ) -> None:
+        labels = _labels([[[0.1, 0.2]]]).correct_area_ratios(
+            bbox_sizes=np.array([[20.0, 100.0]]), matrix=np.array(matrix)
+        )
+        np.testing.assert_allclose(labels.area_ratios, [expected])
 
     def test_unlabel_outside(self) -> None:
         labels = _labels([[[0.1, 0.2], [1.5, 0.5]], [[2.0, 0.5], [0.5, -1.0]]])

@@ -19,8 +19,9 @@ from lightly_train.types import (
     NDArrayKeypointVisibility,
 )
 
-# A horizontal flip moves keypoints by up to one pixel over the image border.
-_BORDER_TOLERANCE = 0.01
+# Relative to the image size. A horizontal flip moves keypoints by up to one pixel over
+# the border of the image or box.
+BORDER_TOLERANCE = 0.01
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,23 @@ class KeypointLabels:
         left_image = _is_inside(self.keypoints) & ~_is_inside(keypoints)
         return replace(self, keypoints=keypoints)._unlabel(left_image)
 
+    def correct_area_ratios(
+        self, bbox_sizes: NDArray[np.float64], matrix: NDArray[np.float64]
+    ) -> KeypointLabels:
+        """Returns labels with area ratios for the boxes after a linear transform.
+
+        Rotations enlarge the axis-aligned boxes but not the instances.
+
+        Args:
+            bbox_sizes: Box (width, height) in pixels before the transform.
+            matrix: Transform matrix with shape (2, 2).
+        """
+        areas = bbox_sizes.prod(axis=1) * abs(np.linalg.det(matrix))
+        transformed_bbox_areas = (bbox_sizes @ np.abs(matrix).T).prod(axis=1)
+        return replace(
+            self, area_ratios=self.area_ratios * areas / transformed_bbox_areas
+        )
+
     def unlabel_outside(self) -> KeypointLabels:
         """Returns labels where all keypoints outside of the image are unlabeled."""
         return self._unlabel(~_is_inside(self.keypoints))
@@ -89,7 +107,7 @@ class KeypointLabels:
 
 def _is_inside(keypoints: NDArrayKeypoints) -> NDArray[np.bool_]:
     is_inside: NDArray[np.bool_] = np.all(
-        (keypoints >= -_BORDER_TOLERANCE) & (keypoints <= 1.0 + _BORDER_TOLERANCE),
+        (keypoints >= -BORDER_TOLERANCE) & (keypoints <= 1.0 + BORDER_TOLERANCE),
         axis=-1,
     )
     return is_inside
