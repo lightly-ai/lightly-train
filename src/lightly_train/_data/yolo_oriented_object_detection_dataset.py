@@ -13,47 +13,22 @@ from typing import ClassVar
 
 import numpy as np
 import pydantic
-import torch
-import torchvision.tv_tensors as tv_tensors
-from lightning_utilities.core.imports import RequirementCache
 from pydantic import Field
 
 from lightly_train._data import data_helpers, file_helpers, label_helpers, yolo_helpers
 from lightly_train._data.task_data_args import TaskDataArgs
 from lightly_train._data.task_dataset import TaskDataset, TaskDatasetArgs
-from lightly_train._transforms.oriented_object_detection_transform import (
-    OrientedObjectDetectionCollateFunction,
-    OrientedObjectDetectionTransform,
+from lightly_train._transforms.ltdetr_transforms.oriented_object_detection import (
+    LTDETROrientedObjectDetectionCollateFunction,
+    LTDETROrientedObjectDetectionTransform,
+    LTDETROrientedObjectDetectionTransformInput,
+    LTDETROrientedObjectDetectionTransformOutput,
 )
 from lightly_train._transforms.task_transform import TaskCollateFunction
 from lightly_train.types import (
-    NDArray4Corners,
     OrientedObjectDetectionDatasetItem,
     PathLike,
 )
-
-# BoundingBoxFormat.CXCYWHR in torchvision transforms v2.
-TORCHVISION_GEQ_0_23_0 = RequirementCache("torchvision>=0.23.0")
-
-
-def normalized_4corners_to_canvas_4corners(
-    normalized_corners: NDArray4Corners, canvas_size: tuple[int, int]
-) -> NDArray4Corners:
-    """Converts normalized 4-corner coordinates to canvas 4-corner coordinates.
-
-    Args:
-        normalized_corners: (N, 8) array of normalized 4-corner coordinates in
-            (x1, y1, x2, y2, x3, y3, x4, y4) format.
-        canvas_size: Tuple of (height, width) of the canvas.
-
-    Returns:
-        corners: (N, 8) array of 4-corner coordinates in canvas pixel space.
-    """
-    h, w = canvas_size
-    corners = normalized_corners.copy()
-    corners[:, [0, 2, 4, 6]] *= w
-    corners[:, [1, 3, 5, 7]] *= h
-    return corners
 
 
 class YOLOOrientedObjectDetectionDataset(TaskDataset):
@@ -61,14 +36,14 @@ class YOLOOrientedObjectDetectionDataset(TaskDataset):
     dataset_args: YOLOOrientedObjectDetectionDatasetArgs  # type: ignore[assignment]
 
     batch_collate_fn_cls: ClassVar[type[TaskCollateFunction]] = (
-        OrientedObjectDetectionCollateFunction
+        LTDETROrientedObjectDetectionCollateFunction
     )
 
     def __init__(
         self,
         dataset_args: YOLOOrientedObjectDetectionDatasetArgs,
         image_info: Sequence[dict[str, str]],
-        transform: OrientedObjectDetectionTransform,
+        transform: LTDETROrientedObjectDetectionTransform,
     ) -> None:
         super().__init__(
             transform=transform, dataset_args=dataset_args, image_info=image_info
@@ -123,43 +98,22 @@ class YOLOOrientedObjectDetectionDataset(TaskDataset):
             dtype=np.int_,
         )
 
-        image_tensor = torch.from_numpy(image_np).permute(2, 0, 1)
-        tv_image = tv_tensors.Image(image_tensor)
-
-        corners_np = normalized_4corners_to_canvas_4corners(
-            normalized_corners_np, canvas_size=(h, w)
-        )
-
-        bboxes_np = yolo_helpers.oriented_bbox_from_corners(corners_np)
-
-        tv_bboxes = tv_tensors.BoundingBoxes(  # type: ignore[call-arg]
-            torch.from_numpy(bboxes_np),
-            format=tv_tensors.BoundingBoxFormat.CXCYWHR,
-            canvas_size=(h, w),
-        )
-
-        transform_input = {
-            "image": tv_image,
-            "bboxes": tv_bboxes,
-            "class_labels": torch.from_numpy(internal_class_labels_np),
+        transform_input: LTDETROrientedObjectDetectionTransformInput = {
+            "image": image_np,
+            "corners": normalized_corners_np.reshape(-1, 4, 2),
+            "class_labels": internal_class_labels_np,
         }
-
-        transformed = self.transform(transform_input)
-
-        image = transformed["image"]
-        bboxes = transformed["bboxes"]
-        transformed_classes = transformed["class_labels"]
-
-        return OrientedObjectDetectionDatasetItem(
-            image_path=str(image_path),
-            image=image,
-            bboxes=bboxes,
-            classes=transformed_classes,
-            original_size=(
-                w,
-                h,
-            ),  # TODO (Thomas, 10/25): Switch to (h, w) for consistency.
+        transformed: LTDETROrientedObjectDetectionTransformOutput = self.transform(
+            transform_input
         )
+        return {
+            "image_path": str(image_path),
+            "image": transformed["image"],
+            "bboxes": transformed["bboxes"],
+            "classes": transformed["class_labels"],
+            # TODO (Thomas, 10/25): Switch to (h, w) for consistency.
+            "original_size": (w, h),
+        }
 
 
 class YOLOOrientedObjectDetectionDataArgs(TaskDataArgs):

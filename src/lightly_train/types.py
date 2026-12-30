@@ -12,7 +12,6 @@ from typing import Any, Callable, Dict, Iterable, List, Tuple, TypedDict, Union
 
 import numpy as np
 import torch
-import torchvision.tv_tensors as tv_tensors
 from numpy.typing import NDArray
 from pydantic import BeforeValidator, Field
 from torch import Tensor
@@ -30,7 +29,8 @@ NDArrayMask = NDArray[Union[np.uint8, np.uint16, np.int_]]  # (H, W) or (H, W, C
 NDArrayBBoxes = NDArray[np.float64]  # (n_boxes, 4)
 NDArrayOBBoxes = NDArray[
     np.float64
-]  # (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates.
+]  # (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates. Angle is in radians,
+# clockwise in the image.
 NDArray4Corners = NDArray[
     np.float64
 ]  # (n_boxes, 8) with x1, y1, x2, y2, x3, y3, x4, y4 coordinates.
@@ -160,11 +160,11 @@ class KeypointDetectionDatasetItem(TaskDatasetItem):
 
 class OrientedObjectDetectionDatasetItem(TypedDict):
     image_path: ImageFilename
-    image: tv_tensors.Image
-    bboxes: (
-        tv_tensors.BoundingBoxes
-    )  # Of shape (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates.
-    classes: Tensor  # Of shape (n_boxes,) with class labels.
+    image: NDArrayImage
+    # Of shape (n_boxes, 5) with (x_center, y_center, w, h, angle) in pixels of the
+    # transformed image. Angle is the direction of w in radians, clockwise in the image.
+    bboxes: NDArrayOBBoxes
+    classes: NDArrayClasses  # Of shape (n_boxes,) with class labels.
     original_size: tuple[int, int]  # (width, height) of the original image.
 
 
@@ -179,7 +179,9 @@ class ObjectDetectionBatch(TypedDict):
 class OrientedObjectDetectionBatch(TypedDict):
     image_path: list[ImageFilename]  # length==batch_size
     image: Tensor  # Tensor with shape (batch_size, 3, H, W).
-    bboxes: list[Tensor]  # One tensor per image, each of shape (n_boxes, 5).
+    # One tensor per image, each of shape (n_boxes, 5). Same format as in
+    # OrientedObjectDetectionDatasetItem.
+    bboxes: list[Tensor]
     classes: list[Tensor]  # One tensor per image, each of shape (n_boxes,).
     original_size: list[tuple[int, int]]  # One (width, height) per image.
 

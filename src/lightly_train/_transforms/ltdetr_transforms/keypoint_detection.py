@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
-from albumentations import BboxParams, Compose, KeypointParams
+from albumentations import BboxParams
 from numpy.typing import NDArray
 from pydantic import ConfigDict, field_validator
 from torch import Tensor
@@ -20,11 +20,13 @@ from lightly_train._data import keypoint_helpers
 from lightly_train._transforms.copyblend import CopyBlend
 from lightly_train._transforms.keypoint_labels import KeypointLabels
 from lightly_train._transforms.ltdetr_transforms.components import (
+    KeypointAwareStepScheduledCompose,
     StepActivationTracker,
-    StepScheduledCompose,
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
+    REFERENCE_POINTS,
     filter_degenerate_yolo_boxes,
+    get_transform_matrix,
     is_step_start_or_stop_configured,
     normalize_bboxes_and_labels,
 )
@@ -130,7 +132,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         self.transform_args: LTDETRKeypointDetectionTransformArgs = transform_args
         if transform_args.random_flip is not None and transform_args.flip_idx is None:
             raise ValueError("Random flips require 'flip_idx' to be set.")
-        self._transform_compose = _KeypointAwareStepScheduledCompose(transform_args)
+        self._transform_compose = KeypointAwareStepScheduledCompose(transform_args)
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)
@@ -193,7 +195,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
             indices=np.arange(len(bboxes), dtype=np.int64),
             keypoints=np.concatenate(
                 [
-                    _REFERENCE_POINTS,
+                    REFERENCE_POINTS,
                     (labels.keypoints * [width, height]).reshape(-1, 2),
                 ]
             ),
@@ -211,10 +213,10 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         )
 
         height, width = image.shape[:2]
-        num_reference_points = len(_REFERENCE_POINTS)
+        num_reference_points = len(REFERENCE_POINTS)
         keypoints = points[num_reference_points:].reshape(labels.keypoints.shape)
         # Areas are approximate if a box is cropped before it is rotated.
-        matrix = _get_transform_matrix(points[:num_reference_points])
+        matrix = get_transform_matrix(points[:num_reference_points])
         labels = (
             labels.move(keypoints / [width, height])
             .correct_area_ratios(bbox_sizes=bbox_sizes, matrix=matrix)
@@ -323,35 +325,6 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
             and _is_active(args, step=self._activation.step)
             and np.random.random() < args.prob
         )
-
-
-class _KeypointAwareStepScheduledCompose(StepScheduledCompose):
-    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
-        return Compose(
-            super()._build_transform(key).transforms,
-            bbox_params=self.transform_args.bbox_params,
-            # Keep all keypoints to preserve the alignment with the instances.
-            keypoint_params=KeypointParams(format="xy", remove_invisible=False),
-        )
-
-
-# Origin and one point on each axis, in pixels. Transformed together with the keypoints to
-# recover the transform matrix.
-_REFERENCE_LENGTH = 100.0
-_REFERENCE_POINTS: NDArray[np.float64] = np.array(
-    [[0.0, 0.0], [_REFERENCE_LENGTH, 0.0], [0.0, _REFERENCE_LENGTH]]
-)
-
-
-def _get_transform_matrix(
-    reference_points: NDArray[np.float64],
-) -> NDArray[np.float64]:
-    """Returns the (2, 2) matrix that moved the reference points, without translation."""
-    origin, x_point, y_point = reference_points
-    matrix: NDArray[np.float64] = (
-        np.stack([x_point - origin, y_point - origin], axis=1) / _REFERENCE_LENGTH
-    )
-    return matrix
 
 
 def _clip_bboxes(bboxes: NDArrayBBoxes) -> NDArrayBBoxes:

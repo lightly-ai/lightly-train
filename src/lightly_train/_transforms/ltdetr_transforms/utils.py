@@ -22,6 +22,7 @@ from albumentations import (
     ToFloat,
     VerticalFlip,
 )
+from numpy.typing import NDArray
 from torch import Tensor
 
 from lightly_train._configs.validate import no_auto
@@ -45,6 +46,13 @@ from lightly_train._transforms.transform import ActivationPolicyArgs
 from lightly_train.types import NDArrayBBoxes, NDArrayClasses
 
 logger = logging.getLogger(__name__)
+
+# Origin and one point on each axis, in pixels. Transformed together with the keypoints to
+# recover the transform matrix.
+_REFERENCE_LENGTH = 100.0
+REFERENCE_POINTS: NDArray[np.float64] = np.array(
+    [[0.0, 0.0], [_REFERENCE_LENGTH, 0.0], [0.0, _REFERENCE_LENGTH]]
+)
 
 
 def resolve_image_size_for_patch_size(
@@ -356,3 +364,14 @@ def filter_normalized_cxcywh_min_size(
     height_px = bboxes[:, 3] * height
 
     return (width_px >= min_size_px) & (height_px >= min_size_px)
+
+
+def get_transform_matrix(
+    reference_points: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Returns the (2, 2) matrix that moved the reference points, without translation."""
+    origin, x_point, y_point = reference_points
+    matrix: NDArray[np.float64] = (
+        np.stack([x_point - origin, y_point - origin], axis=1) / _REFERENCE_LENGTH
+    )
+    return matrix

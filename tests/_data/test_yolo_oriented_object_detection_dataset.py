@@ -8,57 +8,31 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any
 
+import numpy as np
 import pytest
-import torch
-from albumentations import BboxParams
 
 from lightly_train._data.yolo_oriented_object_detection_dataset import (
-    TORCHVISION_GEQ_0_23_0,
     YOLOOrientedObjectDetectionDataArgs,
     YOLOOrientedObjectDetectionDataset,
 )
-from lightly_train._transforms.oriented_object_detection_transform import (
-    OrientedObjectDetectionTransform,
-    OrientedObjectDetectionTransformArgs,
+from lightly_train._task_models.ltdetr_oriented_object_detection.transforms import (
+    LTDETROrientedObjectDetectionValTransform,
+    LTDETROrientedObjectDetectionValTransformArgs,
 )
-from lightly_train._transforms.transform import (
-    ChannelDropArgs,
-    NormalizeArgs,
-    RandomFlipArgs,
-    RandomIoUCropArgs,
-    RandomPhotometricDistortArgs,
-    RandomRotate90Args,
-    RandomRotationArgs,
-    RandomZoomOutArgs,
-    ResizeArgs,
-    ScaleJitterArgs,
-)
-from lightly_train.types import ImageSizeTuple
+from lightly_train._transforms.transform import ResizeArgs
 
 from ..helpers import create_yolo_oriented_object_detection_dataset
 
-pytestmark = pytest.mark.requires(TORCHVISION_GEQ_0_23_0)
 
-
-class DummyTransformArgs(OrientedObjectDetectionTransformArgs):
-    channel_drop: ChannelDropArgs | None = None
-    num_channels: int | Literal["auto"] = 3
-    photometric_distort: RandomPhotometricDistortArgs | None = None
-    random_zoom_out: RandomZoomOutArgs | None = None
-    random_iou_crop: RandomIoUCropArgs | None = None
-    random_flip: RandomFlipArgs | None = None
-    random_rotate_90: RandomRotate90Args | None = None
-    random_rotate: RandomRotationArgs | None = None
-    image_size: ImageSizeTuple = (32, 32)
-    scale_jitter: ScaleJitterArgs | None = None
-    resize: ResizeArgs | None = None
-    normalize: NormalizeArgs | Literal["auto"] | None = None
-    bbox_params: BboxParams = BboxParams(
-        format="yolo",
-        label_fields=["class_labels"],
-    )
+def _transform(**kwargs: Any) -> LTDETROrientedObjectDetectionValTransform:
+    """Returns a transform that keeps the image size by default."""
+    args: dict[str, Any] = dict(normalize=None, resize=None, image_size=(32, 32))
+    args.update(kwargs)
+    transform_args = LTDETROrientedObjectDetectionValTransformArgs(**args)
+    transform_args.resolve_auto(model_init_args={})
+    return LTDETROrientedObjectDetectionValTransform(transform_args)
 
 
 class TestYoloOrientedObjectDetectionDataset:
@@ -79,7 +53,7 @@ class TestYoloOrientedObjectDetectionDataset:
 
         train_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=train_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "train/images/0.png"),
@@ -94,7 +68,7 @@ class TestYoloOrientedObjectDetectionDataset:
 
         val_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=val_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "val/images/0.png"),
@@ -108,13 +82,13 @@ class TestYoloOrientedObjectDetectionDataset:
         )
 
         sample = train_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         # Oriented bboxes have 5 values: (cx, cy, w, h, angle)
         assert sample["bboxes"].shape == (1, 5)
         assert sample["classes"].shape == (1,)
 
         sample = val_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         assert sample["bboxes"].shape == (1, 5)
         assert sample["classes"].shape == (1,)
 
@@ -135,7 +109,7 @@ class TestYoloOrientedObjectDetectionDataset:
 
         train_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=train_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "images/train/0.png"),
@@ -150,7 +124,7 @@ class TestYoloOrientedObjectDetectionDataset:
 
         val_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=val_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "images/val/0.png"),
@@ -164,12 +138,12 @@ class TestYoloOrientedObjectDetectionDataset:
         )
 
         sample = train_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         assert sample["bboxes"].shape == (1, 5)
         assert sample["classes"].shape == (1,)
 
         sample = val_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         assert sample["bboxes"].shape == (1, 5)
 
     def test__get_item__internal_class_ids(self, tmp_path: Path) -> None:
@@ -188,7 +162,7 @@ class TestYoloOrientedObjectDetectionDataset:
         train_args = args.get_train_args()
         train_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=train_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "train/images/0.png"),
@@ -218,7 +192,7 @@ class TestYoloOrientedObjectDetectionDataset:
         train_args = args.get_train_args()
         train_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=train_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "train/images/0.png"),
@@ -233,7 +207,7 @@ class TestYoloOrientedObjectDetectionDataset:
 
         # Should handle missing label file without error
         sample = train_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         assert sample["bboxes"].shape == (0, 5)
         assert sample["classes"].shape == (0,)
 
@@ -252,7 +226,7 @@ class TestYoloOrientedObjectDetectionDataset:
         train_args = args.get_train_args()
         train_dataset = YOLOOrientedObjectDetectionDataset(
             dataset_args=train_args,
-            transform=OrientedObjectDetectionTransform(DummyTransformArgs()),
+            transform=_transform(),
             image_info=[
                 {
                     "image_path": str(tmp_path / "train/images/0.png"),
@@ -267,9 +241,68 @@ class TestYoloOrientedObjectDetectionDataset:
 
         # Should handle empty label file without error
         sample = train_dataset[0]
-        assert sample["image"].dtype == torch.float32
+        assert sample["image"].dtype == np.float32
         assert sample["bboxes"].shape == (0, 5)
         assert sample["classes"].shape == (0,)
+
+    @pytest.mark.parametrize(
+        "corners",
+        [
+            # 160x60 box, rotated by 30 degrees.
+            [
+                [145.7180, 34.0192],
+                [284.2820, 114.0192],
+                [254.2820, 165.9808],
+                [115.7180, 85.9808],
+            ],
+            # Partially outside of the image.
+            [[-20.0, 10.0], [40.0, 10.0], [40.0, 40.0], [-20.0, 40.0]],
+        ],
+    )
+    @pytest.mark.parametrize(
+        "resize, scale",
+        [(None, 1.0), (ResizeArgs(height=100, width=200), 0.5)],
+    )
+    def test__getitem__corners(
+        self,
+        tmp_path: Path,
+        corners: list[list[float]],
+        resize: ResizeArgs | None,
+        scale: float,
+    ) -> None:
+        height, width = 200, 400
+        create_yolo_oriented_object_detection_dataset(
+            tmp_path=tmp_path, split_first=True, height=height, width=width
+        )
+        expected = np.array(corners)
+        label_path = tmp_path / "train/labels/0.txt"
+        normalized = expected / [width, height]
+        label_path.write_text(
+            "0 " + " ".join(str(x) for x in normalized.flatten().tolist())
+        )
+        args = YOLOOrientedObjectDetectionDataArgs(
+            path=tmp_path, train="train/images", val="val/images", names={0: "class_0"}
+        )
+        dataset = YOLOOrientedObjectDetectionDataset(
+            dataset_args=args.get_train_args(),
+            transform=_transform(resize=resize),
+            image_info=[
+                {
+                    "image_path": str(tmp_path / "train/images/0.png"),
+                    "label_path": str(label_path),
+                }
+            ],
+        )
+
+        ((cx, cy, w, h, angle),) = dataset[0]["bboxes"]
+
+        cos, sin = np.cos(angle), np.sin(angle)
+        offsets = np.array([[-w, -h], [w, -h], [w, h], [-w, h]]) / 2
+        result = offsets @ np.array([[cos, sin], [-sin, cos]]) + [cx, cy]
+        # The corner order can differ.
+        distances = np.linalg.norm(result[:, None] - expected * scale, axis=-1)
+        assert distances.min(axis=0).max() < 1e-2
+        assert distances.min(axis=1).max() < 1e-2
 
 
 class TestYOLOOrientedObjectDetectionMmapHash:
