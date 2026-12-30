@@ -20,6 +20,9 @@
 #     class counts reuse the pretrained class heads.
 # - Added FP32 guards around bbox refinement for stability in mixed precision
 # - Take ``DenoisingQueries`` instead of the targets in ``forward``.
+# - Added ``MSDeformableAttention.get_sampling_locations`` and the class attributes
+#   ``cross_attn_cls``, ``box_dim``, ``decoder_layer_cls``, and ``decoder_cls`` for
+#   subclasses.
 from __future__ import annotations
 
 import copy
@@ -198,32 +201,9 @@ class MSDeformableAttention(nn.Module):
             bs, Len_q, self.num_heads, sum(self.num_points_list)
         )
 
-        if reference_points.shape[-1] == 2:
-            offset_normalizer = torch.tensor(value_spatial_shapes)
-            offset_normalizer = offset_normalizer.flip([1]).reshape(
-                1, 1, 1, self.num_levels, 1, 2
-            )
-            sampling_locations = (
-                reference_points.reshape(bs, Len_q, 1, self.num_levels, 1, 2)
-                + sampling_offsets / offset_normalizer
-            )
-        elif reference_points.shape[-1] == 4:
-            # reference_points [8, 480, None, 1,  4]
-            # sampling_offsets [8, 480, 8,    12, 2]
-            num_points_scale = self.num_points_scale.to(dtype=query.dtype).unsqueeze(-1)
-            offset = (
-                sampling_offsets
-                * num_points_scale
-                * reference_points[:, :, None, :, 2:]
-                * self.offset_scale
-            )
-            sampling_locations = reference_points[:, :, None, :, :2] + offset
-        else:
-            raise ValueError(
-                "Last dim of reference_points must be 2 or 4, but get {} instead.".format(
-                    reference_points.shape[-1]
-                )
-            )
+        sampling_locations = self.get_sampling_locations(
+            reference_points, sampling_offsets, value_spatial_shapes
+        )
 
         output = self.ms_deformable_attn_core(
             value,
@@ -237,8 +217,44 @@ class MSDeformableAttention(nn.Module):
 
         return output
 
+    def get_sampling_locations(
+        self, reference_points, sampling_offsets, value_spatial_shapes
+    ):
+        bs, Len_q = reference_points.shape[:2]
+        if reference_points.shape[-1] == 2:
+            offset_normalizer = torch.tensor(value_spatial_shapes)
+            offset_normalizer = offset_normalizer.flip([1]).reshape(
+                1, 1, 1, self.num_levels, 1, 2
+            )
+            sampling_locations = (
+                reference_points.reshape(bs, Len_q, 1, self.num_levels, 1, 2)
+                + sampling_offsets / offset_normalizer
+            )
+        elif reference_points.shape[-1] == 4:
+            # reference_points [8, 480, None, 1,  4]
+            # sampling_offsets [8, 480, 8,    12, 2]
+            num_points_scale = self.num_points_scale.to(
+                dtype=sampling_offsets.dtype
+            ).unsqueeze(-1)
+            offset = (
+                sampling_offsets
+                * num_points_scale
+                * reference_points[:, :, None, :, 2:]
+                * self.offset_scale
+            )
+            sampling_locations = reference_points[:, :, None, :, :2] + offset
+        else:
+            raise ValueError(
+                "Last dim of reference_points must be 2 or 4, but get {} instead.".format(
+                    reference_points.shape[-1]
+                )
+            )
+        return sampling_locations
+
 
 class TransformerDecoderLayer(nn.Module):
+    cross_attn_cls = MSDeformableAttention
+
     def __init__(
         self,
         d_model=256,
@@ -260,7 +276,7 @@ class TransformerDecoderLayer(nn.Module):
         self.norm1 = nn.LayerNorm(d_model)
 
         # cross attention
-        self.cross_attn = MSDeformableAttention(
+        self.cross_attn = self.cross_attn_cls(
             d_model, n_head, n_levels, n_points, method=cross_attn_method
         )
         self.dropout2 = nn.Dropout(dropout)
@@ -403,6 +419,10 @@ class TransformerDecoder(nn.Module):
 
 
 class RTDETRTransformerv2(nn.Module):
+    box_dim = 4
+    decoder_layer_cls = TransformerDecoderLayer
+    decoder_cls = TransformerDecoder
+
     def __init__(
         self,
         num_classes=80,
@@ -455,7 +475,7 @@ class RTDETRTransformerv2(nn.Module):
         self._build_input_proj_layer(feat_channels)
 
         # Transformer module
-        decoder_layer = TransformerDecoderLayer(
+        decoder_layer = self.decoder_layer_cls(
             hidden_dim,
             nhead,
             dim_feedforward,
@@ -465,9 +485,7 @@ class RTDETRTransformerv2(nn.Module):
             num_points,
             cross_attn_method=cross_attn_method,
         )
-        self.decoder = TransformerDecoder(
-            hidden_dim, decoder_layer, num_layers, eval_idx
-        )
+        self.decoder = self.decoder_cls(hidden_dim, decoder_layer, num_layers, eval_idx)
 
         # denoising
         self.num_denoising = num_denoising
@@ -483,7 +501,7 @@ class RTDETRTransformerv2(nn.Module):
         self.learn_query_content = learn_query_content
         if learn_query_content:
             self.tgt_embed = nn.Embedding(num_queries, hidden_dim)
-        self.query_pos_head = MLP(4, 2 * hidden_dim, hidden_dim, 2)
+        self.query_pos_head = MLP(self.box_dim, 2 * hidden_dim, hidden_dim, 2)
 
         # if num_select_queries != self.num_queries:
         #     layer = TransformerEncoderLayer(hidden_dim, nhead, dim_feedforward, activation='gelu')
@@ -508,14 +526,14 @@ class RTDETRTransformerv2(nn.Module):
         else:
             self.enc_score_head = nn.Linear(hidden_dim, num_classes)
 
-        self.enc_bbox_head = MLP(hidden_dim, hidden_dim, 4, 3)
+        self.enc_bbox_head = MLP(hidden_dim, hidden_dim, self.box_dim, 3)
 
         # decoder head
         self.dec_score_head = nn.ModuleList(
             [nn.Linear(hidden_dim, num_classes) for _ in range(num_layers)]
         )
         self.dec_bbox_head = nn.ModuleList(
-            [MLP(hidden_dim, hidden_dim, 4, 3) for _ in range(num_layers)]
+            [MLP(hidden_dim, hidden_dim, self.box_dim, 3) for _ in range(num_layers)]
         )
 
         # init encoder output anchors and valid_mask
