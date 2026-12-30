@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import copy
 import csv
 import inspect
 import json
@@ -14,7 +15,9 @@ import random
 import subprocess
 from dataclasses import dataclass, fields
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Literal, Sequence
+from unittest import mock
 
 import numpy as np
 import torch
@@ -61,6 +64,7 @@ from lightly_train._optim.optimizer_args import OptimizerArgs
 from lightly_train._optim.trainable_modules import TrainableModules
 from lightly_train._scaling import ScalingInfo
 from lightly_train._task_models.task_model_io import BaseModelOutput
+from lightly_train._transforms import albumentations_helpers
 from lightly_train._transforms.transform import MethodTransform, NormalizeArgs
 from lightly_train.types import TransformInput, TransformOutput
 
@@ -1382,3 +1386,34 @@ def create_coco_keypoint_detection_dataset(
         annotations_path = tmp_path / f"{split}.json"
         with open(annotations_path, "w") as f:
             json.dump(coco_dict, f)
+
+
+def transform_in_workers(
+    transform: Callable[[Any], Any], input: Any, worker_seeds: Sequence[int] = (0, 1, 2)
+) -> list[list[Any]]:
+    """Applies the transform repeatedly to the same input in simulated workers.
+
+    Every worker gets a copy of the transform, as in a dataloader. Doesn't start
+    processes because this is slow on Windows.
+
+    Returns:
+        The outputs of each worker.
+    """
+    outputs = []
+    for seed in worker_seeds:
+        worker_transform = copy.deepcopy(transform)
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        with mock.patch.object(
+            albumentations_helpers,
+            "get_worker_info",
+            return_value=SimpleNamespace(seed=seed),
+        ):
+            outputs.append([worker_transform(input) for _ in range(4)])
+    return outputs
+
+
+def assert_all_different(values: Sequence[Any]) -> None:
+    for i, value in enumerate(values):
+        assert value not in values[:i]

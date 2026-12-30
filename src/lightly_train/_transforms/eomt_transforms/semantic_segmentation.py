@@ -14,6 +14,7 @@ from albumentations import Compose
 from torch import Tensor
 from typing_extensions import NotRequired
 
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
 from lightly_train._transforms.eomt_transforms.utils import (
     _build_transforms_eomt,
     _resolve_incompatible_eomt,
@@ -99,6 +100,7 @@ class EoMTSemanticSegmentationTransform(TaskTransform):
     def __call__(
         self, input: EoMTSemanticSegmentationTransformInput
     ) -> EoMTSemanticSegmentationTransformOutput:
+        seed_in_worker(self.transform)
         transformed = self.transform(image=input["image"], mask=input["mask"])
         return {"image": transformed["image"], "mask": transformed["mask"]}
 
