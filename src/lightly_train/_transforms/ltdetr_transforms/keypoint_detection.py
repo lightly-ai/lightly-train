@@ -213,6 +213,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         height, width = image.shape[:2]
         num_reference_points = len(_REFERENCE_POINTS)
         keypoints = points[num_reference_points:].reshape(labels.keypoints.shape)
+        # Areas are approximate if a box is cropped before it is rotated.
         matrix = _get_transform_matrix(points[:num_reference_points])
         labels = (
             labels.move(keypoints / [width, height])
@@ -357,7 +358,10 @@ def _clip_bboxes(bboxes: NDArrayBBoxes) -> NDArrayBBoxes:
     """Clips normalized (x_center, y_center, width, height) boxes to the image."""
     mins = np.clip(bboxes[:, :2] - bboxes[:, 2:] / 2, 0.0, 1.0)
     maxs = np.clip(bboxes[:, :2] + bboxes[:, 2:] / 2, 0.0, 1.0)
-    return np.concatenate([(mins + maxs) / 2, maxs - mins], axis=1)
+    sizes = maxs - mins
+    # Boxes that only touch the image can have a tiny size because of rounding.
+    sizes[sizes < 1e-6] = 0.0
+    return np.concatenate([(mins + maxs) / 2, sizes], axis=1)
 
 
 def _is_active(args: ActivationPolicyArgs | None, step: int) -> bool:
