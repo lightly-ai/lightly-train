@@ -1711,6 +1711,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 logger.info(
                     f"Resuming training from step {start_step}/{config.steps}..."
                 )
+                _torch_helpers.seed_for_resume(seed=config.seed, step=start_step)
             else:
                 logger.info(f"Training for {config.steps} steps...")
             logger.info(

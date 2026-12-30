@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import contextlib
 import copy
 import csv
 import inspect
@@ -16,7 +17,7 @@ import subprocess
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Iterable, Literal, Sequence
+from typing import Any, Callable, Generator, Iterable, Literal, Sequence
 from unittest import mock
 
 import numpy as np
@@ -27,6 +28,7 @@ from numpy.typing import DTypeLike, NDArray
 from PIL import Image
 from torch import Tensor
 from torch.nn import AdaptiveAvgPool2d, Conv2d, Module
+from torch.utils.data.dataloader import _BaseDataLoaderIter
 
 from lightly_train._checkpoint import (
     Checkpoint,
@@ -1417,3 +1419,22 @@ def transform_in_workers(
 def assert_all_different(values: Sequence[Any]) -> None:
     for i, value in enumerate(values):
         assert value not in values[:i]
+
+
+@contextlib.contextmanager
+def record_train_dataloader_seeds() -> Generator[list[int], None, None]:
+    """Records the base seed of every train dataloader iterator.
+
+    The seeds of the workers are derived from the base seed.
+    """
+    seeds: list[int] = []
+    original_init = _BaseDataLoaderIter.__init__
+
+    def init(self: Any, loader: Any) -> None:
+        original_init(self, loader)
+        # Only train dataloaders drop the last batch.
+        if loader.drop_last:
+            seeds.append(self._base_seed)
+
+    with mock.patch.object(_BaseDataLoaderIter, "__init__", init):
+        yield seeds

@@ -28,6 +28,7 @@ from lightly_train import _float32_matmul_precision, _logging, _system
 from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._callbacks import callback_helpers
 from lightly_train._callbacks.callback_args import CallbackArgs
+from lightly_train._callbacks.resume_seed import ResumeSeed
 from lightly_train._commands import _warnings, common_helpers, train_helpers
 from lightly_train._commands.common_helpers import ModelFormat
 from lightly_train._configs import omegaconf_utils, validate
@@ -423,6 +424,7 @@ def train_from_config(config: TrainConfig, called_via_train: bool = False) -> No
             loggers=logger_instances,
             license_info=LICENSE_INFO,
         )
+        callback_instances.append(ResumeSeed(seed=config.seed))
         config.accelerator = common_helpers.get_accelerator(
             accelerator=config.accelerator
         )

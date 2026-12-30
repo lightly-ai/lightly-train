@@ -836,6 +836,32 @@ def test_train_semantic_segmentation__resume_interrupted(
     assert checkpoint["lightly_train_version"] == lightly_train.__version__
 
 
+def test_train_semantic_segmentation__resume_interrupted__seed(tmp_path: Path) -> None:
+    data: dict[str, Any] = {"classes": {0: "background", 1: "car"}}
+    for split in ["train", "val"]:
+        images, masks = tmp_path / split / "images", tmp_path / split / "masks"
+        helpers.create_images(images, files=4)
+        helpers.create_semantic_segmentation_masks(masks, files=4)
+        data[split] = {"images": images, "masks": masks}
+    with helpers.record_train_dataloader_seeds() as seeds:
+        for steps, resume_interrupted in [(1, False), (2, True)]:
+            lightly_train.train_semantic_segmentation(
+                out=tmp_path / "out",
+                data=data,
+                model="dinov2/_vittest14-eomt",
+                model_args={"num_joint_blocks": 1},
+                accelerator="cpu",
+                devices=1,
+                batch_size=2,
+                gradient_accumulation_steps=1,
+                num_workers=0,
+                steps=steps,
+                resume_interrupted=resume_interrupted,
+            )
+    assert len(seeds) >= 2
+    helpers.assert_all_different(seeds)
+
+
 def test_train_semantic_segmentation_multihead__integration__runs_with_multiple_heads(
     tmp_path: Path,
 ) -> None:

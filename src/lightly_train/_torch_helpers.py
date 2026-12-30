@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import contextlib
 import os
+import random
 from collections.abc import Iterable
 from typing import Any, Callable, Generator
 
+import numpy as np
 import torch
 from torch import Tensor
 from torch.nn import Module
@@ -31,6 +33,18 @@ def _torch_weights_only_false() -> Generator[None, None, None]:
             os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = previous_state
         else:
             del os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"]
+
+
+def seed_for_resume(seed: int, step: int) -> None:
+    """Reseed the global random generators based on the seed and the resumed step.
+
+    Otherwise, a resumed run repeats the data order and augmentations from the start of
+    the original run.
+    """
+    resume_seed = int(np.random.SeedSequence([seed, step]).generate_state(1)[0])
+    random.seed(resume_seed)
+    np.random.seed(resume_seed)
+    torch.manual_seed(resume_seed)
 
 
 def autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:
