@@ -173,6 +173,69 @@ class TestLTDETRKeypointDetectionTransform:
         expected_visibility = [[2, 1, 2][i] for i in expected_order]
         assert output["keypoint_visibility"].tolist() == [expected_visibility]
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {
+                "random_flip": LTDETRKeypointDetectionRandomFlipArgs(
+                    horizontal_prob=1.0, vertical_prob=0.0
+                )
+            },
+            {
+                "random_flip": LTDETRKeypointDetectionRandomFlipArgs(
+                    horizontal_prob=0.0, vertical_prob=1.0
+                )
+            },
+            {"random_rotate_90": RandomRotate90Args(prob=1.0)},
+            {"random_rotate": RandomRotationArgs(prob=1.0, degrees=45)},
+        ],
+    )
+    def test___call____keypoints_stay_on_bbox_corners(
+        self, kwargs: dict[str, Any]
+    ) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(**kwargs, flip_idx=[0, 1, 2, 3], image_size=(640, 640))
+        )
+        corners = np.array([[0.4, 0.3], [0.6, 0.3], [0.6, 0.6], [0.4, 0.6]])
+        for _ in range(10):
+            output = transform(
+                {
+                    # Small image to make offsets of one pixel visible after the resize.
+                    "image": np.zeros((64, 64, 3), dtype=np.uint8),
+                    "bboxes": np.array([[0.5, 0.45, 0.2, 0.3]]),
+                    "class_labels": np.array([0]),
+                    "keypoints": corners[None],
+                    "keypoint_visibility": np.full((1, 4), 2),
+                    "areas": np.array([0.06]),
+                }
+            )
+            keypoints = output["keypoints"][0]
+            center, size = output["bboxes"][0, :2], output["bboxes"][0, 2:]
+            np.testing.assert_allclose(
+                keypoints.min(axis=0), center - size / 2, atol=1e-4
+            )
+            np.testing.assert_allclose(
+                keypoints.max(axis=0), center + size / 2, atol=1e-4
+            )
+
+    def test___call____flip_keeps_keypoints_on_border(self) -> None:
+        transform = LTDETRKeypointDetectionTrainTransform(
+            _train_args(
+                random_flip=LTDETRKeypointDetectionRandomFlipArgs(
+                    horizontal_prob=1.0, vertical_prob=1.0
+                ),
+                flip_idx=[0, 1, 2],
+            )
+        )
+        transform_input = _input()
+        transform_input["image"] = np.zeros((64, 64, 3), dtype=np.uint8)
+        transform_input["keypoints"] = np.array([[[1.0, 1.0], [0.0, 0.0], [0.5, 0.5]]])
+        output = transform(transform_input)
+        np.testing.assert_allclose(
+            output["keypoints"], [[[0.0, 0.0], [1.0, 1.0], [0.5, 0.5]]], atol=1e-6
+        )
+        assert output["keypoint_visibility"].tolist() == [[2, 1, 2]]
+
     def test___call____no_instances(self) -> None:
         transform = LTDETRKeypointDetectionTrainTransform(
             _train_args(
@@ -257,6 +320,34 @@ class TestLTDETRKeypointDetectionTransform:
 
 
 class TestLTDETRKeypointDetectionTrainTransformArgs:
+    @pytest.mark.parametrize(
+        "image_size, mosaic, expected",
+        [
+            ("auto", {}, 320),
+            ((320, 320), {}, 160),
+            ((1280, 1280), {}, 640),
+            ((640, 1280), {}, 640),
+            ((1280, 1280), {"output_size": 320}, 320),
+        ],
+    )
+    def test_resolve_auto__mosaic_output_size(
+        self, image_size: Any, mosaic: dict[str, Any], expected: int
+    ) -> None:
+        transform_args = LTDETRKeypointDetectionTrainTransformArgs.model_validate(
+            {"image_size": image_size, "mosaic": mosaic, "random_flip": None}
+        )
+        transform_args.resolve_auto(model_init_args={"patch_size": 16})
+        transform = LTDETRKeypointDetectionTrainTransform(transform_args)
+        assert transform._transform_compose.mosaic is not None
+        assert transform._transform_compose.mosaic.output_size == expected
+
+    def test_resolve_auto__mosaic_max_size_too_small(self) -> None:
+        transform_args = LTDETRKeypointDetectionTrainTransformArgs(
+            mosaic=LTDETRKeypointDetectionMosaicArgs(max_size=320)
+        )
+        with pytest.raises(ValueError, match="mosaic max_size"):
+            transform_args.resolve_auto(model_init_args={})
+
     def test_resolve_step_schedule(self) -> None:
         transform_args = LTDETRKeypointDetectionTrainTransformArgs()
         transform_args.resolve_step_schedule(
@@ -393,7 +484,7 @@ class TestLTDETRKeypointDetectionCollateFunction:
             ),
         )
         item = _item()
-        # Tight box around the keypoints, shifted by one pixel as after a flip.
+        # Tight box around the keypoints, shifted by one pixel.
         item["bboxes"] = np.array([[101 / 200, 60 / 120, 80 / 200, 40 / 120]])
         batch = collate([item, _item(num_instances=0)])
         assert batch["keypoint_visibility"][1].tolist() == [[2, 1, 2]]
