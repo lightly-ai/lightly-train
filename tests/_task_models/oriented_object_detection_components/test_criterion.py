@@ -7,11 +7,15 @@
 #
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import torch
 from torch import Tensor
 
+from lightly_train._task_models.oriented_object_detection_components.box_distances import (
+    get_kld_loss,
+)
 from lightly_train._task_models.oriented_object_detection_components.criterion import (
     OrientedObjectDetectionCriterion,
 )
@@ -23,6 +27,7 @@ from lightly_train._task_models.oriented_object_detection_components.matcher imp
 )
 from lightly_train._task_models.oriented_object_detection_components.targets import (
     OrientedTargets,
+    to_longer_side_units,
 )
 
 _BOXES = torch.tensor([[0.3, 0.4, 0.2, 0.1, 0.25], [0.7, 0.6, 0.3, 0.1, 0.75]])
@@ -74,6 +79,32 @@ class TestOrientedObjectDetectionCriterion:
         assert set(losses) == {"loss_focal", "loss_l1", "loss_kld"}
         for loss in losses.values():
             torch.testing.assert_close(loss, torch.tensor(0.0), atol=1e-4, rtol=0)
+
+    def test_forward__values(self) -> None:
+        criterion = _create_criterion()
+        criterion.weight_dict = {"loss_focal": 2.0, "loss_l1": 3.0, "loss_kld": 4.0}
+        boxes = torch.cat([_BOXES, torch.full((2, 5), 0.01)])
+        boxes[:2, 0] += 0.1
+        image_size = (64, 128)
+
+        losses = criterion(
+            {"pred_logits": torch.zeros(1, 4, 3), "pred_boxes": boxes[None]},
+            _create_targets()[:1],
+            denoising=None,
+            image_size=image_size,
+            world_size=1,
+        )
+
+        # All losses are averaged over the 2 targets. There are 2 positive and 10
+        # negative scores of 0.5.
+        focal = 0.5**2 * math.log(2) * (2 * 0.75 + 10 * 0.25) / 2
+        kld = get_kld_loss(
+            to_longer_side_units(boxes[:2], image_size),
+            to_longer_side_units(_BOXES, image_size),
+        ).mean()
+        torch.testing.assert_close(losses["loss_focal"], torch.tensor(2.0 * focal))
+        torch.testing.assert_close(losses["loss_l1"], torch.tensor(3.0 * 0.1))
+        torch.testing.assert_close(losses["loss_kld"], 4.0 * kld)
 
     def test_forward__all_heads(self) -> None:
         # Images without targets must not break training with DDP.

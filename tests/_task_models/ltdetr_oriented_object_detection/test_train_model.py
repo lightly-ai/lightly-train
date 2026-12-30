@@ -7,12 +7,14 @@
 #
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
 from lightning_fabric import Fabric
+from pytest_mock import MockerFixture
 
 from lightly_train._data.yolo_oriented_object_detection_dataset import (
     YOLOOrientedObjectDetectionDataArgs,
@@ -28,6 +30,9 @@ from lightly_train._task_models.ltdetr_oriented_object_detection.train_model imp
 from lightly_train._task_models.ltdetr_oriented_object_detection.transforms import (
     LTDETROrientedObjectDetectionTrainTransformArgs,
     LTDETROrientedObjectDetectionValTransformArgs,
+)
+from lightly_train._task_models.oriented_object_detection_components.box_distances import (
+    get_kld_loss,
 )
 from lightly_train.types import OrientedObjectDetectionBatch
 
@@ -153,6 +158,73 @@ class TestLTDETROrientedObjectDetectionTrain:
         values = train_model.val_metrics.compute_aggregated_values().metric_values
         assert {"val_loss", "val_loss/loss_kld", "val_metric/map"} <= values.keys()
 
+    @pytest.mark.parametrize("split", ["train", "val"])
+    def test_step__non_square(self, split: str, mocker: MockerFixture) -> None:
+        train_model = _create_train_model()
+        train_model.metric_args.train = True
+        train_model.train_metrics = train_model.val_metrics
+        train_model.model.decoder.num_denoising = 0
+        height, width = 64, 128
+        target_box = torch.tensor([[90.0, 30.0, 40.0, 20.0, 1.0]])
+        pred_box = target_box + torch.tensor([0.3, 0.15, 0.0, 0.0, 0.0])
+        logits = torch.full((1, 20, 2), -10.0)
+        logits[0, 3, 1] = 10.0
+        boxes = torch.full((1, 20, 5), 0.01)
+        boxes[0, 3] = pred_box / torch.tensor([width, height, width, width, math.pi])
+        # Validation uses the EMA model.
+        assert train_model.ema_model is not None
+        model = train_model.model if split == "train" else train_model.ema_model.model
+        mocker.patch.object(
+            model,
+            "_forward_train",
+            return_value={"pred_logits": logits, "pred_boxes": boxes},
+        )
+        batch: OrientedObjectDetectionBatch = {
+            "image_path": ["a.jpg"],
+            "image": torch.rand(1, 3, height, width),
+            "bboxes": [target_box],
+            "classes": [torch.tensor([1])],
+            "original_size": [(640, 480)],
+        }
+        step = (
+            train_model.training_step
+            if split == "train"
+            else train_model.validation_step
+        )
+
+        step(fabric=Fabric(accelerator="cpu", devices=1), batch=batch, step=0)
+
+        values = train_model.val_metrics.compute_aggregated_values().metric_values
+        assert values["val_metric/map"] == pytest.approx(1.0)
+        l1 = 0.3 / width + 0.15 / height
+        assert values["val_loss/loss_l1"] == pytest.approx(5.0 * l1, rel=1e-3)
+        scale = torch.tensor([width, width, width, width, 1.0])
+        kld = get_kld_loss(pred_box / scale, target_box / scale)
+        assert values["val_loss/loss_kld"] == pytest.approx(5.0 * kld.item(), rel=5e-2)
+
+    def test_set_train_mode__freeze_backbone(self) -> None:
+        train_model = _create_train_model(backbone_freeze=True)
+
+        train_model.set_train_mode()
+
+        assert train_model.model.decoder.training
+        assert not any(m.training for m in train_model.model.backbone.modules())
+
+    def test_on_train_batch_end__updates_ema_model(self) -> None:
+        train_model = _create_train_model()
+        assert train_model.ema_model is not None
+        with torch.no_grad():
+            for parameter in train_model.model.parameters():
+                parameter.add_(1.0)
+        ema_weight = train_model.ema_model.model.get_parameter(
+            "decoder.enc_score_head.weight"
+        )
+        before = ema_weight.clone()
+
+        train_model.on_train_batch_end()
+
+        assert (ema_weight > before).all()
+
     def test_load_train_state_dict__ema_weights(self) -> None:
         source = _create_train_model()
         assert source.ema_model is not None
@@ -183,3 +255,13 @@ class TestLTDETROrientedObjectDetectionTrain:
         }
         num_params = sum(len(group["params"]) for group in optimizer.param_groups)
         assert num_params == len(list(train_model.model.parameters()))
+        backbone_params = {
+            id(p)
+            for group in optimizer.param_groups
+            if group["name"].startswith("backbone")
+            for p in group["params"]
+        }
+        # The projections of the backbone features are not pretrained.
+        assert backbone_params == {
+            id(p) for p in train_model.model.backbone.backbone_model.parameters()
+        }
