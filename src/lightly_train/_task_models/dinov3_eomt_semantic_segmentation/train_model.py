@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 
 
 class DINOv3EoMTSemanticSegmentationTrainArgs(TrainModelArgs):
-    default_batch_size: ClassVar[int] = 16
+    reference_effective_global_batch_size: ClassVar[int] = 16
     # Default comes from ADE20K dataset:
     # 20210 images / batch size 16 * 31 epochs ~= 40k steps.
     default_steps: ClassVar[int] = 40_000
@@ -108,7 +108,7 @@ class DINOv3EoMTSemanticSegmentationTrainArgs(TrainModelArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -457,7 +457,7 @@ class DINOv3EoMTSemanticSegmentationTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         # TODO(Guarin, 07/25): It seems like EoMT doesn't exclude norm/bias params
         # from weight decay. We might want to change this.
@@ -470,7 +470,8 @@ class DINOv3EoMTSemanticSegmentationTrain(TrainModel):
         backbone_blocks = len(self.model.backbone.blocks)  # type: ignore[arg-type]
         block_i = backbone_blocks
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
 
         for name, param in reversed(list(self.named_parameters())):

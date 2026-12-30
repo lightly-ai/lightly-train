@@ -34,7 +34,7 @@ def test_resolve_ltdetr_step_schedule__resolved_windows(
 ) -> None:
     schedule = resolve_ltdetr_step_schedule(
         total_steps=total_steps,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
     assert schedule == LTDETRStepSchedule(
@@ -53,7 +53,7 @@ def test_resolve_ltdetr_step_schedule__non_empty_cosine_phase(
     total_steps = total_epochs * steps_per_epoch
     schedule = resolve_ltdetr_step_schedule(
         total_steps=total_steps,
-        train_num_batches=steps_per_epoch,
+        num_batches_per_epoch_per_device=steps_per_epoch,
         gradient_accumulation_steps=1,
     )
     assert schedule.step_start <= schedule.step_flat < schedule.step_stop <= total_steps
@@ -78,7 +78,7 @@ def test_resolve_ltdetr_step_schedule__unchanged_for_non_empty_cosine_phase(
 ) -> None:
     schedule = resolve_ltdetr_step_schedule(
         total_steps=total_epochs * 100,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
     assert schedule == LTDETRStepSchedule(

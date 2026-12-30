@@ -41,7 +41,7 @@ def _make_train_model(gradient_clip_val: float) -> ImageClassificationTrain:
     model_args.resolve_auto(
         total_steps=10,
         gradient_accumulation_steps=1,
-        train_num_batches=4,
+        num_batches_per_epoch_per_device=4,
         model_name="dinov2/_vittest14",
         model_init_args={},
         data_args=data_args,

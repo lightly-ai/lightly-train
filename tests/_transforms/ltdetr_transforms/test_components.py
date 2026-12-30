@@ -166,7 +166,7 @@ def test_resolve_ltdetr_step_schedule_for_augmentation__applies_windows(
     resolve_ltdetr_step_schedule_for_augmentation(
         args=transform_args,
         total_steps=300,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -191,7 +191,7 @@ def test_resolve_ltdetr_step_schedule_for_augmentation__disables_empty_windows(
     resolve_ltdetr_step_schedule_for_augmentation(
         args=transform_args,
         total_steps=100,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -216,7 +216,7 @@ def test_resolve_ltdetr_step_schedule_for_augmentation__keeps_non_empty_windows(
     resolve_ltdetr_step_schedule_for_augmentation(
         args=transform_args,
         total_steps=100,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 

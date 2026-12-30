@@ -52,7 +52,7 @@ from lightly_train.types import (
 
 
 class ImageClassificationTrainArgs(TrainModelArgs):
-    default_batch_size: ClassVar[int] = 16
+    reference_effective_global_batch_size: ClassVar[int] = 16
     default_steps: ClassVar[int] = 100_000
 
     # Backbone args
@@ -74,7 +74,7 @@ class ImageClassificationTrainArgs(TrainModelArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -264,7 +264,7 @@ class ImageClassificationTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         params_wd, params_no_wd = optimizer_helpers.get_weight_decay_parameters([self])
         params_wd = [p for p in params_wd if p.requires_grad]
@@ -278,7 +278,8 @@ class ImageClassificationTrain(TrainModel):
             },
         ]
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
         optimizer = AdamW(
             params=params,

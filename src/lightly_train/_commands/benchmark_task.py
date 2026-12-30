@@ -514,7 +514,7 @@ def _create_val_dataloader(
 
     dataloader = train_task_helpers.get_val_dataloader(
         dataset=dataset,
-        batch_size=batch_size,
+        batch_size_per_device=batch_size,
         num_workers=num_workers,
     )
     dataloader.collate_fn = _BenchmarkCollateFunction()

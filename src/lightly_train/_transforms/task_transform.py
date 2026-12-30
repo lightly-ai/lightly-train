@@ -30,7 +30,7 @@ class TaskTransformArgs(PydanticConfig):
     def resolve_step_schedule(
         self,
         total_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         gradient_accumulation_steps: int,
     ) -> None:
         """Resolve any step-scheduled transform arguments."""

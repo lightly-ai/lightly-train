@@ -50,7 +50,7 @@ from lightly_train.types import ImageClassificationBatch, PathLike
 
 
 class ImageClassificationMultiheadTrainArgs(TrainModelArgs):
-    default_batch_size: ClassVar[int] = 128
+    reference_effective_global_batch_size: ClassVar[int] = 128
     default_steps: ClassVar[int] = 100_000
 
     # Backbone args
@@ -182,7 +182,7 @@ class ImageClassificationMultiheadTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         # Create parameter groups for each head with independent learning rates.
         params: list[dict[str, Any]] = []
@@ -202,7 +202,8 @@ class ImageClassificationMultiheadTrain(TrainModel):
 
             # Scale learning rate for this head.
             lr_scaled = lr * math.sqrt(
-                global_batch_size / self.model_args.default_batch_size
+                effective_global_batch_size
+                / self.model_args.reference_effective_global_batch_size
             )
 
             # Create parameter groups for this head.
