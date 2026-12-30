@@ -7,7 +7,7 @@
 #
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -517,6 +517,34 @@ class TestLTDETRKeypointDetectionCollateFunction:
         item["bboxes"] = np.array([[101 / 200, 60 / 120, 80 / 200, 40 / 120]])
         batch = collate([item, _item(num_instances=0)])
         assert batch["keypoint_visibility"][1].tolist() == [[2, 1, 2]]
+
+    @pytest.mark.parametrize(
+        "split, expected_classes", [("train", [0]), ("val", [0, 1, 2])]
+    )
+    def test___call____small_bboxes(
+        self, split: Literal["train", "val"], expected_classes: list[int]
+    ) -> None:
+        transform_args = (
+            _train_args()
+            if split == "train"
+            else LTDETRKeypointDetectionValTransformArgs()
+        )
+        collate = LTDETRKeypointDetectionCollateFunction(
+            split=split, transform_args=transform_args
+        )
+        item = _item(num_instances=3)
+        # The image has a size of 200x120 pixels.
+        item["bboxes"] = np.array(
+            [
+                [0.5, 0.5, 4.5 / 200, 4.5 / 120],
+                [0.5, 0.5, 3.5 / 200, 30 / 120],
+                [0.5, 0.5, 30 / 200, 3.5 / 120],
+            ]
+        )
+        batch = collate([item])
+        assert batch["classes"][0].tolist() == expected_classes
+        for key in ("bboxes", "keypoints", "keypoint_visibility", "areas"):
+            assert len(batch[key][0]) == len(expected_classes)  # type: ignore[literal-required]
 
     def test___call____default_probabilities(self) -> None:
         collate = LTDETRKeypointDetectionCollateFunction(
