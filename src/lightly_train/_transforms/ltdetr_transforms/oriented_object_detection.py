@@ -7,7 +7,7 @@
 #
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import torch
@@ -107,6 +107,9 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
     transform_args_cls: type[LTDETROrientedObjectDetectionTransformArgs] = (
         LTDETROrientedObjectDetectionTransformArgs
     )
+    # Drop boxes that are empty or centered outside of the input image. Otherwise,
+    # mosaic and zoom out can move them inside.
+    drop_invalid_inputs: ClassVar[bool] = False
 
     def __init__(
         self, transform_args: LTDETROrientedObjectDetectionTransformArgs
@@ -134,11 +137,13 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
         labels: KeypointLabels = BoxCornerLabels.from_corners(input["corners"])
         class_labels = input["class_labels"]
 
+        if self.drop_invalid_inputs:
+            keep = _is_center_inside(labels.keypoints.mean(axis=1), size=(1.0, 1.0))
+            keep &= np.all(_get_enclosing_bboxes(labels.keypoints)[:, 2:] > 0, axis=1)
+            labels, class_labels = labels.select(keep), class_labels[keep]
+
         apply_mosaic = self._transform_compose.should_apply_mosaic()
         if apply_mosaic:
-            # Boxes centered outside of their image would land on a neighboring image.
-            keep = _is_center_inside(labels.keypoints.mean(axis=1), size=(1.0, 1.0))
-            labels, class_labels = labels.select(keep), class_labels[keep]
             image, _, class_labels, _, mosaic_labels = self._transform_compose.mosaic(  # type: ignore[misc]
                 image,
                 _get_enclosing_bboxes(labels.keypoints),

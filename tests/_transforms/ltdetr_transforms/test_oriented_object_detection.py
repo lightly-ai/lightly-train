@@ -145,6 +145,7 @@ class TestLTDETROrientedObjectDetectionTransform:
         self, kwargs: dict[str, Any], min_iou: float
     ) -> None:
         transform = LTDETROrientedObjectDetectionTrainTransform(_train_args(**kwargs))
+        num_compared = 0
         for _ in range(5):
             output = transform(_input(_BOXES))
 
@@ -158,10 +159,13 @@ class TestLTDETROrientedObjectDetectionTransform:
                 )
                 expected = (image[..., label] > 0.5) & area
                 mask = _get_mask(_get_corners(bbox), *image.shape[:2])
-                if expected.sum() < 200:
+                # The IoU is not reliable if most of the box is outside of the image.
+                if mask.sum() < 200:
                     continue
+                num_compared += 1
                 iou = (mask & expected).sum() / (mask | expected).sum()
                 assert iou > min_iou
+        assert num_compared > 0
 
     @pytest.mark.parametrize("size", [(480, 800), (720, 400)])
     def test___call____flip_and_resize_is_exact(self, size: tuple[int, int]) -> None:
@@ -237,6 +241,20 @@ class TestLTDETROrientedObjectDetectionTransform:
 
         assert output["class_labels"].tolist() == [1, 1, 1, 1]
 
+    def test___call____zoom_out_drops_boxes_centered_outside(self) -> None:
+        transform = LTDETROrientedObjectDetectionTrainTransform(
+            _train_args(
+                random_zoom_out=LTDETROrientedObjectDetectionRandomZoomOutArgs(
+                    prob=1.0, side_range=(1.5, 2.0), step_start=0, step_stop=None
+                )
+            )
+        )
+
+        for _ in range(5):
+            output = transform(_input([(410, 70, 100, 30, 0), (200, 180, 120, 20, 0)]))
+
+            assert output["class_labels"].tolist() == [1]
+
     def test___call____keeps_size_of_cut_boxes(self) -> None:
         transform = LTDETROrientedObjectDetectionTrainTransform(_train_args())
 
@@ -268,10 +286,11 @@ class TestLTDETROrientedObjectDetectionTransform:
         transform_args.resolve_auto(model_init_args={"patch_size": 16})
         transform = LTDETROrientedObjectDetectionValTransform(transform_args)
 
-        output = transform(_input(_BOXES))
+        # The second box is centered outside of the image.
+        output = transform(_input([(90, 70, 100, 30, 30), (410, 70, 100, 30, 0)]))
 
         assert output["image"].shape == (1024, 1024, 3)
-        assert output["class_labels"].tolist() == [0, 1, 2]
+        assert output["class_labels"].tolist() == [0, 1]
 
     def test_set_step__default_schedule(self) -> None:
         transform_args = LTDETROrientedObjectDetectionTrainTransformArgs()

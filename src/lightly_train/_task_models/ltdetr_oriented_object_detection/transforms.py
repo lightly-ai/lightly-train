@@ -184,6 +184,7 @@ class LTDETROrientedObjectDetectionTrainTransform(
     LTDETROrientedObjectDetectionTransform
 ):
     transform_args_cls = LTDETROrientedObjectDetectionTrainTransformArgs
+    drop_invalid_inputs = True
 
 
 class LTDETROrientedObjectDetectionValTransform(LTDETROrientedObjectDetectionTransform):
