@@ -1368,7 +1368,14 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
-    fabric.seed_everything(seed=config.seed, workers=True)
+    seed = config.seed
+    if config.resume_interrupted:
+        seed = common_helpers.get_resume_seed(
+            seed=seed,
+            ckpt_path=helpers.get_checkpoint_path(out_dir, best_or_last="last"),
+            step_key="step",
+        )
+    fabric.seed_everything(seed=seed, workers=True)
     _torch_helpers.set_warn_on_accumulate_grad_stream_mismatch(False)
 
     config.float32_matmul_precision = (
@@ -1711,7 +1718,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 logger.info(
                     f"Resuming training from step {start_step}/{config.steps}..."
                 )
-                _torch_helpers.seed_for_resume(seed=config.seed, step=start_step)
             else:
                 logger.info(f"Training for {config.steps} steps...")
             logger.info(

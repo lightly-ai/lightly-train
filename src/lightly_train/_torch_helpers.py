@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import os
-import random
 from collections.abc import Iterable
-from typing import Any, Callable, Generator
+from typing import Any, Callable, Dict, Generator, cast
 
-import numpy as np
 import torch
 from torch import Tensor
 from torch.nn import Module
+
+from lightly_train.types import PathLike
 
 
 # TODO(Guarin, 12/25): When you remove this context manager, also remove
@@ -35,16 +35,13 @@ def _torch_weights_only_false() -> Generator[None, None, None]:
             del os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"]
 
 
-def seed_for_resume(seed: int, step: int) -> None:
-    """Reseed the global random generators based on the seed and the resumed step.
-
-    Otherwise, a resumed run repeats the data order and augmentations from the start of
-    the original run.
-    """
-    resume_seed = int(np.random.SeedSequence([seed, step]).generate_state(1)[0])
-    random.seed(resume_seed)
-    np.random.seed(resume_seed)
-    torch.manual_seed(resume_seed)
+def load_checkpoint_metadata(path: PathLike) -> dict[str, Any]:
+    """Load a checkpoint without tensor data if supported, otherwise on the CPU."""
+    try:
+        ckpt = torch.load(path, map_location="meta", weights_only=False)
+    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    return cast(Dict[str, Any], ckpt)
 
 
 def autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:

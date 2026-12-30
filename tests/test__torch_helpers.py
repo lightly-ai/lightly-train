@@ -8,19 +8,15 @@
 from __future__ import annotations
 
 import os
-import random
 from pathlib import Path
 from typing import cast
 
-import numpy as np
 import torch
 from lightning_fabric import Fabric
 from pytest_mock import MockerFixture
 from torch import Tensor, nn
 
 from lightly_train import _torch_helpers
-
-from . import helpers
 
 
 class DummyClass:
@@ -163,11 +159,9 @@ def test_total_gradient_norm__non_cpu_grad_device() -> None:
     assert norm.dtype.is_floating_point
 
 
-def test_seed_for_resume() -> None:
-    values = []
-    for seed, step in [(0, 10), (0, 20), (1, 10), (0, 10)]:
-        _torch_helpers.seed_for_resume(seed=seed, step=step)
-        values.append((random.random(), np.random.rand(), torch.rand(1).item()))
-    for generator_values in zip(*values):
-        helpers.assert_all_different(generator_values[:3])
-        assert generator_values[0] == generator_values[3]
+def test_load_checkpoint_metadata(tmp_path: Path) -> None:
+    ckpt_path = tmp_path / "model.ckpt"
+    torch.save({"step": 1, "weight": torch.ones(2)}, ckpt_path)
+    ckpt = _torch_helpers.load_checkpoint_metadata(ckpt_path)
+    assert ckpt["step"] == 1
+    assert ckpt["weight"].shape == (2,)

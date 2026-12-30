@@ -29,6 +29,8 @@ from lightly_train._commands import common_helpers
 from lightly_train._data import cache
 from tests._commands.test_train_helpers import MockDataset
 
+from .. import helpers
+
 
 # Helpers for process-based concurrency tests must be top-level (picklable)
 def _inc_ref_worker(path_str: str) -> None:
@@ -1148,3 +1150,24 @@ def test_get_global_batch_size__error() -> None:
             total_num_devices=3,
             loader_args=None,
         )
+
+
+def test_get_resume_seed(tmp_path: Path) -> None:
+    ckpt_path = tmp_path / "last.ckpt"
+    seeds = []
+    for seed, step in [(0, -1), (0, 10), (0, 20), (1, 10), (0, 10)]:
+        torch.save({"step": step}, ckpt_path)
+        seeds.append(
+            common_helpers.get_resume_seed(
+                seed=seed, ckpt_path=ckpt_path, step_key="step"
+            )
+        )
+    helpers.assert_all_different(seeds[:4])
+    assert seeds[1] == seeds[4]
+
+
+def test_get_resume_seed__no_checkpoint(tmp_path: Path) -> None:
+    seed = common_helpers.get_resume_seed(
+        seed=5, ckpt_path=tmp_path / "last.ckpt", step_key="step"
+    )
+    assert seed == 5

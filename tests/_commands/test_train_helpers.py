@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +22,8 @@ from torch.testing import assert_close
 from torch.utils.data import Dataset
 from torchvision.datasets import FakeData
 
+from lightly_train._callbacks.callback_args import CallbackArgs
+from lightly_train._callbacks.checkpoint import ModelCheckpointArgs
 from lightly_train._commands import train_helpers
 from lightly_train._loggers.jsonl import JSONLLogger
 from lightly_train._methods import method_helpers
@@ -723,3 +726,23 @@ def test_load_state_dict(tmp_path: Path) -> None:
         embedding_model_2.parameters()
     )
     assert next(model_2.get_model().parameters()) is next(method_2.parameters())
+
+
+def test_get_last_checkpoint_path(tmp_path: Path) -> None:
+    path = train_helpers.get_last_checkpoint_path(
+        out=tmp_path, callback_args=CallbackArgs()
+    )
+    assert path == tmp_path / "checkpoints" / "last.ckpt"
+
+
+def test_get_last_checkpoint_path__dirpath(tmp_path: Path) -> None:
+    for i, name in enumerate(["last.ckpt", "last-v1.ckpt", "epoch=1.ckpt"]):
+        (tmp_path / name).touch()
+        os.utime(tmp_path / name, (i, i))
+    path = train_helpers.get_last_checkpoint_path(
+        out=tmp_path / "out",
+        callback_args=CallbackArgs(
+            model_checkpoint=ModelCheckpointArgs(dirpath=tmp_path)
+        ),
+    )
+    assert path == tmp_path / "last-v1.ckpt"

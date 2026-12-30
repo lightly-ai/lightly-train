@@ -108,7 +108,10 @@ from lightly_train._task_models.train_model import (
     TrainModelArgs,
 )
 from lightly_train._torch_compile import TorchCompileArgs
-from lightly_train._torch_helpers import _torch_weights_only_false
+from lightly_train._torch_helpers import (
+    _torch_weights_only_false,
+    load_checkpoint_metadata,
+)
 from lightly_train._train_task_state import (
     CheckpointDict,
     TrainTaskState,
@@ -1394,11 +1397,7 @@ def read_model_init_args_from_ckpt(ckpt_path: PathLike) -> dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Checkpoint file '{p}' does not exist.")
 
-    try:
-        ckpt = torch.load(p, map_location="meta", weights_only=False)
-    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
-        ckpt = torch.load(p, map_location="cpu", weights_only=False)
-
+    ckpt = load_checkpoint_metadata(p)
     model_init_args: dict[str, Any] = ckpt["model_init_args"]
     return model_init_args
 

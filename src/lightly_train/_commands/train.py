@@ -28,7 +28,6 @@ from lightly_train import _float32_matmul_precision, _logging, _system
 from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._callbacks import callback_helpers
 from lightly_train._callbacks.callback_args import CallbackArgs
-from lightly_train._callbacks.resume_seed import ResumeSeed
 from lightly_train._commands import _warnings, common_helpers, train_helpers
 from lightly_train._commands.common_helpers import ModelFormat
 from lightly_train._configs import omegaconf_utils, validate
@@ -335,7 +334,19 @@ def train_from_config(config: TrainConfig, called_via_train: bool = False) -> No
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
-    pytorch_lightning.seed_everything(seed=config.seed, workers=True)
+    seed = config.seed
+    if config.resume_interrupted:
+        config.callbacks = callback_helpers.get_callback_args(
+            callback_args=config.callbacks
+        )
+        seed = common_helpers.get_resume_seed(
+            seed=seed,
+            ckpt_path=train_helpers.get_last_checkpoint_path(
+                out=out_dir, callback_args=config.callbacks
+            ),
+            step_key="global_step",
+        )
+    pytorch_lightning.seed_everything(seed=seed, workers=True)
     config.transform_args = train_helpers.get_transform_args(
         method=config.method, transform_args=config.transform_args
     )
@@ -424,7 +435,6 @@ def train_from_config(config: TrainConfig, called_via_train: bool = False) -> No
             loggers=logger_instances,
             license_info=LICENSE_INFO,
         )
-        callback_instances.append(ResumeSeed(seed=config.seed))
         config.accelerator = common_helpers.get_accelerator(
             accelerator=config.accelerator
         )
