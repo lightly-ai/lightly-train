@@ -8,11 +8,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 import torch
 from albumentations import BboxParams
+from torchvision.ops import box_convert
 
 from lightly_train._data.yolo_oriented_object_detection_dataset import (
     TORCHVISION_GEQ_0_23_0,
@@ -270,6 +271,79 @@ class TestYoloOrientedObjectDetectionDataset:
         assert sample["image"].dtype == torch.float32
         assert sample["bboxes"].shape == (0, 5)
         assert sample["classes"].shape == (0,)
+
+    @pytest.mark.parametrize(
+        "corners",
+        [
+            # 160x60 box, rotated by 30 degrees.
+            [
+                [145.7180, 34.0192],
+                [284.2820, 114.0192],
+                [254.2820, 165.9808],
+                [115.7180, 85.9808],
+            ],
+            # Partially outside of the image.
+            [[-20.0, 10.0], [40.0, 10.0], [40.0, 40.0], [-20.0, 40.0]],
+        ],
+    )
+    @pytest.mark.parametrize(
+        "transform_kwargs, flip_x, scale",
+        [
+            ({}, False, (1.0, 1.0)),
+            (
+                {"random_flip": RandomFlipArgs(horizontal_prob=1.0, vertical_prob=0.0)},
+                True,
+                (1.0, 1.0),
+            ),
+            ({"resize": ResizeArgs(height=100, width=200)}, False, (0.5, 0.5)),
+        ],
+    )
+    def test__getitem__corners(
+        self,
+        tmp_path: Path,
+        corners: list[list[float]],
+        transform_kwargs: dict[str, Any],
+        flip_x: bool,
+        scale: tuple[float, float],
+    ) -> None:
+        height, width = 200, 400
+        create_yolo_oriented_object_detection_dataset(
+            tmp_path=tmp_path, split_first=True, height=height, width=width
+        )
+        expected = torch.tensor(corners, dtype=torch.float64)
+        label_path = tmp_path / "train/labels/0.txt"
+        normalized = expected / torch.tensor([width, height])
+        label_path.write_text(
+            "0 " + " ".join(str(x) for x in normalized.flatten().tolist())
+        )
+        args = YOLOOrientedObjectDetectionDataArgs(
+            path=tmp_path, train="train/images", val="val/images", names={0: "class_0"}
+        )
+        dataset = YOLOOrientedObjectDetectionDataset(
+            dataset_args=args.get_train_args(),
+            transform=OrientedObjectDetectionTransform(
+                DummyTransformArgs(**transform_kwargs)
+            ),
+            image_info=[
+                {
+                    "image_path": str(tmp_path / "train/images/0.png"),
+                    "label_path": str(label_path),
+                }
+            ],
+        )
+
+        bboxes = dataset[0]["bboxes"]
+
+        result = box_convert(
+            bboxes.as_subclass(torch.Tensor), in_fmt="cxcywhr", out_fmt="xyxyxyxy"
+        ).reshape(4, 2)
+        if flip_x:
+            expected[:, 0] = width - expected[:, 0]
+        expected = expected * torch.tensor(scale)
+        # The corner order can differ.
+        distances = torch.cdist(result, expected)
+        assert distances.min(dim=0).values.max() < 1e-2
+        assert distances.min(dim=1).values.max() < 1e-2
 
 
 class TestYOLOOrientedObjectDetectionMmapHash:

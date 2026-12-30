@@ -30,7 +30,8 @@ NDArrayMask = NDArray[Union[np.uint8, np.uint16, np.int_]]  # (H, W) or (H, W, C
 NDArrayBBoxes = NDArray[np.float64]  # (n_boxes, 4)
 NDArrayOBBoxes = NDArray[
     np.float64
-]  # (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates.
+]  # (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates. Angle is in radians,
+# clockwise in the image.
 NDArray4Corners = NDArray[
     np.float64
 ]  # (n_boxes, 8) with x1, y1, x2, y2, x3, y3, x4, y4 coordinates.
@@ -163,7 +164,8 @@ class OrientedObjectDetectionDatasetItem(TypedDict):
     image: tv_tensors.Image
     bboxes: (
         tv_tensors.BoundingBoxes
-    )  # Of shape (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates.
+    )  # Of shape (n_boxes, 5) with (x_center, y_center, w, h, angle) coordinates in
+    # pixels. Angle is in degrees, counter-clockwise in the image, as in torchvision.
     classes: Tensor  # Of shape (n_boxes,) with class labels.
     original_size: tuple[int, int]  # (width, height) of the original image.
 
