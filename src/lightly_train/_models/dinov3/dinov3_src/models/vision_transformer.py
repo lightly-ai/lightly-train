@@ -7,6 +7,7 @@
 # Modifications Copyright 2025 Lightly AG:
 # - Add compatibility for PyTorch < 2.2
 # - Add return type to model getters.
+# - Don't change the global torch._dynamo config when creating a model.
 
 from __future__ import annotations
 
@@ -106,12 +107,6 @@ class DinoVisionTransformer(nn.Module):
         **ignored_kwargs,
     ):
         super().__init__()
-        # Requires torch>=2.2
-        if hasattr(torch._dynamo.config, "automatic_dynamic_shapes"):
-            torch._dynamo.config.automatic_dynamic_shapes = False
-        if hasattr(torch._dynamo.config, "accumulated_cache_size_limit"):
-            torch._dynamo.config.accumulated_cache_size_limit = 1024
-
         if len(ignored_kwargs) > 0:
             logger.warning(f"Ignored kwargs: {ignored_kwargs}")
         del ignored_kwargs
