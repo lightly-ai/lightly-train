@@ -473,18 +473,13 @@ def dinov3_vitl16(
     is_sat493m_weights: bool = False,
     **kwargs,
 ):
-    untie_global_and_local_cls_norm = False
-    if weights == Weights.LVD1689M:
-        if "hash" not in kwargs:
+    # The architecture must not depend on whether weights are loaded.
+    untie_global_and_local_cls_norm = is_sat493m_weights or weights == Weights.SAT493M
+    if "hash" not in kwargs:
+        if untie_global_and_local_cls_norm:
+            kwargs["hash"] = "eadcf0ff"
+        elif weights == Weights.LVD1689M:
             kwargs["hash"] = "8aa4cbdd"
-    elif weights == Weights.SAT493M:
-        if "hash" not in kwargs:
-            kwargs["hash"] = "eadcf0ff"
-        untie_global_and_local_cls_norm = True
-    elif type(weights) is str and is_sat493m_weights:
-        if "hash" not in kwargs:
-            kwargs["hash"] = "eadcf0ff"
-        untie_global_and_local_cls_norm = True
     kwargs["version"] = None
     patch_size = kwargs.pop("patch_size", 16)
     return _make_dinov3_vit(

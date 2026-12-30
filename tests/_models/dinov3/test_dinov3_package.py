@@ -128,6 +128,17 @@ class TestDINOv3Package:
         model = DINOv3Package.get_model(model_name)
         assert isinstance(model, (DinoVisionTransformer, ConvNeXt))
 
+    @pytest.mark.parametrize("model_name", ["vitl16-sat493m", "vit7b16-sat493m"])
+    def test_get_model__sat493m_has_local_cls_norm_without_weights(
+        self, model_name: str
+    ) -> None:
+        # Regression test for https://github.com/lightly-ai/lightly-train/issues/289.
+        model = DINOv3Package.get_model(
+            model_name, model_args={"device": "meta"}, load_weights=False
+        )
+        assert isinstance(model, DinoVisionTransformer)
+        assert model.local_cls_norm is not None
+
     @pytest.mark.parametrize("model_name", ["_vittest16", "_convnexttest"])
     def test_get_model__drop_path_rate_does_not_collide(self, model_name: str) -> None:
         # Regression: DINOv3 builders hardcode drop_path_rate; passing it in model_args
