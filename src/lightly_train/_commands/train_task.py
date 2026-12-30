@@ -1387,10 +1387,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     ) as train_mmap_filepath, helpers.get_dataset_temp_mmap_path(
         fabric=fabric, data_hash=config.data.val_data_mmap_hash(), out=config.out
     ) as val_mmap_filepath:
-        # Build datasets without a transform first. We need to know the number of
-        # train batches (which depends only on the dataset + batch size + drop_last +
-        # number of devices) before we can fully resolve transform args. The
-        # transform is installed explicitly on the dataset further below.
+        # Build datasets without a transform first. We need to know
+        # `num_batches_per_epoch_per_device` before we can fully resolve transform
+        # args. The transform is installed explicitly on the dataset further below.
         train_dataset: TaskDataset = helpers.get_dataset(
             fabric=fabric,
             dataset_args=config.data.get_train_args(),
@@ -1416,51 +1415,40 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         config.steps = helpers.get_steps(
             steps=config.steps, default_steps=train_model_args_cls.default_steps
         )
-        config.batch_size = common_helpers.get_global_batch_size(
-            global_batch_size=(
+        batch_info = helpers.get_train_batch_info(
+            batch_size=config.batch_size,
+            gradient_accumulation_steps=config.gradient_accumulation_steps,
+            reference_effective_global_batch_size=(
                 train_model_args_cls.default_batch_size
-                if config.batch_size == "auto"
-                else config.batch_size
             ),
             dataset=train_dataset,
-            total_num_devices=fabric.world_size,
+            num_devices=fabric.world_size,
             loader_args=config.loader_args,
         )
+        config.batch_size = batch_info.global_batch_size
+        config.gradient_accumulation_steps = batch_info.gradient_accumulation_steps
         config.num_workers = common_helpers.get_num_workers(
             num_workers=config.num_workers,
             num_devices_per_node=fabric.world_size // config.num_nodes,
-        )
-
-        config.gradient_accumulation_steps = helpers.get_gradient_accumulation_steps(
-            gradient_accumulation_steps=config.gradient_accumulation_steps,
-            global_batch_size=config.batch_size,
-            default_batch_size=train_model_args_cls.default_batch_size,
-        )
-        effective_global_batch_size = (
-            config.batch_size * config.gradient_accumulation_steps
         )
 
         # TODO(Guarin, 07/25): Handle auto batch_size/num_workers.
         # Build dataloaders without a collate function; we install the
         # fully-resolved collate on the dataloader further below.
         train_dataloader = helpers.get_train_dataloader(
-            fabric=fabric,
             dataset=train_dataset,
-            batch_size=config.batch_size,
+            batch_size_per_device=batch_info.batch_size_per_device,
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )
         # TODO(Guarin, 07/25): Different batch_size/num_workers for validation?
         val_dataloader = helpers.get_val_dataloader(
             dataset=val_dataset,
-            batch_size=config.batch_size // fabric.world_size,
+            batch_size=batch_info.batch_size_per_device,
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )
-        train_num_batches = helpers.get_num_batches_per_device(
-            dataloader=train_dataloader, num_devices=fabric.world_size
-        )
-        if train_num_batches == 0:
+        if batch_info.num_batches_per_epoch_per_device == 0:
             raise RuntimeError(
                 "Training dataloader is empty. This can happen because training "
                 "uses drop_last=True and the dataset is smaller than the "
@@ -1472,8 +1460,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             model_args=config.model_args,
             model_args_cls=train_model_args_cls,
             total_steps=no_auto(config.steps),
-            gradient_accumulation_steps=no_auto(config.gradient_accumulation_steps),
-            train_num_batches=train_num_batches,
+            gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
+            train_num_batches=batch_info.num_batches_per_epoch_per_device,
             model_name=config.model,
             model_init_args=model_init_args,
             data_args=config.data,
@@ -1517,8 +1505,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             ignore_index=getattr(config.data, "ignore_index", None),
             model_init_args=resolved_model_init_args,
             total_steps=no_auto(config.steps),
-            train_num_batches=train_num_batches,
-            gradient_accumulation_steps=no_auto(config.gradient_accumulation_steps),
+            train_num_batches=batch_info.num_batches_per_epoch_per_device,
+            gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
         )
 
         # Build transforms and collate functions from the fully-resolved args
@@ -1573,7 +1561,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             "val_transform_args": val_transform_args,
             "load_weights": (checkpoint is None) and (checkpoint_path is None),
             "metric_args": config.metric_args,
-            "gradient_accumulation_steps": config.gradient_accumulation_steps,
+            "gradient_accumulation_steps": batch_info.gradient_accumulation_steps,
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
@@ -1583,7 +1571,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         train_model.set_train_mode()
         optimizer, scheduler = train_model.get_optimizer(
             total_steps=config.steps,
-            global_batch_size=effective_global_batch_size,
+            global_batch_size=batch_info.effective_global_batch_size,
         )
 
         # Only compile model.forward since compiling the whole model will also compile
@@ -1630,7 +1618,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 debug_args=config.debug_args.nancapture,
                 out_dir=out_dir,
                 global_rank=fabric.global_rank,
-                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
             )
         else:
             nancapture_ctx = contextlib.nullcontext(None)
@@ -1702,8 +1690,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             else:
                 logger.info(f"Training for {config.steps} steps...")
             logger.info(
-                f"Gradient accumulation steps: {config.gradient_accumulation_steps} "
-                f"(effective global batch size: {effective_global_batch_size})."
+                f"Gradient accumulation steps: {batch_info.gradient_accumulation_steps} "
+                f"(effective global batch size: {batch_info.effective_global_batch_size})."
             )
             logger.info(
                 f"Logging every {config.logger_args.log_every_num_steps} steps."
@@ -1724,7 +1712,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             val_log_every_num_steps = no_auto(
                 config.logger_args.val_log_every_num_steps
             )
-            train_num_batches = len(train_dataloader)
             # Always log the first few steps and then log at a regular interval.
             log_steps = {
                 step for step in [1, 2, 5, 10, 50, 100] if step < log_every_num_steps
@@ -1738,8 +1725,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 state["step"] = step
                 current_epoch = helpers.get_training_epoch(
                     step=step,
-                    train_num_batches=train_num_batches,
-                    gradient_accumulation_steps=config.gradient_accumulation_steps,
+                    train_num_batches=batch_info.num_batches_per_epoch_per_device,
+                    gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                 )
                 is_last_step = step + 1 == config.steps
                 is_log_step = (
@@ -1778,8 +1765,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     train_collate_fn.mark_dataloader_as_reinitialized()
 
                 # Training data loading, forward passes, and gradient accumulation.
-                for acc_step in range(config.gradient_accumulation_steps):
-                    is_accumulating = acc_step < config.gradient_accumulation_steps - 1
+                for acc_step in range(batch_info.gradient_accumulation_steps):
+                    is_accumulating = (
+                        acc_step < batch_info.gradient_accumulation_steps - 1
+                    )
 
                     timer.start_step("train_dataload")
                     batch = next(infinite_train_dataloader)
@@ -1797,7 +1786,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                             fabric=fabric, batch=batch, step=step
                         )
                         fabric.backward(
-                            train_result.loss / config.gradient_accumulation_steps
+                            train_result.loss / batch_info.gradient_accumulation_steps
                         )
 
                     # Save label grid from the first microbatch of the training step.
@@ -1859,8 +1848,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         agg_metric_values=train_agg_metric_values,
                         task=config.task,
                         timer_agg=timer_agg,
-                        global_batch_size=effective_global_batch_size,
-                        gradient_accumulation_steps=config.gradient_accumulation_steps,
+                        global_batch_size=batch_info.effective_global_batch_size,
+                        gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                         learning_rate=current_lr,
                         gradient_norm=grad_norm_value,
                     )
@@ -1868,8 +1857,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         timer_agg=timer_agg,
                         log_dict=train_log_dict,
                         split="train",
-                        global_batch_size=effective_global_batch_size,
-                        gradient_accumulation_steps=config.gradient_accumulation_steps,
+                        global_batch_size=batch_info.effective_global_batch_size,
+                        gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                     )
                     helpers.log_fabric(
                         fabric=fabric,
@@ -1965,14 +1954,14 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=val_agg_metric_values,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=config.batch_size,
+                                global_batch_size=batch_info.global_batch_size,
                             )
                             helpers.add_timer_logs(
                                 timer_agg=timer_agg,
                                 log_dict=val_result.log_dict,
                                 split="val",
-                                global_batch_size=config.batch_size,
-                                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                                global_batch_size=batch_info.global_batch_size,
+                                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                             )
                             helpers.log_fabric(
                                 fabric=fabric,
@@ -2012,8 +2001,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 last_val_agg_metric_values=val_agg_metric_values,
                                 best_val_agg_metric_values=best_agg_metric_values,
                                 step=step,
-                                global_batch_size=config.batch_size,
-                                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                                global_batch_size=batch_info.global_batch_size,
+                                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                             )
 
                         elif is_val_log_step:
@@ -2028,7 +2017,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=None,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=config.batch_size,
+                                global_batch_size=batch_info.global_batch_size,
                             )
                     train_model.set_train_mode()
                     fabric.barrier()
