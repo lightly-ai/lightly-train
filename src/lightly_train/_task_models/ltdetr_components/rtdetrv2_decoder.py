@@ -202,7 +202,11 @@ class MSDeformableAttention(nn.Module):
         )
 
         sampling_locations = self.get_sampling_locations(
-            reference_points, sampling_offsets, value_spatial_shapes
+            reference_points,
+            sampling_offsets,
+            # The offsets can have a lower precision than the query with autocast.
+            self.num_points_scale.to(dtype=query.dtype).unsqueeze(-1),
+            value_spatial_shapes,
         )
 
         output = self.ms_deformable_attn_core(
@@ -218,7 +222,11 @@ class MSDeformableAttention(nn.Module):
         return output
 
     def get_sampling_locations(
-        self, reference_points, sampling_offsets, value_spatial_shapes
+        self,
+        reference_points,
+        sampling_offsets,
+        num_points_scale,
+        value_spatial_shapes,
     ):
         bs, Len_q = reference_points.shape[:2]
         if reference_points.shape[-1] == 2:
@@ -233,9 +241,6 @@ class MSDeformableAttention(nn.Module):
         elif reference_points.shape[-1] == 4:
             # reference_points [8, 480, None, 1,  4]
             # sampling_offsets [8, 480, 8,    12, 2]
-            num_points_scale = self.num_points_scale.to(
-                dtype=sampling_offsets.dtype
-            ).unsqueeze(-1)
             offset = (
                 sampling_offsets
                 * num_points_scale

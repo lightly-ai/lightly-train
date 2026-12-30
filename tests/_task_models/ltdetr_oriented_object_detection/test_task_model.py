@@ -67,6 +67,16 @@ class TestLTDETROrientedObjectDetection:
         assert not any(p.requires_grad for p in model.backbone.parameters())
         assert not model.backbone.training
 
+    def test_init__rejects_other_channels(self) -> None:
+        with pytest.raises(ValueError, match="only supports RGB images"):
+            LTDETROrientedObjectDetection(
+                model_name="dinov3/vitt16-notpretrained-ltdetr-obb",
+                classes={0: "plane"},
+                image_size=(128, 128),
+                backbone_args={"in_chans": 4},
+                load_weights=False,
+            )
+
     def test_list_model_names(self) -> None:
         assert LTDETROrientedObjectDetection.list_model_names() == [
             "dinov3/vitl16-sat493m-ltdetr-obb"
