@@ -415,6 +415,9 @@ class PoseTransformerDecoder(nn.Module):
             output = _add_keypoint_pos_embed(output, pos_embed)
             # Must include the position embeddings. ECPose adds them in place, which also
             # changes the output of the previous layer. Checkpoints depend on this.
+            # TODO(Lionel, 12/26): Take the tokens before adding the position embeddings
+            # once compatibility with the ECPose weights is no longer needed. Needs a
+            # benchmark with newly trained models first.
             previous_keypoint_tokens = output[:, :, 1:]
             if self.training:
                 previous_keypoint_tokens = previous_keypoint_tokens.detach()
