@@ -72,7 +72,7 @@ class LTDETRKeypointDetectionRandomFlipArgs(RandomFlipArgs):
 
 class LTDETRKeypointDetectionMosaicArgs(MosaicArgs):
     prob: float = 0.5
-    output_size: int = 320
+    output_size: int | Literal["auto"] = "auto"
     max_size: int | None = None
     rotation_range: float = 0.0
     translation_range: tuple[float, float] = (0.0, 0.0)
@@ -232,9 +232,11 @@ def _resolve_auto(
             default_image_size=(640, 640),
             patch_size=model_init_args.get("patch_size"),
         )
+    height, width = args.image_size
     if args.resize is not None:
-        height, width = args.image_size
         args.resize.resolve_auto(height=height, width=width)
+    if args.mosaic is not None:
+        args.mosaic.resolve_auto(height=height, width=width)
 
     if args.normalize == "auto":
         normalize = model_init_args.get("image_normalize", "none")
