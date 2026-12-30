@@ -14,7 +14,14 @@ import pytest
 import torch
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
-from torch.utils.data import DistributedSampler, RandomSampler, TensorDataset
+from torch.utils.data import (
+    DistributedSampler,
+    RandomSampler,
+    Sampler,
+    SequentialSampler,
+    TensorDataset,
+    WeightedRandomSampler,
+)
 
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
@@ -508,18 +515,29 @@ def test_get_train_batch_info__num_batches_matches_distributed_dataloader(
     assert info.num_batches_per_epoch_per_device == len(dataloader)
 
 
-def test_get_train_batch_info__sampler() -> None:
+@pytest.mark.parametrize(
+    "sampler, num_devices, expected",
+    [
+        (RandomSampler(range(96), replacement=True, num_samples=40), 1, 5),
+        # Fabric replaces the sampler and ignores its length.
+        (RandomSampler(range(96), replacement=True, num_samples=40), 2, 12),
+        (SequentialSampler(range(40)), 2, 12),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 1, 5),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 2, 5),
+    ],
+)
+def test_get_train_batch_info__sampler(
+    sampler: Sampler[int], num_devices: int, expected: int
+) -> None:
     info = get_train_batch_info(
         batch_size=8,
         gradient_accumulation_steps=1,
         reference_effective_global_batch_size=16,
         dataset=_make_dataset(num_samples=96),
-        num_devices=2,
-        loader_args={
-            "sampler": RandomSampler(range(96), replacement=True, num_samples=40)
-        },
+        num_devices=num_devices,
+        loader_args={"sampler": sampler},
     )
-    assert info.num_batches_per_epoch_per_device == 5
+    assert info.num_batches_per_epoch_per_device == expected
 
 
 def test_get_train_batch_info__invalid_gradient_accumulation_steps() -> None:

@@ -37,7 +37,7 @@ from pydantic import TypeAdapter
 from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
 from lightly_train._commands import common_helpers
@@ -687,8 +687,8 @@ class TrainBatchInfo:
 
     Attributes:
         batch_size_per_device: Number of samples per batch.
-        global_batch_size: `batch_size_per_device * num_devices`. This is the
-            `batch_size` set by the user.
+        global_batch_size: `batch_size_per_device * num_devices`. Resolved value of
+            the public `batch_size` argument.
         gradient_accumulation_steps: Number of batches per step and device.
         effective_global_batch_size:
             `global_batch_size * gradient_accumulation_steps`.
@@ -753,6 +753,9 @@ def get_train_batch_info(
 
     loader_args = {} if loader_args is None else loader_args
     sampler = loader_args.get("sampler")
+    if num_devices > 1 and isinstance(sampler, (RandomSampler, SequentialSampler)):
+        # Fabric replaces these samplers with a DistributedSampler over the dataset.
+        sampler = None
     num_samples_per_epoch_global = len(dataset if sampler is None else sampler)
     # Same rounding as torch.utils.data.DistributedSampler.
     num_samples_per_epoch_per_device = math.ceil(
