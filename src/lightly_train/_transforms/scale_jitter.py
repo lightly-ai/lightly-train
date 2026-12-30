@@ -12,7 +12,6 @@ from typing import Any, Sequence
 import numpy as np
 from albumentations import Resize
 from albumentations.core.transforms_interface import DualTransform
-from torchvision.transforms import InterpolationMode, v2
 
 from lightly_train.types import NDArrayBBoxes, NDArrayImage, NDArrayMask
 
@@ -116,47 +115,3 @@ class ScaleJitter(DualTransform):  # type: ignore[misc]
     # For compatibility with old Albumentations versions (1.3.1).
     def get_transform_init_args_names(self) -> tuple[str, ...]:
         return self._init_arg_names
-
-
-class TorchVisionScaleJitter(v2.Transform):  # type: ignore
-    """
-    Resize an image to a random size from a list of sizes or a list of scales.
-
-    Args:
-        sizes: A list of (height, width) tuples to choose from. If provided, target_size, scale_range and num_scales must be None.
-        target_size: The target size to scale from when generating sizes from scale_range. If provided, sizes must be None.
-        scale_range: A tuple of (min_scale, max_scale) to generate sizes from when target_size is provided. If provided, sizes must be None.
-        num_scales: The number of scales to generate between min_scale and max_scale when target_size is provided. If provided, sizes must be None.
-        divisible_by: If provided, the generated sizes will be rounded to the nearest multiple of this value.
-    """
-
-    def __init__(
-        self,
-        *,
-        sizes: Sequence[tuple[int, int]] | None = None,
-        target_size: tuple[int, int] | None = None,
-        scale_range: tuple[float, float] | None = None,
-        num_scales: int | None = None,
-        divisible_by: int | None = None,
-    ) -> None:
-        super().__init__()
-
-        sizes_list = generate_discrete_sizes(
-            sizes=sizes,
-            target_size=target_size,
-            scale_range=scale_range,
-            num_scales=num_scales,
-            divisible_by=divisible_by,
-        )
-
-        transforms = [
-            v2.Resize(
-                size=(h, w), interpolation=InterpolationMode.BICUBIC, antialias=True
-            )
-            for h, w in sizes_list
-        ]
-
-        self._transform = v2.RandomChoice(transforms)
-
-    def forward(self, *inputs: Any) -> Any:
-        return self._transform(*inputs)

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Callable
 
 import numpy as np
-from albumentations import Compose
+from albumentations import Compose, KeypointParams
 
 from lightly_train._configs.validate import no_auto
 from lightly_train._transforms.ltdetr_transforms.transform_args import (
@@ -229,3 +229,13 @@ class StepScheduledCompose:
 
     def mark_dataloader_as_reinitialized(self) -> None:
         self._activation.mark_dataloader_as_reinitialized()
+
+
+class KeypointAwareStepScheduledCompose(StepScheduledCompose):
+    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
+        return Compose(
+            super()._build_transform(key).transforms,
+            bbox_params=self.transform_args.bbox_params,
+            # Keep all keypoints to preserve the alignment with the instances.
+            keypoint_params=KeypointParams(format="xy", remove_invisible=False),
+        )
