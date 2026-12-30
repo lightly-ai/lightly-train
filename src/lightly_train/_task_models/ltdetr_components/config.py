@@ -497,6 +497,49 @@ class LTDETRDFINETransformerConfig(ConfigsNamespace):
         reg_scale: float = 4.0
 
 
+class PoseTransformerConfig(PydanticConfig):
+    decoder_name: Literal["pose"] = "pose"
+    feat_strides: list[int] | Literal["auto"] = "auto"
+    hidden_dim: int
+    num_levels: int = 3
+    num_layers: int
+    num_queries: int = 60
+    num_points: int = 4
+    nhead: int = 8
+    dim_feedforward: int
+    reg_max: int = 32
+    reg_scale: float = 4.0
+
+    def resolve_auto(self, patch_size: int | None) -> None:
+        patch_size = patch_size or 16
+        if self.feat_strides == "auto":
+            self.feat_strides = [
+                int(patch_size * (2 ** (i - 1))) for i in range(self.num_levels)
+            ]
+
+
+class LTDETRPoseTransformerConfig(ConfigsNamespace):
+    class ViTTiny(PoseTransformerConfig):
+        hidden_dim: int = 192
+        num_layers: int = 3
+        dim_feedforward: int = 512
+
+    class ViTTinyPlus(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 512
+
+    class ViTSmall(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 1024
+
+    class ViTSmallPlus(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 2048
+
+
 class CNNBackboneWrapperConfig(PydanticConfig):
     finetune: bool = True
 
@@ -678,13 +721,16 @@ class LTDETRPostProcessorConfig(ConfigsNamespace):
     class ViTTest(RTDETRPostProcessorConfig):
         num_top_queries: int = 20
 
+    class Pose(RTDETRPostProcessorConfig):
+        num_top_queries: int = 60
+
 
 class LTDETRConfig(PydanticConfig):
     version: Literal["v1", "v2"]
     backbone_name: str  # full "package/backbone" string, e.g. "dinov3/vits16"
     hybrid_encoder: HybridEncoderConfig
     transformer: Annotated[
-        RTDETRTransformerv2Config | DFINETransformerConfig,
+        RTDETRTransformerv2Config | DFINETransformerConfig | PoseTransformerConfig,
         Field(discriminator="decoder_name"),
     ]
     rtdetr_postprocessor: RTDETRPostProcessorConfig
