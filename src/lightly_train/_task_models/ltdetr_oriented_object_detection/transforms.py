@@ -39,6 +39,12 @@ from lightly_train._transforms.transform import (
 )
 from lightly_train.types import ImageSizeTuple
 
+# Expected by the DINOv3 backbones that are pretrained on satellite images.
+_SAT493M_NORMALIZE: dict[str, tuple[float, ...]] = {
+    "mean": (0.430, 0.411, 0.296),
+    "std": (0.213, 0.156, 0.143),
+}
+
 
 class LTDETROrientedObjectDetectionRandomPhotometricDistortArgs(
     RandomPhotometricDistortArgs
@@ -221,7 +227,7 @@ def _resolve_auto(
         if normalize is None:
             args.normalize = None
         elif normalize == "none":
-            args.normalize = NormalizeArgs()
+            args.normalize = NormalizeArgs(**_SAT493M_NORMALIZE)
         else:
             args.normalize = NormalizeArgs.from_dict(normalize)
 

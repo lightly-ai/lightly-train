@@ -25,7 +25,7 @@ Modified from DETRPose (https://github.com/SebastianJanampa/DETRPose)
 # - Share the loss computation between all prediction heads.
 from __future__ import annotations
 
-from typing import Any, Sequence, Tuple
+from typing import Any, Sequence
 
 import torch
 import torch.nn.functional as F
@@ -42,12 +42,12 @@ from lightly_train._task_models.keypoint_detection_components.targets import (
     KeypointTargets,
     concatenate_targets,
 )
-from lightly_train._task_models.ltdetr_components.dist_utils import (
-    is_dist_available_and_initialized,
+from lightly_train._task_models.ltdetr_components.criterion_helpers import (
+    Indices,
+    get_loss_type,
+    get_mean_across_devices,
+    get_union_indices,
 )
-
-# Query and target indices per image.
-_Indices = Sequence[Tuple[Tensor, Tensor]]
 
 
 class KeypointDetectionCriterion(nn.Module):
@@ -101,14 +101,14 @@ class KeypointDetectionCriterion(nn.Module):
             suffix: self.matcher(head, targets) for suffix, head in heads.items()
         }
         # All heads learn the keypoints of all matches.
-        keypoint_indices = _get_union_indices(list(indices.values()))
+        keypoint_indices = get_union_indices(list(indices.values()))
         device = outputs["pred_logits"].device
-        num_matches = _get_mean_across_devices(
+        num_matches = get_mean_across_devices(
             sum(len(query_index) for query_index, _ in keypoint_indices),
             world_size=world_size,
             device=device,
         )
-        num_targets = _get_mean_across_devices(
+        num_targets = get_mean_across_devices(
             sum(len(target) for target in targets),
             world_size=world_size,
             device=device,
@@ -147,7 +147,7 @@ class KeypointDetectionCriterion(nn.Module):
                 losses[f"loss_oks{suffix}"] = oks_loss
 
         return {
-            name: loss * self.weight_dict[_get_loss_type(name)]
+            name: loss * self.weight_dict[get_loss_type(name)]
             for name, loss in losses.items()
         }
 
@@ -155,7 +155,7 @@ class KeypointDetectionCriterion(nn.Module):
         self,
         outputs: dict[str, Any],
         targets: Sequence[KeypointTargets],
-        indices: _Indices,
+        indices: Indices,
         normalizer: float,
     ) -> Tensor:
         logits = outputs["pred_logits"]
@@ -178,7 +178,7 @@ class KeypointDetectionCriterion(nn.Module):
         self,
         outputs: dict[str, Any],
         targets: Sequence[KeypointTargets],
-        indices: _Indices,
+        indices: Indices,
         normalizer: float,
     ) -> tuple[Tensor, Tensor]:
         keypoints, target, _ = _select_matches(outputs, targets, indices)
@@ -197,7 +197,7 @@ class KeypointDetectionCriterion(nn.Module):
 
 
 def _select_matches(
-    outputs: dict[str, Any], targets: Sequence[KeypointTargets], indices: _Indices
+    outputs: dict[str, Any], targets: Sequence[KeypointTargets], indices: Indices
 ) -> tuple[Tensor, KeypointTargets, tuple[Tensor, Tensor]]:
     """Returns the matched keypoints, their targets, and the image and query indices."""
     keypoints = outputs["pred_keypoints"]
@@ -213,42 +213,3 @@ def _select_matches(
         ]
     )
     return keypoints[image_index, query_index], target, (image_index, query_index)
-
-
-def _get_union_indices(
-    indices_per_head: Sequence[_Indices],
-) -> list[tuple[Tensor, Tensor]]:
-    """Returns the matches of all heads for every image.
-
-    A query that is matched with multiple targets keeps the most common one.
-    """
-    results = []
-    for image_indices in zip(*indices_per_head):
-        pairs = torch.cat([torch.stack(pair, dim=1) for pair in image_indices])
-        unique_pairs, counts = torch.unique(pairs, dim=0, return_counts=True)
-        order = counts.argsort(descending=True, stable=True)
-        query_to_target: dict[int, int] = {}
-        for query_index, target_index in unique_pairs[order].tolist():
-            query_to_target.setdefault(query_index, target_index)
-        results.append(
-            (
-                torch.tensor(list(query_to_target.keys()), dtype=torch.long),
-                torch.tensor(list(query_to_target.values()), dtype=torch.long),
-            )
-        )
-    return results
-
-
-def _get_mean_across_devices(
-    value: int, world_size: int, device: torch.device
-) -> float:
-    """Returns the mean over all processes, but at least 1."""
-    mean = torch.tensor([value], dtype=torch.float, device=device)
-    if is_dist_available_and_initialized():  # type: ignore[no-untyped-call]
-        torch.distributed.all_reduce(mean)
-    return max(1.0, mean.item() / world_size)
-
-
-def _get_loss_type(name: str) -> str:
-    """Removes the suffix, e.g. ``"loss_vfl_dn_0"`` becomes ``"loss_vfl"``."""
-    return "_".join(name.split("_")[:2])

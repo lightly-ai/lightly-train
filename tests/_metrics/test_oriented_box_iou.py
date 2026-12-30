@@ -14,7 +14,10 @@ import numpy as np
 import pytest
 import torch
 
-from lightly_train._metrics.oriented_box_iou import oriented_box_iou
+from lightly_train._metrics.oriented_box_iou import (
+    get_oriented_box_corners,
+    oriented_box_iou,
+)
 
 
 def test_oriented_box_iou__opencv() -> None:
@@ -81,3 +84,17 @@ def _opencv_iou(box1: torch.Tensor, box2: torch.Tensor) -> float:
     intersection = cv2.contourArea(cv2.convexHull(np.asarray(points)))
     area1, area2 = (w * h for _, (w, h), _ in [rectangle1, rectangle2])
     return float(intersection / (area1 + area2 - intersection))
+
+
+def test_get_oriented_box_corners() -> None:
+    boxes = torch.tensor(
+        [[[10.0, 20.0, 4.0, 2.0, 0.0]], [[10.0, 20.0, 4.0, 2.0, math.pi / 2]]]
+    )
+
+    corners = get_oriented_box_corners(boxes)
+
+    expected = [
+        [[8, 19], [12, 19], [12, 21], [8, 21]],
+        [[11, 18], [11, 22], [9, 22], [9, 18]],
+    ]
+    torch.testing.assert_close(corners, torch.tensor(expected).float()[:, None])

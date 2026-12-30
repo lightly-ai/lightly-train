@@ -29,7 +29,11 @@ from lightly_train._transforms.ltdetr_transforms.oriented_object_detection impor
     LTDETROrientedObjectDetectionCollateFunction,
     LTDETROrientedObjectDetectionTransformInput,
 )
-from lightly_train._transforms.transform import RandomRotate90Args, RandomRotationArgs
+from lightly_train._transforms.transform import (
+    NormalizeArgs,
+    RandomRotate90Args,
+    RandomRotationArgs,
+)
 from lightly_train.types import OrientedObjectDetectionDatasetItem
 
 _COLORS = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
@@ -291,6 +295,16 @@ class TestLTDETROrientedObjectDetectionTransform:
 
         assert output["image"].shape == (1024, 1024, 3)
         assert output["class_labels"].tolist() == [0, 1]
+
+    def test_resolve_auto__normalize(self) -> None:
+        transform_args = LTDETROrientedObjectDetectionValTransformArgs()
+
+        transform_args.resolve_auto(model_init_args={})
+
+        # Statistics of the satellite images that the backbone is pretrained on.
+        assert isinstance(transform_args.normalize, NormalizeArgs)
+        assert transform_args.normalize.mean == (0.430, 0.411, 0.296)
+        assert transform_args.normalize.std == (0.213, 0.156, 0.143)
 
     def test_set_step__default_schedule(self) -> None:
         transform_args = LTDETROrientedObjectDetectionTrainTransformArgs()

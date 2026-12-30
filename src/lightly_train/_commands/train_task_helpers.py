@@ -99,6 +99,9 @@ from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
+from lightly_train._task_models.ltdetr_oriented_object_detection.train_model import (
+    LTDETROrientedObjectDetectionTrain,
+)
 from lightly_train._task_models.picodet_object_detection.train_model import (
     PicoDetObjectDetectionTrain,
 )
@@ -159,6 +162,7 @@ TASK_TRAIN_MODEL_CLASSES: list[type[TrainModel]] = [
     LTDETRObjectDetectionTrain,
     LTDETRInstanceSegmentationTrain,
     LTDETRKeypointDetectionTrain,
+    LTDETROrientedObjectDetectionTrain,
     PicoDetObjectDetectionTrain,
 ]
 
@@ -179,6 +183,12 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
         "val_metric/map_75": "Val mAP@0.75",
         "val_metric/map_medium": "Val mAP (medium)",
         "val_metric/map_large": "Val mAP (large)",
+    },
+    "oriented_object_detection": {
+        "val_metric/map": "Val mAP@0.5:0.95",
+        "val_metric/map_50": "Val mAP@0.5",
+        "val_metric/map_75": "Val mAP@0.75",
+        "val_metric/map_50_voc07": "Val mAP@0.5 (VOC 2007)",
     },
     "panoptic_segmentation": {
         "val_metric/pq": "Val PQ",

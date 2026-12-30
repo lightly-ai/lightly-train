@@ -14,7 +14,6 @@ import torch
 
 from lightly_train._task_models.keypoint_detection_components.criterion import (
     KeypointDetectionCriterion,
-    _get_union_indices,
 )
 from lightly_train._task_models.keypoint_detection_components.denoising import (
     get_keypoint_denoising_queries,
@@ -144,21 +143,3 @@ class TestKeypointDetectionCriterion:
         ]:
             assert head["pred_logits"].grad is not None
             assert head["pred_keypoints"].grad is not None
-
-
-def test__get_union_indices() -> None:
-    def indices(pairs: list[tuple[int, int]]) -> list[tuple[torch.Tensor, ...]]:
-        query_index, target_index = torch.tensor(pairs).T
-        return [(query_index, target_index)]
-
-    # Query 0 is matched with target 1 twice and with target 0 once.
-    ((query_index, target_index),) = _get_union_indices(
-        [
-            indices([(0, 0), (3, 1)]),  # type: ignore[list-item]
-            indices([(0, 1), (2, 0)]),  # type: ignore[list-item]
-            indices([(0, 1), (3, 0)]),  # type: ignore[list-item]
-            indices([(3, 1)]),  # type: ignore[list-item]
-        ]
-    )
-
-    assert dict(zip(query_index.tolist(), target_index.tolist())) == {0: 1, 2: 0, 3: 1}

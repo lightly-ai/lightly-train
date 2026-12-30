@@ -52,6 +52,22 @@ def oriented_box_iou(boxes1: Tensor, boxes2: Tensor) -> Tensor:
     return torch.where(unions > 0, intersections / unions, 0.0).clamp(0, 1)
 
 
+def get_oriented_box_corners(boxes: Tensor) -> Tensor:
+    """Returns the corners of (cx, cy, w, h, angle) boxes in consecutive order.
+
+    Args:
+        boxes: Tensor with shape (*, 5). Angle is in radians, clockwise in the image.
+
+    Returns:
+        Tensor with shape (*, 4, 2).
+    """
+    cos, sin = boxes[..., 4].cos(), boxes[..., 4].sin()
+    half_w = torch.stack([cos, sin], dim=-1) * boxes[..., 2:3] / 2
+    half_h = torch.stack([-sin, cos], dim=-1) * boxes[..., 3:4] / 2
+    offsets = [-half_w - half_h, half_w - half_h, half_w + half_h, half_h - half_w]
+    return boxes[..., None, :2] + torch.stack(offsets, dim=-2)
+
+
 def _get_intersection_areas(boxes1: Tensor, boxes2: Tensor) -> Tensor:
     """Returns the intersection areas of P box pairs with shape (P,).
 
@@ -62,7 +78,8 @@ def _get_intersection_areas(boxes1: Tensor, boxes2: Tensor) -> Tensor:
     centers = (boxes1[:, :2] + boxes2[:, :2]) / 2
     boxes1 = torch.cat([boxes1[:, :2] - centers, boxes1[:, 2:]], dim=-1)
     boxes2 = torch.cat([boxes2[:, :2] - centers, boxes2[:, 2:]], dim=-1)
-    corners1, corners2 = _get_corners(boxes1), _get_corners(boxes2)
+    corners1 = get_oriented_box_corners(boxes1)
+    corners2 = get_oriented_box_corners(boxes2)
     crossings, is_crossing = _get_edge_crossings(corners1, corners2)
     vertices = torch.cat([corners1, corners2, crossings], dim=1)  # (P, 24, 2)
     is_vertex = torch.cat(
@@ -70,15 +87,6 @@ def _get_intersection_areas(boxes1: Tensor, boxes2: Tensor) -> Tensor:
         dim=1,
     )
     return _get_convex_polygon_areas(vertices, is_vertex)
-
-
-def _get_corners(boxes: Tensor) -> Tensor:
-    """Returns the corners of P boxes with shape (P, 4, 2)."""
-    cos, sin = boxes[:, 4].cos(), boxes[:, 4].sin()
-    half_w = torch.stack([cos, sin], dim=-1) * boxes[:, 2:3] / 2
-    half_h = torch.stack([-sin, cos], dim=-1) * boxes[:, 3:4] / 2
-    offsets = [-half_w - half_h, half_w - half_h, half_w + half_h, half_h - half_w]
-    return boxes[:, None, :2] + torch.stack(offsets, dim=1)
 
 
 def _is_inside(points: Tensor, boxes: Tensor) -> Tensor:
