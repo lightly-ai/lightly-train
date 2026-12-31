@@ -28,6 +28,7 @@ from lightly_train import (
     _torch_compile,
     _torch_helpers,
 )
+from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._commands import _warnings, common_helpers, data_helpers
 from lightly_train._commands import train_task_helpers as helpers
 from lightly_train._commands.train_task_helpers import BestAggregatedMetricValues
@@ -629,6 +630,7 @@ def train_object_detection(
     torch_compile_args: dict[str, Any] | None = None,
     gradient_accumulation_steps: int | Literal["auto"] = "auto",
     debug_args: dict[str, Any] | None = None,
+    activation_checkpoint_args: dict[str, Any] | None = None,
 ) -> None:
     """Train an object detection model.
 
@@ -761,6 +763,13 @@ def train_object_detection(
             non-finite). Reports/captures are written under ``out/debug/``.
             ``underflow_overflow`` cannot be combined with
             ``torch_compile_args={"disable": False}``.
+        activation_checkpoint_args:
+            Activation checkpointing configuration to reduce the GPU memory needed for
+            training, at the cost of slower training steps. Pass ``{"enabled": True}``
+            to enable it for all transformer blocks of the backbone. Use
+            ``{"enabled": True, "every_n_blocks": 2}`` to enable it for every other
+            block. Only supported for models with a ViT backbone (DINOv2, DINOv3,
+            EdgeCrafter).
     """
     tracker.track_training_started(
         task_type="object_detection",
@@ -1286,6 +1295,7 @@ def _train_task(
     torch_compile_args: dict[str, Any] | None = None,
     gradient_accumulation_steps: int | Literal["auto"] = "auto",
     debug_args: dict[str, Any] | None = None,
+    activation_checkpoint_args: dict[str, Any] | None = None,
 ) -> None:
     kwargs = locals()
     kwargs.pop("config_cls")
@@ -1596,6 +1606,15 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
+        if (
+            config.activation_checkpoint_args is not None
+            and config.activation_checkpoint_args.enabled
+        ):
+            helpers.set_activation_checkpointing(
+                train_model=train_model,
+                model_name=config.model,
+                args=config.activation_checkpoint_args,
+            )
 
         # Set train mode to make sure that all parameters are in the correct state before
         # the optimizer is initialized.
@@ -2091,6 +2110,7 @@ class TrainTaskConfig(PydanticConfig):
     torch_compile_args: dict[str, Any] | TorchCompileArgs | None = None
     gradient_accumulation_steps: int | Literal["auto"] = "auto"
     debug_args: dict[str, Any] | DebugArgs | None = None
+    activation_checkpoint_args: ActivationCheckpointingArgs | None = None
 
     # Allow arbitrary field types such as Module, Dataset, Accelerator, ...
     model_config = ConfigDict(arbitrary_types_allowed=True)

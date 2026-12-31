@@ -17,9 +17,11 @@ import torch
 from lightning_fabric import Fabric
 from lightning_utilities.core.imports import RequirementCache
 from pytest_mock import MockerFixture
-from torch import nn
+from torch import Tensor, nn
 from torch.optim.lr_scheduler import LinearLR
 
+from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
+from lightly_train._commands import train_task_helpers
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
@@ -1706,3 +1708,101 @@ def test_validation_step__visualization_results_are_dicts() -> None:
     assert result.visualization.results is not None
     assert [type(r) for r in result.visualization.results] == [dict]
     assert result.create_prediction_image() is not None
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "ltdetrv2-s",
+        "dinov2/_vittest14-ltdetrv2",
+        "dinov3/vitt16-notpretrained-ltdetr",
+    ],
+)
+def test_training_step__activation_checkpointing(model_name: str) -> None:
+    """Activation checkpointing must not change the loss, gradients or buffers."""
+
+    def _run(
+        args: ActivationCheckpointingArgs | None,
+    ) -> tuple[Tensor, dict[str, Tensor], dict[str, Tensor], int]:
+        torch.manual_seed(0)
+        model_args: Any = LTDETRObjectDetectionTrain.get_train_model_args_cls(
+            model_name
+        )()
+        train_model = _create_train_model(model_args, model_name=model_name)
+        train_model.set_train_mode()
+        if args is not None:
+            train_task_helpers.set_activation_checkpointing(
+                train_model=train_model, model_name=model_name, args=args
+            )
+        # Count how often the blocks run: once in the forward pass and, if they are
+        # checkpointed, once more in the backward pass.
+        num_block_calls = 0
+
+        def _count(*_: Any) -> None:
+            nonlocal num_block_calls
+            num_block_calls += 1
+
+        blocks = [
+            block
+            for name, module in train_model.model.backbone.named_modules()
+            if name.endswith("blocks")
+            for block in module.children()
+        ]
+        assert len(blocks) > 1
+        for block in blocks:
+            block.register_forward_pre_hook(_count)
+
+        generator = torch.Generator().manual_seed(0)
+        batch: ObjectDetectionBatch = {
+            "image_path": ["0.jpg", "1.jpg"],
+            "image": torch.randn(2, 3, 224, 224, generator=generator),
+            "bboxes": [torch.tensor([[0.5, 0.5, 0.2, 0.3]])] * 2,
+            "classes": [torch.tensor([1])] * 2,
+            "original_size": [(224, 224)] * 2,
+        }
+        loss = train_model.training_step(
+            fabric=Fabric(accelerator="cpu", devices=1), batch=batch, step=0
+        ).loss
+        torch.autograd.backward(loss)
+        grads = {
+            name: param.grad
+            for name, param in train_model.named_parameters()
+            if param.grad is not None
+        }
+        return (
+            loss.detach(),
+            grads,
+            dict(train_model.named_buffers()),
+            num_block_calls - len(blocks),
+        )
+
+    loss, grads, buffers, num_recomputed = _run(args=None)
+    assert num_recomputed == 0
+    num_recomputed_by_n = {}
+    for every_n_blocks in (1, 2):
+        ckpt_loss, ckpt_grads, ckpt_buffers, num_recomputed = _run(
+            args=ActivationCheckpointingArgs(
+                enabled=True, every_n_blocks=every_n_blocks
+            )
+        )
+        num_recomputed_by_n[every_n_blocks] = num_recomputed
+        torch.testing.assert_close(ckpt_loss, loss)
+        assert ckpt_grads.keys() == grads.keys()
+        for name, grad in grads.items():
+            torch.testing.assert_close(ckpt_grads[name], grad, msg=name)
+        for name, buffer in buffers.items():
+            torch.testing.assert_close(ckpt_buffers[name], buffer, msg=name)
+    assert num_recomputed_by_n[1] > num_recomputed_by_n[2] > 0
+
+
+def test_set_activation_checkpointing__unsupported_backbone() -> None:
+    model_name = "dinov3/convnext-tiny-notpretrained-ltdetr"
+    train_model = _create_train_model(
+        LTDETRObjectDetectionTrainArgs(), model_name=model_name
+    )
+    with pytest.raises(ValueError, match=f"not supported by model '{model_name}'"):
+        train_task_helpers.set_activation_checkpointing(
+            train_model=train_model,
+            model_name=model_name,
+            args=ActivationCheckpointingArgs(enabled=True),
+        )

@@ -16,6 +16,7 @@ please refer to the [](pretrain-settings) page.
 | [`precision`](#precision)                                     | `str`                         | `"bf16-mixed"` | Numeric precision mode (e.g. `"16-true"`, `"32-true"`, `"bf16-mixed"`).                                                                                             |
 | [`batch_size`](#batch_size)                                   | `int`                         | `"auto"`       | Global batch size across all devices.                                                                                                                               |
 | [`gradient_accumulation_steps`](#gradient_accumulation_steps) | `int`                         | `"auto"`       | Number of batches that are accumulated before each optimizer step.                                                                                                  |
+| [`activation_checkpoint_args`](#activation_checkpoint_args)   | `dict`                        | `None`         | Activation checkpointing configuration to reduce GPU memory usage. Object detection only.                                                                           |
 | [`num_workers`](#num_workers)                                 | `int`                         | `"auto"`       | DataLoader worker processes per device. `"auto"` chooses a value based on available CPU cores.                                                                      |
 | [`devices`](#devices)                                         | `int`<br>`str`<br>`list[int]` | `"auto"`       | Devices to use for training. `"auto"` selects all available devices for the chosen `accelerator`.                                                                   |
 | [`num_nodes`](#num_nodes)                                     | `int`                         | `1`            | Number of nodes for distributed training.                                                                                                                           |
@@ -97,6 +98,34 @@ accumulation.
 If `gradient_accumulation_steps` is set and `batch_size` is `"auto"`, the batch size is
 reduced to keep the effective global batch size close to the default batch size of the
 model.
+
+### `activation_checkpoint_args`
+
+Dictionary to configure activation checkpointing for object detection. Activation
+checkpointing reduces the GPU memory needed for training, but every training step takes
+longer: the intermediate results of the backbone are not kept in memory and are computed
+a second time in the backward pass. It does not change the training results.
+
+By default, activation checkpointing is disabled. Enable it if the training runs out of
+GPU memory and you want to keep the batch size:
+
+```python
+import lightly_train
+
+lightly_train.train_object_detection(
+    ...,
+    activation_checkpoint_args={"enabled": True},
+)
+```
+
+| Key              | Type   | Default | Description                                                                                                          |
+| ---------------- | ------ | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `enabled`        | `bool` | `False` | Whether activation checkpointing is enabled.                                                                         |
+| `every_n_blocks` | `int`  | `1`     | Apply activation checkpointing to every N-th transformer block. `1` saves the most memory. Higher values are faster. |
+
+Activation checkpointing is only supported for models with a ViT backbone (DINOv2,
+DINOv3, EdgeCrafter), such as all LTDETRv2 models. Training raises an error for other
+models.
 
 ### `num_workers`
 

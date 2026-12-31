@@ -41,6 +41,7 @@ from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
 import lightly_train
+from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
@@ -61,6 +62,7 @@ from lightly_train._metrics.task_metric import (
     AggregatedMetricValues,
     TaskMetricArgs,
 )
+from lightly_train._models.model_wrapper import SupportsActivationCheckpointing
 from lightly_train._task_checkpoint import TaskSaveCheckpointArgs
 from lightly_train._task_models import task_model_helpers
 from lightly_train._task_models.dinov2_eomt_instance_segmentation.train_model import (
@@ -1749,6 +1751,35 @@ def get_torch_compile_args(
         train_model_cls.torch_compile_args_cls, torch_compile_args
     )
     return args
+
+
+def set_activation_checkpointing(
+    train_model: TrainModel, model_name: str, args: ActivationCheckpointingArgs
+) -> None:
+    """Enables activation checkpointing for the backbone of the train model.
+
+    Only the transformer blocks of the backbone are checkpointed. Layers that update a
+    state in the forward pass, such as BatchNorm, must not be checkpointed because the
+    forward pass runs a second time during the backward pass.
+
+    Raises:
+        ValueError: If the backbone does not support activation checkpointing.
+    """
+    backbones = [
+        module
+        for module in train_model.get_task_model().modules()
+        if isinstance(module, SupportsActivationCheckpointing)
+    ]
+    if not backbones:
+        raise ValueError(
+            f"Activation checkpointing is not supported by model '{model_name}'. Only "
+            "models with a ViT backbone (DINOv2, DINOv3, EdgeCrafter) support it. "
+            "Remove 'activation_checkpoint_args' to train this model."
+        )
+    for backbone in backbones:
+        backbone.set_activation_checkpointing(
+            enabled=args.enabled, every_n_blocks=args.every_n_blocks
+        )
 
 
 def save_train_step_visualizations(

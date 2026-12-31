@@ -331,6 +331,43 @@ def test_train_object_detection__largest_scale_jitter_size_first(
     assert (112, 112) in sizes[4:]
 
 
+@pytest.mark.parametrize(
+    "activation_checkpoint_args, expected",
+    [(None, False), ({"enabled": False}, False), ({"enabled": True}, True)],
+)
+def test_train_object_detection__activation_checkpointing(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    activation_checkpoint_args: dict[str, Any] | None,
+    expected: bool,
+) -> None:
+    data = tmp_path / "data"
+    helpers.create_yolo_object_detection_dataset(data, split_first=True, num_files=2)
+    training_step = mocker.spy(LTDETRObjectDetectionTrain, "training_step")
+    checkpoint = mocker.spy(torch.utils.checkpoint, "checkpoint")
+
+    lightly_train.train_object_detection(
+        out=tmp_path / "out",
+        model="dinov2/_vittest14-ltdetrv2",
+        data={
+            "path": data,
+            "train": Path("train", "images"),
+            "val": Path("val", "images"),
+            "names": {0: "class_0", 1: "class_1"},
+        },
+        steps=1,
+        batch_size=2,
+        gradient_accumulation_steps=1,
+        num_workers=0,
+        devices=1,
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        activation_checkpoint_args=activation_checkpoint_args,
+    )
+
+    assert training_step.call_count == 1
+    assert (checkpoint.call_count > 0) == expected
+
+
 def test_train_instance_segmentation(
     tmp_path: Path,
 ) -> None:
