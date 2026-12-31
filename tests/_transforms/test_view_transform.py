@@ -29,6 +29,8 @@ from lightly_train._transforms.transform import (
 from lightly_train._transforms.view_transform import ViewTransform, ViewTransformArgs
 from lightly_train.types import TransformInput
 
+from .. import helpers
+
 
 def _get_channel_drop_args() -> ChannelDropArgs:
     return ChannelDropArgs(
@@ -311,3 +313,28 @@ class TestViewTransform:
             0.0,
             0.0,
         ]
+
+    def test__call__workers(self) -> None:
+        view_transform = ViewTransform(
+            ViewTransformArgs(
+                image_size=(32, 32),
+                channel_drop=None,
+                random_resized_crop=_get_random_resized_crop_args(),
+                random_flip=_get_random_flip_args(),
+                random_rotation=None,
+                color_jitter=None,
+                random_gray_scale=None,
+                gaussian_blur=None,
+                solarize=None,
+                normalize=_get_normalize_args(),
+            )
+        )
+        outputs = helpers.transform_in_workers(
+            view_transform,
+            input={
+                "image": np.random.randint(0, 255, size=(64, 64, 3), dtype=np.uint8)
+            },
+        )
+        helpers.assert_all_different(
+            [[out["image"].sum().item() for out in worker] for worker in outputs]
+        )

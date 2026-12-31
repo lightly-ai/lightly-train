@@ -22,7 +22,6 @@ from albumentations import (
     ToFloat,
     VerticalFlip,
 )
-from numpy.typing import NDArray
 from torch import Tensor
 
 from lightly_train._configs.validate import no_auto
@@ -42,17 +41,10 @@ from lightly_train._transforms.random_photometric_distort import (
     RandomPhotometricDistort,
 )
 from lightly_train._transforms.random_zoom_out import RandomZoomOut
-from lightly_train._transforms.transform import ActivationPolicyArgs
+from lightly_train._transforms.transform import ActivationPolicyArgs, ResizeArgs
 from lightly_train.types import NDArrayBBoxes, NDArrayClasses
 
 logger = logging.getLogger(__name__)
-
-# Origin and one point on each axis, in pixels. Transformed together with the keypoints to
-# recover the transform matrix.
-_REFERENCE_LENGTH = 100.0
-REFERENCE_POINTS: NDArray[np.float64] = np.array(
-    [[0.0, 0.0], [_REFERENCE_LENGTH, 0.0], [0.0, _REFERENCE_LENGTH]]
-)
 
 
 def resolve_image_size_for_patch_size(
@@ -85,13 +77,26 @@ def resolve_image_size_for_patch_size(
     )
 
 
+def resolve_image_size_from_resize(
+    resize: ResizeArgs | None, *, default_image_size: tuple[int, int]
+) -> tuple[int, int]:
+    """Return the resize size. Uses the default for sides that are not set."""
+    if resize is None:
+        return default_image_size
+    height, width = default_image_size
+    return (
+        height if resize.height == "auto" else resize.height,
+        width if resize.width == "auto" else resize.width,
+    )
+
+
 def resolve_ltdetr_step_schedule_for_augmentation(
     args: LTDETRTransformArgs,
     total_steps: int,
     num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
     *,
-    mosaic_mixup_step_stop: int | None = None,
+    mosaic_step_stop: int | None = None,
     mixup_step_stop: int | None = None,
     strong_aug_step_stop: int | None = None,
 ) -> None:
@@ -102,12 +107,12 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     - ``mixup`` and ``mosaic`` use [``step_start_resolved``, ``step_flat_resolved``)
     - ``scale_jitter`` only resolves ``step_stop_resolved``
 
-    ``mosaic_mixup_step_stop`` and ``strong_aug_step_stop`` optionally override the
-    resolved ``step_stop`` for the mixup/mosaic and the photometric/zoom/crop/copyblend
-    groups respectively. When ``None`` (the default) the values derived from
-    ``resolve_ltdetr_step_schedule`` (``step_flat`` and ``step_stop``) are used, which
-    preserves the original behavior for callers that do not pass overrides.
-    ``mixup_step_stop`` takes precedence over ``mosaic_mixup_step_stop`` for mixup.
+    The ``*_step_stop`` arguments override the resolved ``step_stop``:
+
+    - ``mosaic_step_stop`` for ``mosaic``
+    - ``mixup_step_stop`` for ``mixup``
+    - ``strong_aug_step_stop`` for ``photometric_distort``, ``random_zoom_out``,
+      ``random_iou_crop``, and ``copyblend``
 
     If an augmentation's final integer window is empty, it is disabled instead
     of clamped to a minimum length. In practice this means:
@@ -135,21 +140,23 @@ def resolve_ltdetr_step_schedule_for_augmentation(
             else step_schedule.step_stop
         ),
     )
-    if mosaic_mixup_step_stop is None:
-        mosaic_mixup_step_stop = step_schedule.step_flat
+    _resolve_aug_fields(
+        args=args,
+        field_names=("mosaic",),
+        step_start_resolved=step_schedule.step_start,
+        step_stop_resolved=(
+            mosaic_step_stop
+            if mosaic_step_stop is not None
+            else step_schedule.step_flat
+        ),
+    )
     _resolve_aug_fields(
         args=args,
         field_names=("mixup",),
         step_start_resolved=step_schedule.step_start,
         step_stop_resolved=(
-            mixup_step_stop if mixup_step_stop is not None else mosaic_mixup_step_stop
+            mixup_step_stop if mixup_step_stop is not None else step_schedule.step_flat
         ),
-    )
-    _resolve_aug_fields(
-        args=args,
-        field_names=("mosaic",),
-        step_start_resolved=step_schedule.step_start,
-        step_stop_resolved=mosaic_mixup_step_stop,
     )
 
     scale_jitter = args.scale_jitter
@@ -364,14 +371,3 @@ def filter_normalized_cxcywh_min_size(
     height_px = bboxes[:, 3] * height
 
     return (width_px >= min_size_px) & (height_px >= min_size_px)
-
-
-def get_transform_matrix(
-    reference_points: NDArray[np.float64],
-) -> NDArray[np.float64]:
-    """Returns the (2, 2) matrix that moved the reference points, without translation."""
-    origin, x_point, y_point = reference_points
-    matrix: NDArray[np.float64] = (
-        np.stack([x_point - origin, y_point - origin], axis=1) / _REFERENCE_LENGTH
-    )
-    return matrix

@@ -134,12 +134,6 @@ class LinearSemanticSegmentation(TaskModel):
         )
         embed_dim = self.backbone.feature_dim()
 
-        # TODO(Guarin, 07/25): Improve how mask tokens are handled for fine-tuning.
-        # Should we drop them from the model? We disable grads here for DDP to work
-        # without find_unused_parameters=True.
-        if config.freeze_mask_token:
-            self.backbone.get_model().mask_token.requires_grad = False
-
         # Load the backbone weights if a path is provided.
         # TODO(Thomas,07/2026): this should be done in the package.
         if load_weights and backbone_weights is not None:

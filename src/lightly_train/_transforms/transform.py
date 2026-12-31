@@ -262,7 +262,8 @@ class CopyBlendArgs(ActivationPolicyArgs):
 class MosaicArgs(ActivationPolicyArgs):
     prob: float = Field(ge=0.0, le=1.0)
 
-    # Size of one mosaic tile. "auto" resolves to half of the longer image side.
+    # Size of one mosaic tile. "auto" resolves to half of the longer side of the image
+    # size, or of the largest scale jitter size if resize is "auto".
     output_size: int | Literal["auto"]
     max_size: int | None = Field(gt=0)
     rotation_range: float

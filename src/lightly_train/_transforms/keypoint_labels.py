@@ -19,8 +19,8 @@ from lightly_train.types import (
     NDArrayKeypointVisibility,
 )
 
-# Relative to the image size. A horizontal flip moves keypoints by up to one pixel over
-# the border of the image or box.
+# Relative to the image size. Keeps keypoints that are slightly outside of the image or
+# box, for example because of rounding.
 BORDER_TOLERANCE = 0.01
 
 

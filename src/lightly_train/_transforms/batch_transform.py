@@ -13,6 +13,8 @@ from typing import Any
 from albumentations import BaseCompose, BboxParams, KeypointParams, ReplayCompose
 from albumentations.core.composition import TransformsSeqType
 
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
+
 
 class BatchTransform:
     """Applies a given albumentations transform to a batch of items.
@@ -56,6 +58,7 @@ class BatchReplayCompose:
         if not batch:
             return []
 
+        seed_in_worker(self.transform)
         # Transform first item and record replay
         transformed = self.transform(**batch[0])
         replay = transformed.pop(self.transform.save_key)

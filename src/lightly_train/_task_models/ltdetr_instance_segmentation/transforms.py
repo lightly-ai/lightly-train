@@ -267,15 +267,15 @@ class LTDETRInstanceSegmentationTrainTransformArgs(
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
         )
+        # Mosaic/MixUp stop halfway through the augmentation-enabled portion.
+        mosaic_mixup_step_stop = step_start + (strong_aug_step_stop - step_start) // 2
         resolve_ltdetr_step_schedule_for_augmentation(
             args=self,
             total_steps=total_steps,
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
-            # Mosaic/MixUp stop halfway through the augmentation-enabled portion.
-            mosaic_mixup_step_stop=(
-                step_start + (strong_aug_step_stop - step_start) // 2
-            ),
+            mosaic_step_stop=mosaic_mixup_step_stop,
+            mixup_step_stop=mosaic_mixup_step_stop,
             strong_aug_step_stop=strong_aug_step_stop,
         )
 

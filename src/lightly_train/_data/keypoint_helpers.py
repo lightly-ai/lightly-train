@@ -16,7 +16,6 @@ from typing import Any
 # without areas.
 _AREA_TO_BBOX_AREA_RATIO = 0.53
 
-
 # Tolerances of the 17 COCO person keypoints.
 _COCO_OKS_SIGMAS = [
     *[0.026, 0.025, 0.025, 0.035, 0.035, 0.079, 0.079, 0.072, 0.072],

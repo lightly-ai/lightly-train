@@ -7,13 +7,14 @@
 #
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 import numpy as np
 import torch
-from albumentations import BboxParams, Compose
+from albumentations import BboxParams, Compose, OneOf, Resize
 from albumentations.pytorch.transforms import ToTensorV2
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr
 from typing_extensions import NotRequired
 
 from lightly_train._configs.validate import no_auto
@@ -24,12 +25,17 @@ from lightly_train._transforms.ltdetr_transforms.components import (
     StepScheduledCompose,
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
+    build_ltdetr_sample_transform_parts,
     filter_degenerate_yolo_boxes,
     filter_normalized_cxcywh_min_size,
     normalize_bboxes_and_labels,
 )
 from lightly_train._transforms.mixup import MixUp
-from lightly_train._transforms.scale_jitter import ScaleJitter
+from lightly_train._transforms.normalize import NormalizeDtypeAware
+from lightly_train._transforms.scale_jitter import (
+    ScaleJitter,
+    generate_discrete_sizes,
+)
 from lightly_train._transforms.task_transform import (
     TaskCollateFunction,
     TaskTransform,
@@ -60,6 +66,14 @@ from lightly_train.types import (
     ObjectDetectionBatch,
     ObjectDetectionDatasetItem,
 )
+
+# Shows out-of-memory errors right away. Two steps because the optimizer state is only
+# allocated at the end of the first step.
+_NUM_LARGEST_SCALE_JITTER_SIZE_STEPS = 2
+
+# Images are only shrunk before batching if they have more than twice the pixels of the
+# largest batch size. Limits memory while most images are resized only once.
+_MAX_PIXELS_FACTOR = 2
 
 
 class LTDETRObjectDetectionTransformInput(TaskTransformInput):
@@ -102,6 +116,48 @@ class LTDETRObjectDetectionTransformArgs(TaskTransformArgs):
     # Necessary for BboxParams, which are not serializable by pydantic.
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    _scale_jitter_max_size: tuple[int, int] | None = PrivateAttr(default=None)
+
+    @property
+    def scale_jitter_max_size(self) -> tuple[int, int] | None:
+        """Largest (height, width) of all batches if the collate function resizes images.
+
+        None if images are resized with resize before batching.
+        """
+        return self._scale_jitter_max_size
+
+    def _resolve_scale_jitter_max_size(self, image_size: tuple[int, int]) -> None:
+        """Resolve scale_jitter_max_size and the mosaic output size that depends on it.
+
+        Must be called after scale_jitter and before resize and mosaic are resolved.
+        """
+        scale_jitter = self.scale_jitter
+        if (
+            scale_jitter is None
+            or scale_jitter.prob <= 0.0
+            or self.resize is None
+            or self.resize.height != "auto"
+            or self.resize.width != "auto"
+        ):
+            return
+
+        sizes = generate_discrete_sizes(
+            sizes=no_auto(scale_jitter.sizes),
+            target_size=image_size if scale_jitter.sizes is None else None,
+            scale_range=scale_jitter.scale_range,
+            num_scales=scale_jitter.num_scales,
+            divisible_by=no_auto(scale_jitter.divisible_by),
+        )
+        heights, widths = zip(image_size, *sizes)
+        self._scale_jitter_max_size = (max(heights), max(widths))
+
+        if self.mosaic is not None and self.mosaic.output_size == "auto":
+            output_size = max(self._scale_jitter_max_size) // 2
+            if self.mosaic.max_size is not None:
+                # Keep every max_size valid that is larger than half of the image size.
+                output_size = min(output_size, self.mosaic.max_size - 1)
+            self.mosaic.output_size = max(output_size, max(image_size) // 2)
+
 
 class LTDETRObjectDetectionTransform(TaskTransform):
     transform_args_cls: type[LTDETRObjectDetectionTransformArgs] = (
@@ -116,7 +172,13 @@ class LTDETRObjectDetectionTransform(TaskTransform):
         self.transform_args: LTDETRObjectDetectionTransformArgs = transform_args
         # The step-scheduling and Compose-caching machinery is a component the
         # transform holds, not a base class it inherits from.
-        self._transform_compose = StepScheduledCompose(transform_args)
+        max_size = transform_args.scale_jitter_max_size
+        if max_size is not None:
+            factor = math.sqrt(_MAX_PIXELS_FACTOR)
+            max_size = (int(max_size[0] * factor), int(max_size[1] * factor))
+        self._transform_compose = StepScheduledCompose(
+            transform_args, max_size=max_size
+        )
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)
@@ -176,7 +238,11 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
         super().__init__(split, transform_args)
         self.transform_args: LTDETRObjectDetectionTransformArgs = transform_args
 
+        # Resizes batches without scale jitter.
+        self.resize: BatchTransform | None = None
+        self.normalize: _ImageNormalize | None = None
         self.scale_jitter: BatchReplayCompose | None = None
+        self.largest_scale_jitter: BatchReplayCompose | None = None
         self.mixup: MixUp | None = None
         self.copyblend: CopyBlend | None = None
 
@@ -184,30 +250,70 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             self.mixup = MixUp()
 
         if self.transform_args.copyblend is not None:
+            resize = self.transform_args.resize
             self.copyblend = CopyBlend(
                 area_threshold=self.transform_args.copyblend.area_threshold,
                 num_objects=self.transform_args.copyblend.num_objects,
                 expand_ratios=self.transform_args.copyblend.expand_ratios,
+                area_threshold_image_size=(
+                    no_auto(self.transform_args.image_size)
+                    if resize is None
+                    else (no_auto(resize.height), no_auto(resize.width))
+                ),
             )
 
+        if self.transform_args.scale_jitter_max_size is not None:
+            height, width = no_auto(self.transform_args.image_size)
+            self.resize = BatchTransform(
+                Compose(
+                    transforms=[Resize(height=height, width=width)],
+                    bbox_params=self.transform_args.bbox_params,
+                )
+            )
+            self.normalize = _ImageNormalize(self.transform_args)
+
         if self.transform_args.scale_jitter is not None:
+            scale_jitter = ScaleJitter(
+                sizes=no_auto(self.transform_args.scale_jitter.sizes),
+                target_size=(
+                    no_auto(self.transform_args.image_size)
+                    if self.transform_args.scale_jitter.sizes is None
+                    else None
+                ),
+                scale_range=self.transform_args.scale_jitter.scale_range,
+                num_scales=self.transform_args.scale_jitter.num_scales,
+                divisible_by=no_auto(self.transform_args.scale_jitter.divisible_by),
+                p=self.transform_args.scale_jitter.prob,
+            )
+            transform: ScaleJitter | OneOf = scale_jitter
+            if (
+                self.transform_args.scale_jitter_max_size is not None
+                and 0.0 < scale_jitter.p < 1.0
+            ):
+                # Batches without scale jitter must be resized to the image size.
+                # OneOf uses the probabilities of the transforms as weights.
+                height, width = no_auto(self.transform_args.image_size)
+                transform = OneOf(
+                    [
+                        scale_jitter,
+                        Resize(height=height, width=width, p=1.0 - scale_jitter.p),
+                    ],
+                    p=1.0,
+                )
             self.scale_jitter = BatchReplayCompose(
-                transforms=[
-                    ScaleJitter(
-                        sizes=no_auto(self.transform_args.scale_jitter.sizes),
-                        target_size=(
-                            no_auto(self.transform_args.image_size)
-                            if self.transform_args.scale_jitter.sizes is None
-                            else None
-                        ),
-                        scale_range=self.transform_args.scale_jitter.scale_range,
-                        num_scales=self.transform_args.scale_jitter.num_scales,
-                        divisible_by=no_auto(
-                            self.transform_args.scale_jitter.divisible_by
-                        ),
-                        p=self.transform_args.scale_jitter.prob,
-                    )
-                ],
+                transforms=[transform],
+                bbox_params=self.transform_args.bbox_params,
+            )
+            batch_sizes = list(zip(scale_jitter.heights, scale_jitter.widths))
+            if (
+                self.transform_args.scale_jitter.prob < 1.0
+                or self.transform_args.scale_jitter.step_stop is not None
+            ):
+                # Batches without scale jitter use the image size.
+                batch_sizes.append(no_auto(self.transform_args.image_size))
+            largest_size = max(batch_sizes, key=lambda size: size[0] * size[1])
+            self.largest_scale_jitter = BatchReplayCompose(
+                transforms=[ScaleJitter(sizes=[largest_size], p=1.0)],
                 bbox_params=self.transform_args.bbox_params,
             )
 
@@ -253,6 +359,13 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             return False
         return self.transform_args.scale_jitter.is_active(step)
 
+    def _is_largest_scale_jitter_size_active_at_step(self, step: int) -> bool:
+        return (
+            self.split == "train"
+            and step < _NUM_LARGEST_SCALE_JITTER_SIZE_STEPS
+            and self._is_scale_jitter_active_at_step(step)
+        )
+
     def _should_apply_copyblend(self) -> bool:
         return (
             self.transform_args.copyblend is not None
@@ -262,16 +375,18 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
 
     def _get_transform_active_status_at_step(
         self, step: int
-    ) -> tuple[bool, bool, bool]:
+    ) -> tuple[bool, bool, bool, bool]:
         return (
             self._is_scale_jitter_active_at_step(step),
+            self._is_largest_scale_jitter_size_active_at_step(step),
             self._is_mixup_active_at_step(step),
             self._is_copyblend_active_at_step(step),
         )
 
     def uses_step_dependent_worker_state(self) -> bool:
         return (
-            (
+            self._is_largest_scale_jitter_size_active_at_step(0)
+            or (
                 self.scale_jitter is not None
                 and self.transform_args.scale_jitter is not None
                 and self.transform_args.scale_jitter.prob > 0.0
@@ -316,6 +431,28 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             for item in batch
         ]
 
+        # Mixup and copyblend need images with the same size.
+        if (
+            self.largest_scale_jitter is not None
+            and self._is_largest_scale_jitter_size_active_at_step(self._activation.step)
+        ):
+            augment_batch = self.largest_scale_jitter(batch=augment_batch)
+        elif self.scale_jitter is not None and self._is_scale_jitter_active_at_step(
+            self._activation.step
+        ):
+            augment_batch = self.scale_jitter(batch=augment_batch)
+        elif self.resize is not None:
+            augment_batch = self.resize(augment_batch)
+
+        for item in augment_batch:
+            # Some albumentations versions return lists of tuples instead of arrays.
+            item["bboxes"], item["class_labels"] = normalize_bboxes_and_labels(
+                item["bboxes"], item["class_labels"]
+            )
+            item["bboxes"] = item["bboxes"].reshape(-1, 4)
+            if self.normalize is not None:
+                item["image"] = self.normalize(item["image"])  # type: ignore[arg-type]
+
         if (
             self.mixup is not None
             and len(augment_batch) >= 2
@@ -331,19 +468,14 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             # coordinates in (cx, cy, w, h) format.
             augment_batch = self.copyblend(batch=augment_batch)
 
-        if self.scale_jitter is not None and self._is_scale_jitter_active_at_step(
-            self._activation.step
-        ):
-            augment_batch = self.scale_jitter(batch=augment_batch)
-
         augment_batch = self.to_tensor(augment_batch)
 
         for item in augment_batch:
             # Some albumentations versions return lists of tuples instead of arrays.
-            if isinstance(item["bboxes"], list):
-                item["bboxes"] = np.array(item["bboxes"])
-            if isinstance(item["class_labels"], list):
-                item["class_labels"] = np.array(item["class_labels"])
+            item["bboxes"], item["class_labels"] = normalize_bboxes_and_labels(
+                item["bboxes"], item["class_labels"]
+            )
+            item["bboxes"] = item["bboxes"].reshape(-1, 4)
 
         image = torch.stack([item["image"] for item in augment_batch])  # type: ignore
         # Albumentations ToTensorV2 only converts images/masks to tensors. We have to
@@ -374,3 +506,27 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             original_size=[item["original_size"] for item in batch],
         )
         return out
+
+
+class _ImageNormalize:
+    """Same as the to_float and normalize sample transforms but faster for uint8."""
+
+    def __init__(self, transform_args: LTDETRObjectDetectionTransformArgs) -> None:
+        parts = build_ltdetr_sample_transform_parts(transform_args)
+        self._to_float = parts["to_float"]
+        self._normalize = parts["normalize"]
+        self._normalize_uint8: NormalizeDtypeAware | None = None
+        if self._normalize is not None:
+            self._normalize_uint8 = NormalizeDtypeAware(
+                mean=self._normalize.mean,
+                std=self._normalize.std,
+                max_pixel_value=255.0,
+            )
+
+    def __call__(self, image: NDArrayImage) -> NDArrayImage:
+        if image.dtype == np.uint8 and self._normalize_uint8 is not None:
+            return self._normalize_uint8(image=image)["image"]  # type: ignore[no-any-return]
+        image = self._to_float(image=image)["image"]
+        if self._normalize is not None:
+            image = self._normalize(image=image)["image"]
+        return image

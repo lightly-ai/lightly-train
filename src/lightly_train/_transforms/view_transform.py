@@ -29,6 +29,7 @@ from lightly_train._configs.config import PydanticConfig
 from lightly_train._transforms.albumentations_helpers import (
     ALBUMENTATIONS_GEQ_1_4_22,
     ALBUMENTATIONS_GEQ_2_0_0,
+    seed_in_worker,
 )
 from lightly_train._transforms.channel_drop import ChannelDrop
 from lightly_train._transforms.normalize import NormalizeDtypeAware as Normalize
@@ -214,6 +215,7 @@ class ViewTransform:
             self.transform = Compose(list(transform))
 
     def __call__(self, input: TransformInput) -> TransformOutputSingleView:
+        seed_in_worker(self.transform)
         if not self._record_geometry:
             transformed: TransformOutputSingleView = self.transform(**input)
             return transformed

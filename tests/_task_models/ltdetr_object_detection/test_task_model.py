@@ -1405,8 +1405,7 @@ def test_create_train_model__ecvit(
     task_model = train_model.model
     # The backbone must be an ECViTBackboneWrapper, not a DINOv3 wrapper.
     assert isinstance(task_model.backbone, ECViTBackboneWrapper)
-    # ECViT has no mask_token; the constructor must not have tried to freeze
-    # one (which would AttributeError).
+    # ECViT has no mask_token.
     assert not hasattr(task_model.backbone, "mask_token")
     # The wrapped ECViTModelWrapper itself must not have a mask_token either.
     assert not hasattr(task_model.backbone.backbone_model, "mask_token")
@@ -1488,10 +1487,6 @@ def test_list_model_names__excludes_legacy_names(model_name: str) -> None:
 
 @pytest.mark.parametrize("should_freeze", [True, False])
 def test_freeze_backbone_on_set_train_mode__ecvit(should_freeze: bool) -> None:
-    # ECViT's backbone has no mask_token, so the constructor's DINOv3-ViT
-    # branch (which would call ``backbone.mask_token.requires_grad = False``)
-    # must be skipped. This test exercises the full construction + set_train_mode
-    # path to confirm there is no AttributeError on ``mask_token``.
     model_args = LTDETRObjectDetectionTrainArgs(
         use_ema_model=True,
         backbone_freeze=should_freeze,

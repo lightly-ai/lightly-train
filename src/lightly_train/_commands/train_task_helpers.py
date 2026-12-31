@@ -31,9 +31,16 @@ import torch
 from filelock import FileLock
 from lightning_fabric import Fabric
 from lightning_fabric import utilities as fabric_utilities
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from lightning_fabric.loggers.logger import Logger as FabricLogger
+from lightning_fabric.utilities.imports import _IS_INTERACTIVE
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
 from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
@@ -114,7 +121,10 @@ from lightly_train._task_models.train_model import (
     TrainModelArgs,
 )
 from lightly_train._torch_compile import TorchCompileArgs
-from lightly_train._torch_helpers import _torch_weights_only_false
+from lightly_train._torch_helpers import (
+    _torch_weights_only_false,
+    load_checkpoint_metadata,
+)
 from lightly_train._train_task_state import (
     CheckpointDict,
     TrainTaskState,
@@ -125,6 +135,7 @@ from lightly_train._transforms.task_transform import (
     TaskTransform,
     TaskTransformArgs,
 )
+from lightly_train.errors import LightlyTrainError
 from lightly_train.types import (
     PathLike,
     TaskDatasetItem,
@@ -210,6 +221,88 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
 }
 
 _IMAGE_EXAMPLES_DIR = "image_examples"
+
+
+def get_precision(
+    precision: _PRECISION_INPUT | Literal["auto"],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+) -> _PRECISION_INPUT:
+    """Returns the training precision and selects it from the hardware for "auto".
+
+    "auto" is "bf16-mixed" if all selected GPUs support bfloat16 in hardware. It is
+    "32-true" otherwise because bfloat16 is a lot slower on most CPUs, not supported on
+    MPS by older PyTorch versions, and emulated on older GPUs. Pretraining has its own
+    "auto" that also accepts GPUs that emulate bfloat16.
+
+    Must be called before Fabric is created because Fabric needs the precision. This
+    means that only the GPUs of the current node are known. Call
+    `raise_if_auto_precision_differs` after the launch to compare the nodes. Devices
+    from strategy instances or from Fabric's environment variables are ignored.
+    """
+    if precision != "auto":
+        return precision
+    if _uses_cuda(accelerator=accelerator):
+        cuda_devices = _get_cuda_devices(devices=devices)
+        if cuda_devices and all(_has_native_bf16(device=d) for d in cuda_devices):
+            return "bf16-mixed"
+    return "32-true"
+
+
+def raise_if_auto_precision_differs(
+    fabric: Fabric, precision: _PRECISION_INPUT
+) -> None:
+    """Raises an error if "auto" selected different precisions on different nodes.
+
+    Must be called on all ranks.
+    """
+    is_mixed = fabric.all_gather(
+        torch.tensor(precision == "bf16-mixed", dtype=torch.int64, device=fabric.device)
+    )
+    assert isinstance(is_mixed, torch.Tensor)
+    if is_mixed.min() != is_mixed.max():
+        raise LightlyTrainError(
+            "precision='auto' selected 'bf16-mixed' on some nodes and '32-true' on "
+            "others because not all GPUs support bfloat16 in hardware. Set "
+            "precision='32-true' or precision='bf16-mixed' to use the same precision "
+            "on all nodes."
+        )
+
+
+def _uses_cuda(accelerator: str | Accelerator) -> bool:
+    # Fabric also accepts accelerators from PyTorch Lightning. The PyTorch Lightning
+    # CUDAAccelerator is not a subclass of the Fabric CUDAAccelerator.
+    is_cuda = accelerator in ("auto", "cuda", "gpu") or isinstance(
+        accelerator, (CUDAAccelerator, PytorchLightningCUDAAccelerator)
+    )
+    return is_cuda and CUDAAccelerator.is_available()
+
+
+def _get_cuda_devices(devices: int | str | list[int]) -> list[int]:
+    """Returns the visible GPUs that Fabric selects for the devices argument."""
+    num_visible = CUDAAccelerator.auto_device_count()
+    if devices == "auto":
+        # Fabric uses only one GPU for "auto" in notebooks.
+        return list(range(min(num_visible, 1) if _IS_INTERACTIVE else num_visible))
+    # Fabric accepts more devices than are visible if torchrun starts every process with
+    # a single visible GPU.
+    return [
+        device
+        for device in CUDAAccelerator.parse_devices(devices) or []
+        if device < num_visible
+    ]
+
+
+def _has_native_bf16(device: int) -> bool:
+    # torch.cuda.is_bf16_supported() is not used because it only checks the current
+    # device and because it returns True for GPUs that emulate bfloat16 in newer PyTorch
+    # versions.
+    if torch.version.hip is not None:
+        # PyTorch assumes that all supported AMD GPUs have bfloat16.
+        return True
+    # Compute capability 8 is Ampere, the first GeForce and data center generation with
+    # bfloat16. For example, T4 has 7.5 and V100 has 7.0.
+    return bool(torch.cuda.get_device_properties(device).major >= 8)
 
 
 def get_out_dir(
@@ -868,21 +961,25 @@ def get_val_dataloader(
 
 
 def disable_persistent_workers_for_step_aware_transforms(
-    dataloader: DataLoader[Any],
+    loader_args: dict[str, Any] | None,
     transform: TaskTransform,
     collate_fn: TaskCollateFunction,
-) -> None:
-    """Force ``persistent_workers=False`` when transform/collate are step-aware."""
+) -> dict[str, Any] | None:
+    """Return loader args with ``persistent_workers=False`` for step-aware
+    transform/collate.
+    """
     needs_refresh = (
         transform.uses_step_dependent_worker_state()
         or collate_fn.uses_step_dependent_worker_state()
     )
-    if needs_refresh and dataloader.num_workers > 0 and dataloader.persistent_workers:
+    if needs_refresh and loader_args and loader_args.get("persistent_workers"):
         logger.warning(
             "Step-aware transform/collate requires persistent_workers=False. "
             "Overriding user-provided persistent_workers=True."
         )
-        dataloader.persistent_workers = False
+        # DataLoader doesn't allow changing persistent_workers after init.
+        return {**loader_args, "persistent_workers": False}
+    return loader_args
 
 
 def get_steps(steps: int | Literal["auto"], default_steps: int) -> int:
@@ -1418,11 +1515,7 @@ def read_model_init_args_from_ckpt(ckpt_path: PathLike) -> dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Checkpoint file '{p}' does not exist.")
 
-    try:
-        ckpt = torch.load(p, map_location="meta", weights_only=False)
-    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
-        ckpt = torch.load(p, map_location="cpu", weights_only=False)
-
+    ckpt = load_checkpoint_metadata(p)
     model_init_args: dict[str, Any] = ckpt["model_init_args"]
     return model_init_args
 

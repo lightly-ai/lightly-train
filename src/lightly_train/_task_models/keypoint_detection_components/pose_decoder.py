@@ -70,6 +70,8 @@ _INVERSE_SIGMOID_EPS = 1e-3
 
 # ECPose always embeds the 80 COCO classes. Noised labels are thereby almost always
 # wrong, also for datasets with a single class.
+# TODO (Lionel, 12/26): Check if sampling from the dataset classes is better for
+#   datasets with multiple classes. With a single class it would disable label noise.
 _MIN_NUM_DENOISING_CLASSES = 80
 
 
@@ -751,9 +753,9 @@ def _self_attention(
 ) -> Tensor:
     # PyTorch uses a fast path if query, key, and value are the same object. It cannot
     # be exported with a dynamic batch size.
-    output: Tensor = attention(query=x, key=x, value=x.view_as(x), attn_mask=attn_mask)[
-        0
-    ]
+    output: Tensor = attention(
+        query=x, key=x, value=x.view_as(x), attn_mask=attn_mask, need_weights=False
+    )[0]
     return output
 
 
