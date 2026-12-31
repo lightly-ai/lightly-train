@@ -786,7 +786,7 @@ def _dinov3_vit_test(
         ffn_layer="mlp",
         ffn_bias=True,
         proj_bias=True,
-        n_storage_tokens=0,
+        n_storage_tokens=4,
         mask_k_bias=False,
         pretrained=pretrained,
         weights=weights,
