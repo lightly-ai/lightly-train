@@ -21,6 +21,9 @@ class TaskLoggerArgs(PydanticConfig):
     log_every_num_steps: int | Literal["auto"] = "auto"
     val_every_num_steps: int | Literal["auto"] = "auto"
     val_log_every_num_steps: int | Literal["auto"] = "auto"
+    # Draw a few training and validation images with labels and predictions, save them
+    # in the output directory, and send them to the loggers.
+    log_example_images: bool = False
 
     mlflow: MLFlowLoggerArgs | None = None
     tensorboard: TensorBoardLoggerArgs | None = Field(

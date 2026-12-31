@@ -1814,7 +1814,12 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         )
 
                     # Save label grid from the first microbatch of the training step.
-                    if acc_step == 0 and step < 3 and fabric.global_rank == 0:
+                    if (
+                        config.logger_args.log_example_images
+                        and acc_step == 0
+                        and step < 3
+                        and fabric.global_rank == 0
+                    ):
                         helpers.save_train_step_visualizations(
                             result=train_result,
                             out_dir=out_dir,
@@ -1942,7 +1947,11 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 step=val_step,
                             )
 
-                        if val_step < 3 and fabric.global_rank == 0:
+                        if (
+                            config.logger_args.log_example_images
+                            and val_step < 3
+                            and fabric.global_rank == 0
+                        ):
                             helpers.save_val_step_visualizations(
                                 result=val_result,
                                 out_dir=out_dir,

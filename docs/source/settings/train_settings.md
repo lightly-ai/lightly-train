@@ -447,6 +447,7 @@ loggers like MLflow and Weights & Biases.
 | [`log_every_num_steps`](#log_every_num_steps)         | `int`<br>`"auto"` | Training step interval for logging training metrics.        |
 | [`val_every_num_steps`](#val_every_num_steps)         | `int`<br>`"auto"` | Training step interval that triggers a validation run.      |
 | [`val_log_every_num_steps`](#val_log_every_num_steps) | `int`<br>`"auto"` | Validation step interval for logging validation metrics.    |
+| [`log_example_images`](#log_example_images)           | `bool`            | Log a few images with labels and predictions.               |
 
 #### `mlflow`
 
@@ -601,6 +602,28 @@ lightly_train.train_object_detection(
     },
 )
 ```
+
+#### `log_example_images`
+
+Set to `True` to log a few example images, which helps to check the labels, the
+augmentations, and the predictions. Is set to `False` by default, because training waits
+until the images are drawn and uploaded.
+
+```python
+import lightly_train
+
+lightly_train.train_object_detection(
+    ...,
+    logger_args={
+        "log_example_images": True,  # Log example images.
+    },
+)
+```
+
+LightlyTrain draws the labels of the first batch in each of the first three training
+steps, and the labels and predictions of the first three batches of every validation
+run. The images are saved in `out/my_experiment/image_examples` and sent to all enabled
+loggers.
 
 #### Logged metrics
 

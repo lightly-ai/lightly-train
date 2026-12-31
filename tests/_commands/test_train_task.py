@@ -90,6 +90,7 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
         steps=2,
         batch_size=2,
         num_workers=0,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -151,12 +152,8 @@ def test_train_image_classification__multilabel(tmp_path: Path) -> None:
     assert results["labels"].shape == (3,)
     assert results["scores"].shape == (3,)
 
-    # Check that example images were logged for training and validation.
-    image_examples_dir = out / "image_examples"
-    assert image_examples_dir.exists()
-    assert (image_examples_dir / "train_labels_0.jpg").exists()
-    assert (image_examples_dir / "val_labels_0.jpg").exists()
-    assert (image_examples_dir / "val_predictions_0.jpg").exists()
+    # Check that example images are not logged by default.
+    assert not (out / "image_examples").exists()
 
 
 def test_train_image_classification_multihead(
@@ -248,6 +245,7 @@ def test_train_object_detection_yolo(tmp_path: Path, num_workers: int) -> None:
         steps=2,
         batch_size=2,
         num_workers=num_workers,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -348,6 +346,7 @@ def test_train_instance_segmentation(
         model="edgecrafter/_ecvittest-ltdetr-seg",
         model_args={"scheduler_name": "linear"},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -402,6 +401,7 @@ def test_train_panoptic_segmentation(
         model="dinov3/vitt16-notpretrained-eomt",
         model_args={"num_joint_blocks": 1},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -455,6 +455,7 @@ def test_train_panoptic_segmentation__dinov2(
         model="dinov2/_vittest14-eomt",
         model_args={"num_joint_blocks": 1},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -526,6 +527,7 @@ def test_train_semantic_segmentation(
         # The operator 'aten::upsample_bicubic2d.out' raises a NotImplementedError
         # on macOS with MPS backend.
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
