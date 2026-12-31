@@ -30,6 +30,9 @@ Copyright (c) 2022 IDEA. All Rights Reserved.
 #   the decoder, so that creating the queries does not need any model weights.
 # - Create all queries with batched tensor operations.
 # - Return empty queries if there are no targets.
+# - Fix the direction of the keypoint noise. ECPose normalizes over the keypoints with
+#   p=-1 instead of over the coordinates with p=2.
+# - Fix the center of the queries. ECPose treats the cxcywh boxes as xyxy.
 from __future__ import annotations
 
 import math
@@ -127,8 +130,7 @@ def get_keypoint_denoising_queries(
     keypoints = keypoints + is_labeled[..., None] * _get_keypoint_noise(
         areas=areas, sigmas=sigmas, image_size=image_size
     )
-    # ECPose averages the two halves of the cxcywh boxes. This is not the box center.
-    centers = (boxes[..., :2] + boxes[..., 2:]) / 2
+    centers = boxes[..., :2]
     reference_points = torch.cat([centers[..., None, :], keypoints], dim=-2)
     reference_points = torch.where(
         is_valid[..., None, None], reference_points, reference_points.new_tensor(0.5)
@@ -172,12 +174,8 @@ def _get_keypoint_noise(
     distances = (2 * exponents * variances * areas[..., None] * height * width).sqrt()
     distances = distances / max(height, width)
 
-    # ECPose normalizes over the keypoints with p=-1 instead of over the coordinates
-    # with p=2. Offsets are thereby positive and most of them leave the image. The
-    # published results were trained like this.
-    # The center is part of the normalization.
-    directions = torch.rand((*areas.shape, 1 + len(sigmas), 2), device=areas.device)
-    directions = F.normalize(directions, p=-1, dim=-2)[..., 1:, :]
+    # Uniformly distributed directions.
+    directions = F.normalize(torch.randn((*shape, 2), device=areas.device), dim=-1)
     return distances[..., None] * directions
 
 
