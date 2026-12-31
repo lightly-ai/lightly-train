@@ -29,6 +29,8 @@ from lightly_train._commands import common_helpers
 from lightly_train._data import cache
 from tests._commands.test_train_helpers import MockDataset
 
+from .. import helpers
+
 
 # Helpers for process-based concurrency tests must be top-level (picklable)
 def _inc_ref_worker(path_str: str) -> None:
@@ -1148,3 +1150,12 @@ def test_get_global_batch_size__error() -> None:
             total_num_devices=3,
             loader_args=None,
         )
+
+
+def test_get_global_seed() -> None:
+    seeds = [
+        common_helpers.get_global_seed(seed=seed, trained_steps=trained_steps)
+        for seed, trained_steps in [(0, 0), (0, 10), (0, 20), (1, 0), (1, 10)]
+    ]
+    helpers.assert_all_different(seeds)
+    assert common_helpers.get_global_seed(seed=0, trained_steps=10) == seeds[1]

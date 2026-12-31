@@ -266,8 +266,6 @@ class LTDETRObjectDetection(
         if isinstance(backbone, ECViTModelWrapper):
             self.backbone = ECViTBackboneWrapper(model_wrapper=backbone)
         elif isinstance(backbone, (DINOv3VisionTransformer, DINOv2VisionTransformer)):
-            # TODO(Guarin, 02/26): Improve how mask tokens are handled for fine-tuning.
-            backbone.mask_token.requires_grad = False  # type: ignore
             vit_model_wrapper: DINOv2ViTModelWrapper | DINOv3ViTModelWrapper = (
                 DINOv2ViTModelWrapper(backbone)
                 if isinstance(backbone, DINOv2VisionTransformer)

@@ -108,7 +108,10 @@ from lightly_train._task_models.train_model import (
     TrainModelArgs,
 )
 from lightly_train._torch_compile import TorchCompileArgs
-from lightly_train._torch_helpers import _torch_weights_only_false
+from lightly_train._torch_helpers import (
+    _torch_weights_only_false,
+    load_checkpoint_metadata,
+)
 from lightly_train._train_task_state import (
     CheckpointDict,
     TrainTaskState,
@@ -844,21 +847,25 @@ def get_val_dataloader(
 
 
 def disable_persistent_workers_for_step_aware_transforms(
-    dataloader: DataLoader[Any],
+    loader_args: dict[str, Any] | None,
     transform: TaskTransform,
     collate_fn: TaskCollateFunction,
-) -> None:
-    """Force ``persistent_workers=False`` when transform/collate are step-aware."""
+) -> dict[str, Any] | None:
+    """Return loader args with ``persistent_workers=False`` for step-aware
+    transform/collate.
+    """
     needs_refresh = (
         transform.uses_step_dependent_worker_state()
         or collate_fn.uses_step_dependent_worker_state()
     )
-    if needs_refresh and dataloader.num_workers > 0 and dataloader.persistent_workers:
+    if needs_refresh and loader_args and loader_args.get("persistent_workers"):
         logger.warning(
             "Step-aware transform/collate requires persistent_workers=False. "
             "Overriding user-provided persistent_workers=True."
         )
-        dataloader.persistent_workers = False
+        # DataLoader doesn't allow changing persistent_workers after init.
+        return {**loader_args, "persistent_workers": False}
+    return loader_args
 
 
 def get_steps(steps: int | Literal["auto"], default_steps: int) -> int:
@@ -1394,11 +1401,7 @@ def read_model_init_args_from_ckpt(ckpt_path: PathLike) -> dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Checkpoint file '{p}' does not exist.")
 
-    try:
-        ckpt = torch.load(p, map_location="meta", weights_only=False)
-    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
-        ckpt = torch.load(p, map_location="cpu", weights_only=False)
-
+    ckpt = load_checkpoint_metadata(p)
     model_init_args: dict[str, Any] = ckpt["model_init_args"]
     return model_init_args
 

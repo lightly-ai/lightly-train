@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from albumentations import BboxParams
 
@@ -410,3 +411,22 @@ class TestStepScheduledCompose:
         assert sample_transform.requires_dataloader_reinitialization() is True
         sample_transform.mark_dataloader_as_reinitialized()
         assert sample_transform.requires_dataloader_reinitialization() is False
+
+    @pytest.mark.parametrize(
+        "image_size, expected",
+        [((50, 40), (50, 40)), ((400, 40), (96, 40)), ((200, 300), (96, 128))],
+    )
+    def test_get_transform__max_size(
+        self, image_size: tuple[int, int], expected: tuple[int, int]
+    ) -> None:
+        sample_transform = StepScheduledCompose(self._get_args(), max_size=(96, 128))
+        out = sample_transform.get_transform(skip_zoomout_ioucrop=False)(
+            image=np.zeros((*image_size, 3), dtype=np.uint8),
+            # Smaller than one pixel. The second box is degenerate with float32.
+            bboxes=np.array([[0.5, 0.5, 0.005, 0.005], [1 - 3e-8, 0.5, 6e-8, 0.1]]),
+            class_labels=np.array([0, 1]),
+        )
+        assert out["image"].shape[:2] == expected
+        # Normalized in the collate function.
+        assert out["image"].dtype == np.uint8
+        assert len(out["bboxes"]) == 1

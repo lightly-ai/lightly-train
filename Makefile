@@ -105,9 +105,9 @@ add-header:
 		-x src/lightly_train/_models/dinov3/dinov3_src \
 		-x src/lightly_train/_models/ecvit/ecvit.py \
 		-x src/lightly_train/_debug/huggingface_debug_utils.py \
+		-x src/lightly_train/_task_models/box_ops.py \
 		-x src/lightly_train/_task_models/ema.py \
 		-x src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py \
-		-x src/lightly_train/_task_models/ltdetr_components/box_ops.py \
 		-x src/lightly_train/_task_models/ltdetr_components/denoising.py \
 		-x src/lightly_train/_task_models/ltdetr_components/dfine_criterion.py \
 		-x src/lightly_train/_task_models/ltdetr_components/dfine_decoder.py \
@@ -150,8 +150,8 @@ add-header:
 
 	# Apply the Apache 2.0 license header to RT-DETR derived files
 	uv run --frozen licenseheaders -t dev_tools/rtdetr_licenseheader.tmpl \
-		-f src/lightly_train/_task_models/ema.py \
-		src/lightly_train/_task_models/ltdetr_components/box_ops.py \
+		-f src/lightly_train/_task_models/box_ops.py \
+		src/lightly_train/_task_models/ema.py \
 		src/lightly_train/_task_models/ltdetr_components/denoising.py \
 		src/lightly_train/_task_models/ltdetr_components/dist_utils.py \
 		src/lightly_train/_task_models/ltdetr_components/hooks.py \

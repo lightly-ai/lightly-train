@@ -7,12 +7,14 @@
 #
 from __future__ import annotations
 
+import copy
 from typing import Callable
 
 import numpy as np
 from albumentations import Compose
 
 from lightly_train._configs.validate import no_auto
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
 from lightly_train._transforms.ltdetr_transforms.transform_args import (
     LTDETRTransformArgs,
 )
@@ -22,6 +24,10 @@ from lightly_train._transforms.ltdetr_transforms.utils import (
     ordered_ltdetr_sample_transforms,
 )
 from lightly_train._transforms.mosaic import MosaicTransform
+from lightly_train._transforms.scale_jitter import ShrinkLargeImages
+
+# Large enough to be nonzero after converting the box formats with float32.
+_MIN_BBOX_SIDE_PX = 0.01
 
 
 class StepActivationTracker:
@@ -66,9 +72,35 @@ class StepScheduledCompose:
     inherit from.
     """
 
-    def __init__(self, transform_args: LTDETRTransformArgs) -> None:
+    def __init__(
+        self,
+        transform_args: LTDETRTransformArgs,
+        max_size: tuple[int, int] | None = None,
+    ) -> None:
+        """
+        Args:
+            max_size:
+                If set, images are not resized and normalized. Only images with more
+                than height * width pixels are shrunk. The collate function must resize
+                and normalize them.
+        """
         self.transform_args = transform_args
         self._transform_parts = build_ltdetr_sample_transform_parts(transform_args)
+        self._bbox_params = transform_args.bbox_params
+        if max_size is not None:
+            self._transform_parts["resize"] = ShrinkLargeImages(
+                max_height=max_size[0], max_width=max_size[1]
+            )
+            self._transform_parts["to_float"] = None
+            self._transform_parts["normalize"] = None
+            if self._bbox_params is not None:
+                # These limits refer to the final size. Only drop degenerate boxes, they
+                # fail the validation in albumentations.
+                self._bbox_params = copy.copy(self._bbox_params)
+                self._bbox_params.min_area = 0.0
+                self._bbox_params.min_width = _MIN_BBOX_SIDE_PX
+                self._bbox_params.min_height = _MIN_BBOX_SIDE_PX
+                self._bbox_params.max_accept_ratio = None
         self.photometric_distort = self._transform_parts["photometric_distort"]
         self.random_zoom_out = self._transform_parts["random_zoom_out"]
         self.random_iou_crop = self._transform_parts["random_iou_crop"]
@@ -177,7 +209,7 @@ class StepScheduledCompose:
 
         return Compose(
             transforms,
-            bbox_params=self.transform_args.bbox_params,
+            bbox_params=self._bbox_params,
         )
 
     def get_transform(self, *, skip_zoomout_ioucrop: bool) -> Compose:
@@ -189,7 +221,9 @@ class StepScheduledCompose:
             # Mosaic samples need the current active pipeline without
             # RandomZoomOut/RandomIoUCrop, so keep that variant cached too.
             self._compose_cache[cache_key] = self._build_transform(cache_key)
-        return self._compose_cache[cache_key]
+        transform = self._compose_cache[cache_key]
+        seed_in_worker(transform)
+        return transform
 
     def set_step(self, step: int) -> None:
         self._activation.set_step(step)

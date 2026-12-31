@@ -23,7 +23,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from lightly_train._task_models.ltdetr_components.box_ops import (
+from lightly_train._task_models.box_ops import (
     box_cxcywh_to_xyxy,
     box_xyxy_to_cxcywh,
 )

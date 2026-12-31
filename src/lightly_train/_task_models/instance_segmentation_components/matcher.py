@@ -24,16 +24,17 @@ from __future__ import annotations
 import torch
 from scipy.optimize import linear_sum_assignment  # type: ignore[import-untyped]
 from torch import Tensor
+from torch.nn.utils.rnn import pad_sequence
 
+from lightly_train._task_models.box_ops import (
+    box_cxcywh_to_xyxy,
+    generalized_box_iou,
+    sanitize_boxes_cxcywh_normalized,
+)
 from lightly_train._task_models.instance_segmentation_components.mask_ops import (
     dice_cost,
     point_sample,
     sigmoid_ce_cost,
-)
-from lightly_train._task_models.ltdetr_components.box_ops import (
-    box_cxcywh_to_xyxy,
-    generalized_box_iou,
-    sanitize_boxes_cxcywh_normalized,
 )
 from lightly_train._task_models.ltdetr_components.matcher import (
     HungarianMatcher,
@@ -111,11 +112,10 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
     ) -> dict[str, list[tuple[Tensor, Tensor]]]:
         """Performs mask-aware bipartite matching.
 
-        Mirrors the flattened-batch formulation of the upstream EdgeCrafter matcher:
-        a single cost matrix is built over all queries and all targets from the
+        For each image, a cost matrix is built over its queries and targets from the
         class, bounding-box, GIoU, and (when masks are available) mask and dice
-        costs, then split per batch element and solved with the linear sum
-        assignment problem.
+        costs, then solved with the linear sum assignment problem. Targets are padded
+        to compute the costs of all images in one batch.
 
         Args:
             outputs:
@@ -142,19 +142,20 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
             the matched predictions and index_tgt the indices of the corresponding
             targets. Batch elements with no targets yield a pair of empty tensors.
         """
-        batch_size, num_queries = outputs["pred_logits"].shape[:2]
-
-        # Flatten predictions to compute the cost matrices over the whole batch.
         cost_class = self._compute_class_cost(
-            pred_logits=outputs["pred_logits"].flatten(0, 1),
-            target_labels=torch.cat([target["labels"] for target in targets]),
+            pred_logits=outputs["pred_logits"],
+            target_labels=pad_sequence(
+                [target["labels"] for target in targets], batch_first=True
+            ),
         )
         # LightlyTrain sanitizes boxes before matching to stay consistent with the
         # box/GIoU losses in DFINECriterion (upstream skips this step).
-        out_bbox = sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"].flatten(0, 1))
-        tgt_bbox = torch.cat([target["boxes"] for target in targets])
+        out_bbox = sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"])
+        tgt_bbox = pad_sequence(
+            [target["boxes"] for target in targets], batch_first=True
+        )
         cost_bbox = torch.cdist(out_bbox, tgt_bbox, p=1)
-        cost_giou = -generalized_box_iou(  # type: ignore[no-untyped-call]
+        cost_giou = -generalized_box_iou(
             box_cxcywh_to_xyxy(out_bbox),
             box_cxcywh_to_xyxy(tgt_bbox),
         )
@@ -169,20 +170,17 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
         pred_masks = outputs.get("pred_masks")
         if pred_masks is not None and "masks" in targets[0]:
             cost_mask, cost_dice = self._compute_mask_costs(
-                pred_masks=pred_masks.flatten(0, 1),
-                target_masks=torch.cat([target["masks"] for target in targets]),
+                pred_masks=pred_masks,
+                target_masks=[target["masks"] for target in targets],
             )
             cost = cost + self.cost_mask * cost_mask + self.cost_dice * cost_dice
 
         # Handle potential NaNs in the cost matrix (e.g. under mixed precision),
         # matching the box-only HungarianMatcher.
-        cost = torch.nan_to_num(cost.view(batch_size, num_queries, -1), nan=1.0).cpu()
+        cost = torch.nan_to_num(cost, nan=1.0).cpu()
 
         sizes = [len(target["boxes"]) for target in targets]
-        indices = [
-            linear_sum_assignment(c[i])
-            for i, c in enumerate(torch.split(cost, sizes, dim=-1))
-        ]
+        indices = [linear_sum_assignment(c[:, :size]) for c, size in zip(cost, sizes)]
         return {
             "indices": [
                 (
@@ -202,17 +200,20 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
 
         Args:
             pred_logits:
-                Tensor of shape [num_queries, num_classes] with the classification
-                logits for a single batch element.
+                Tensor of shape [batch_size, num_queries, num_classes] with the
+                classification logits.
             target_labels:
-                Tensor of shape [num_targets] with the target class labels.
+                Tensor of shape [batch_size, max_targets] with the padded target
+                class labels.
 
         Returns:
-            Tensor of shape [num_queries, num_targets] with the focal-loss
-            classification cost.
+            Tensor of shape [batch_size, num_queries, max_targets] with the
+            focal-loss classification cost.
         """
         out_prob = pred_logits.sigmoid()
-        out_prob = out_prob[:, target_labels]
+        out_prob = out_prob.gather(
+            2, target_labels[:, None].expand(-1, out_prob.shape[1], -1)
+        )
         neg_cost_class = (
             (1 - self.alpha) * (out_prob**self.gamma) * (-(1 - out_prob + 1e-8).log())
         )
@@ -249,7 +250,7 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
     def _compute_mask_costs(
         self,
         pred_masks: Tensor,
-        target_masks: Tensor,
+        target_masks: list[Tensor],
     ) -> tuple[Tensor, Tensor]:
         """Computes the mask and dice costs between predictions and targets.
 
@@ -258,17 +259,21 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
 
         Args:
             pred_masks:
-                Tensor of shape [batch_size * num_queries, height, width] with the
-                flattened predicted mask logits.
+                Tensor of shape [batch_size, num_queries, height, width] with the
+                predicted mask logits.
             target_masks:
-                Tensor of shape [num_targets, height, width] with the concatenated
-                target masks across the batch.
+                List of length batch_size with target masks of shape
+                [num_targets, height, width].
 
         Returns:
             A tuple ``(cost_mask, cost_dice)`` of tensors of shape
-            [batch_size * num_queries, num_targets], holding the sigmoid
+            [batch_size, num_queries, max_targets], holding the sigmoid
             cross-entropy mask cost and the dice cost respectively.
         """
+        batch_size, num_queries = pred_masks.shape[:2]
+        pred_masks = pred_masks.flatten(0, 1)
+        sizes = [len(masks) for masks in target_masks]
+        all_target_masks = torch.cat(target_masks)
         point_coords = torch.rand(
             1,
             self._resolve_num_points(pred_masks),
@@ -281,13 +286,19 @@ class MaskAwareHungarianMatcher(HungarianMatcher):  # type: ignore[misc]
             point_coords=point_coords.expand(pred_masks.shape[0], -1, -1),
         ).squeeze(1)
         target_points = point_sample(
-            input=target_masks[:, None].to(
+            input=all_target_masks[:, None].to(
                 device=pred_masks.device,
                 dtype=pred_masks.dtype,
             ),
-            point_coords=point_coords.expand(target_masks.shape[0], -1, -1),
+            point_coords=point_coords.expand(all_target_masks.shape[0], -1, -1),
             mode="nearest",
         ).squeeze(1)
+
+        # Pad after sampling to avoid padding the full-size masks.
+        pred_points = pred_points.view(batch_size, num_queries, -1)
+        target_points = pad_sequence(
+            list(torch.split(target_points, sizes)), batch_first=True
+        )
 
         return (
             sigmoid_ce_cost(inputs=pred_points, targets=target_points),
