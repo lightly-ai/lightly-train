@@ -56,6 +56,8 @@ class LTDETRKeypointDetectionRandomPhotometricDistortArgs(RandomPhotometricDisto
     contrast: tuple[float, float] = (0.6, 1.4)
     saturation: tuple[float, float] = (0.6, 1.4)
     hue: tuple[float, float] = (-0.4, 0.4)
+    # ECPose doesn't shuffle the channels.
+    channel_shuffle: bool = False
 
 
 class LTDETRKeypointDetectionRandomZoomOutArgs(RandomZoomOutArgs):
