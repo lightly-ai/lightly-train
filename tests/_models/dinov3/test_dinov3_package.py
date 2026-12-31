@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -127,6 +128,61 @@ class TestDINOv3Package:
         assert MODEL_NAME_TO_INFO[model_name]["default_weights"] is None
         model = DINOv3Package.get_model(model_name)
         assert isinstance(model, (DinoVisionTransformer, ConvNeXt))
+
+    @pytest.mark.parametrize("model_name", ["vitl16-sat493m", "vit7b16-sat493m"])
+    @pytest.mark.parametrize(
+        "model_args, expected",
+        [({}, False), ({"untie_global_and_local_cls_norm": True}, True)],
+    )
+    def test_get_model__sat493m_local_cls_norm(
+        self, model_name: str, model_args: dict[str, Any], expected: bool
+    ) -> None:
+        # Unused parameters break multi-GPU fine-tuning, so the layer is opt-in.
+        model = DINOv3Package.get_model(
+            model_name, model_args={"device": "meta", **model_args}, load_weights=False
+        )
+        assert isinstance(model, DinoVisionTransformer)
+        assert (model.local_cls_norm is not None) == expected
+
+    @pytest.mark.parametrize("untie", [False, True])
+    def test_get_model__sat493m_weights(self, tmp_path: Path, untie: bool) -> None:
+        # Regression test for https://github.com/lightly-ai/lightly-train/issues/289.
+        small_args: dict[str, Any] = {"embed_dim": 64, "depth": 1, "num_heads": 4}
+        source = DinoVisionTransformer(
+            patch_size=16,
+            layerscale_init=1.0e-05,
+            n_storage_tokens=4,
+            mask_k_bias=True,
+            untie_global_and_local_cls_norm=True,
+            **small_args,
+        )
+        source.init_weights()  # type: ignore[no-untyped-call]
+        torch.nn.init.normal_(source.local_cls_norm.weight)
+        weights = tmp_path / "weights.pth"
+        torch.save(source.state_dict(), weights)
+
+        with pytest.MonkeyPatch.context() as mp:
+            make_vit = backbones._make_dinov3_vit
+            mp.setattr(
+                backbones,
+                "_make_dinov3_vit",
+                lambda **kwargs: make_vit(**{**kwargs, **small_args}),
+            )
+            model = DINOv3Package.get_model(
+                "vitl16-sat493m",
+                model_args={
+                    "weights": str(weights),
+                    "untie_global_and_local_cls_norm": untie,
+                },
+            )
+
+        assert isinstance(model, DinoVisionTransformer)
+        if untie:
+            torch.testing.assert_close(
+                model.local_cls_norm.weight, source.local_cls_norm.weight
+            )
+        else:
+            assert model.local_cls_norm is None
 
     @pytest.mark.parametrize("model_name", ["_vittest16", "_convnexttest"])
     def test_get_model__drop_path_rate_does_not_collide(self, model_name: str) -> None:
