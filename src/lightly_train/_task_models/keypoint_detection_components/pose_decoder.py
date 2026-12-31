@@ -70,6 +70,8 @@ _INVERSE_SIGMOID_EPS = 1e-3
 
 # ECPose always embeds the 80 COCO classes. Noised labels are thereby almost always
 # wrong, also for datasets with a single class.
+# TODO (Lionel, 12/26): Check if sampling from the dataset classes is better for
+#   datasets with multiple classes. With a single class it would disable label noise.
 _MIN_NUM_DENOISING_CLASSES = 80
 
 
