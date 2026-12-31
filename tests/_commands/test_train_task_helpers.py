@@ -8,14 +8,22 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import numpy as np
 import pytest
 import torch
 from lightning_fabric import Fabric
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cpu import CPUAccelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
 from torch.utils.data import (
     DistributedSampler,
     RandomSampler,
@@ -32,6 +40,7 @@ from lightly_train._commands.train_task_helpers import (
     add_timer_logs,
     disable_persistent_workers_for_step_aware_transforms,
     get_best_metrics,
+    get_precision,
     get_train_batch_info,
     get_train_dataloader,
     get_train_model_args,
@@ -68,6 +77,82 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionCollateFunction,
     LTDETRObjectDetectionTransform,
 )
+
+
+def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> None:
+    """Mocks one GPU for every major compute capability in majors."""
+    mocker.patch(
+        "lightning_fabric.accelerators.cuda.num_cuda_devices",
+        return_value=len(majors),
+    )
+    mocker.patch(
+        "torch.cuda.get_device_properties",
+        side_effect=lambda device: SimpleNamespace(major=majors[device]),
+    )
+    mocker.patch("torch.version.hip", hip)
+
+
+@pytest.mark.parametrize(
+    ("majors", "accelerator", "devices", "expected"),
+    [
+        # No GPU.
+        ([], "auto", "auto", "32-true"),
+        ([], "cpu", 2, "32-true"),
+        ([], "mps", 1, "32-true"),
+        # One GPU with bfloat16.
+        ([8], "auto", "auto", "bf16-mixed"),
+        ([8], "gpu", 1, "bf16-mixed"),
+        ([9], "cuda", "1", "bf16-mixed"),
+        ([8], "cuda", -1, "bf16-mixed"),
+        ([8], CUDAAccelerator(), [0], "bf16-mixed"),
+        ([8], PytorchLightningCUDAAccelerator(), [0], "bf16-mixed"),
+        # One GPU that emulates bfloat16.
+        ([7], "auto", "auto", "32-true"),
+        # The GPU is not used.
+        ([8], "cpu", 1, "32-true"),
+        ([8], CPUAccelerator(), 1, "32-true"),
+        # Only the selected GPUs count.
+        ([8, 7], "auto", "auto", "32-true"),
+        ([8, 7], "auto", 2, "32-true"),
+        ([8, 7], "auto", 1, "bf16-mixed"),
+        ([8, 7], "auto", [1], "32-true"),
+        ([8, 7], "auto", "0,", "bf16-mixed"),
+        ([7, 8], "auto", [1], "bf16-mixed"),
+    ],
+)
+def test_get_precision__auto(
+    mocker: MockerFixture,
+    majors: list[int],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+    expected: str,
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision="auto", accelerator=accelerator, devices=devices)
+        == expected
+    )
+
+
+def test_get_precision__auto_amd_gpu(mocker: MockerFixture) -> None:
+    # The compute capability of AMD GPUs has another meaning.
+    _mock_gpus(mocker, majors=[0], hip="6.1")
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+
+
+@pytest.mark.parametrize("precision", ["bf16-mixed", "16-mixed", "32-true", 32])
+@pytest.mark.parametrize("majors", [[], [7], [8]])
+def test_get_precision__set(
+    mocker: MockerFixture, majors: list[int], precision: _PRECISION_INPUT
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision=precision, accelerator="auto", devices="auto")
+        == precision
+    )
 
 
 @pytest.mark.parametrize(

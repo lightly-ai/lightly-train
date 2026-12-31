@@ -31,9 +31,15 @@ import torch
 from filelock import FileLock
 from lightning_fabric import Fabric
 from lightning_fabric import utilities as fabric_utilities
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from lightning_fabric.loggers.logger import Logger as FabricLogger
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
 from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
@@ -192,6 +198,54 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
 }
 
 _IMAGE_EXAMPLES_DIR = "image_examples"
+
+
+def get_precision(
+    precision: _PRECISION_INPUT | Literal["auto"],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+) -> _PRECISION_INPUT:
+    """Returns the training precision and selects it from the hardware for "auto".
+
+    "auto" is "bf16-mixed" if all selected GPUs support bfloat16 in hardware. It is
+    "32-true" otherwise because bfloat16 is a lot slower on most CPUs, not supported on
+    MPS by older PyTorch versions, and emulated on older GPUs.
+
+    Must be called before Fabric is created because Fabric needs the precision.
+    """
+    if precision != "auto":
+        return precision
+    if _uses_cuda(accelerator=accelerator) and all(
+        _has_native_bf16(device=device) for device in _get_cuda_devices(devices=devices)
+    ):
+        return "bf16-mixed"
+    return "32-true"
+
+
+def _uses_cuda(accelerator: str | Accelerator) -> bool:
+    # Fabric also accepts accelerators from PyTorch Lightning. They don't inherit from
+    # the Fabric accelerators.
+    is_cuda = accelerator in ("auto", "cuda", "gpu") or isinstance(
+        accelerator, (CUDAAccelerator, PytorchLightningCUDAAccelerator)
+    )
+    return is_cuda and CUDAAccelerator.is_available()
+
+
+def _get_cuda_devices(devices: int | str | list[int]) -> list[int]:
+    if devices == "auto":
+        return list(range(CUDAAccelerator.auto_device_count()))
+    return CUDAAccelerator.parse_devices(devices) or []
+
+
+def _has_native_bf16(device: int) -> bool:
+    # torch.cuda.is_bf16_supported() is not used because it also returns True for GPUs
+    # that emulate bfloat16. Only newer PyTorch versions can exclude them.
+    if torch.version.hip is not None:
+        # PyTorch assumes that all supported AMD GPUs have bfloat16.
+        return True
+    # Compute capability 8 is Ampere, the first GeForce and data center generation with
+    # bfloat16. For example, T4 has 7.5 and V100 has 7.0.
+    return bool(torch.cuda.get_device_properties(device).major >= 8)
 
 
 def get_out_dir(

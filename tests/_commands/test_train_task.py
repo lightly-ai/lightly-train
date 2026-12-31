@@ -114,6 +114,36 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
 
 
+def test_train_image_classification__auto_precision_cpu(tmp_path: Path) -> None:
+    """The default precision must be full precision on CPU."""
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    lightly_train.train_image_classification(
+        out=out,
+        model="dinov3/vitt16-notpretrained",
+        data={
+            "train": data / "train",
+            "val": data / "val",
+            "classes": {0: "class_0", 1: "class_1"},
+        },
+        steps=1,
+        batch_size=2,
+        num_workers=0,
+        devices=1,
+        accelerator="cpu",
+    )
+
+    args, resolved_args = (out / "train.log").read_text().split("Resolved Args:")
+    assert '"precision": "auto"' in args
+    assert '"precision": "32-true"' in resolved_args
+
+
 def test_train_image_classification__multilabel(tmp_path: Path) -> None:
     out = tmp_path / "out"
     data = tmp_path / "data"
