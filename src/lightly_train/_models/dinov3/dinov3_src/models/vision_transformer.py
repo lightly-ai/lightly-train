@@ -7,6 +7,8 @@
 # Modifications Copyright 2025 Lightly AG:
 # - Add compatibility for PyTorch < 2.2
 # - Add return type to model getters.
+# - Don't change the global torch._dynamo config when creating a model.
+# - Ignore local_cls_norm weights if the model has no local_cls_norm.
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import torch
 import torch.nn.init
 from torch import Tensor, nn
 
+from lightly_train import _torch_helpers
 from lightly_train._activation_checkpointing import maybe_checkpoint
 from lightly_train._models.dinov3.dinov3_src.layers import (
     LayerScale,
@@ -106,12 +109,6 @@ class DinoVisionTransformer(nn.Module):
         **ignored_kwargs,
     ):
         super().__init__()
-        # Requires torch>=2.2
-        if hasattr(torch._dynamo.config, "automatic_dynamic_shapes"):
-            torch._dynamo.config.automatic_dynamic_shapes = False
-        if hasattr(torch._dynamo.config, "accumulated_cache_size_limit"):
-            torch._dynamo.config.accumulated_cache_size_limit = 1024
-
         if len(ignored_kwargs) > 0:
             logger.warning(f"Ignored kwargs: {ignored_kwargs}")
         del ignored_kwargs
@@ -212,6 +209,10 @@ class DinoVisionTransformer(nn.Module):
             self.local_cls_norm = None
         self.head = nn.Identity()
         self.mask_token = nn.Parameter(torch.empty(1, embed_dim, device=device))
+
+        _torch_helpers.register_load_state_dict_pre_hook(
+            self, _drop_local_cls_norm_hook
+        )
 
     def init_weights(self):
         self.rope_embed._init_weights()
@@ -486,3 +487,17 @@ def vit_7b(patch_size=16, **kwargs) -> DinoVisionTransformer:
         **kwargs,
     )
     return model
+
+
+def _drop_local_cls_norm_hook(
+    module: DinoVisionTransformer,
+    state_dict: Dict[str, Any],
+    prefix: str,
+    *args: Any,
+    **kwargs: Any,
+) -> None:
+    """Drop the local_cls_norm weights if the module has no local_cls_norm."""
+    if module.local_cls_norm is None:
+        for key in list(state_dict):
+            if key.startswith(f"{prefix}local_cls_norm."):
+                del state_dict[key]

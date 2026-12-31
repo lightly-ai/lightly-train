@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from albumentations import BboxParams
@@ -65,6 +66,19 @@ class LTDETRKeypointDetectionRandomZoomOutArgs(RandomZoomOutArgs):
     step_stop: int | Literal["auto"] | None = "auto"
 
 
+class LTDETRKeypointDetectionRandomIoUCropArgs(RandomIoUCropArgs):
+    prob: float = 0.8
+    min_scale: float = 0.3
+    max_scale: float = 1.0
+    min_aspect_ratio: float = 0.5
+    max_aspect_ratio: float = 2.0
+    sampler_options: Sequence[float] | None = None
+    crop_trials: int = 40
+    iou_trials: int = 1000
+    step_start: int | Literal["auto"] = "auto"
+    step_stop: int | Literal["auto"] | None = "auto"
+
+
 class LTDETRKeypointDetectionRandomFlipArgs(RandomFlipArgs):
     horizontal_prob: float = 0.5
     vertical_prob: float = 0.0
@@ -72,7 +86,7 @@ class LTDETRKeypointDetectionRandomFlipArgs(RandomFlipArgs):
 
 class LTDETRKeypointDetectionMosaicArgs(MosaicArgs):
     prob: float = 0.5
-    output_size: int = 320
+    output_size: int | Literal["auto"] = "auto"
     max_size: int | None = None
     rotation_range: float = 0.0
     translation_range: tuple[float, float] = (0.0, 0.0)
@@ -117,7 +131,8 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
     random_zoom_out: LTDETRKeypointDetectionRandomZoomOutArgs | None = Field(
         default_factory=LTDETRKeypointDetectionRandomZoomOutArgs
     )
-    random_iou_crop: RandomIoUCropArgs | None = None
+    # Disabled by default because ECPose doesn't use it.
+    random_iou_crop: LTDETRKeypointDetectionRandomIoUCropArgs | None = None
     random_flip: LTDETRKeypointDetectionRandomFlipArgs | None = Field(
         default_factory=LTDETRKeypointDetectionRandomFlipArgs
     )
@@ -138,6 +153,7 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
     )
     bbox_params: BboxParams = Field(default_factory=lambda: _bbox_params(min_area=1.0))
     normalize: NormalizeArgs | Literal["auto"] | None = "auto"
+    min_bbox_size_px: float = 4.0
 
     def resolve_auto(self, model_init_args: dict[str, Any]) -> None:
         _resolve_auto(self, model_init_args=model_init_args)
@@ -163,7 +179,7 @@ class LTDETRKeypointDetectionTrainTransformArgs(LTDETRKeypointDetectionTransform
             total_steps=total_steps,
             num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
             gradient_accumulation_steps=gradient_accumulation_steps,
-            mosaic_mixup_step_stop=step_start + (step_stop - step_start) // 2,
+            mosaic_step_stop=step_start + (step_stop - step_start) // 2,
             # Unlike in object detection, mixup does not stop together with mosaic.
             mixup_step_stop=step_stop,
             strong_aug_step_stop=step_stop,
@@ -196,6 +212,7 @@ class LTDETRKeypointDetectionValTransformArgs(LTDETRKeypointDetectionTransformAr
     copyblend: None = None
     bbox_params: BboxParams = Field(default_factory=lambda: _bbox_params(min_area=0.0))
     normalize: NormalizeArgs | Literal["auto"] | None = "auto"
+    min_bbox_size_px: float = 0.0
 
     def resolve_auto(self, model_init_args: dict[str, Any]) -> None:
         _resolve_auto(self, model_init_args=model_init_args)
@@ -232,9 +249,11 @@ def _resolve_auto(
             default_image_size=(640, 640),
             patch_size=model_init_args.get("patch_size"),
         )
+    height, width = args.image_size
     if args.resize is not None:
-        height, width = args.image_size
         args.resize.resolve_auto(height=height, width=width)
+    if args.mosaic is not None:
+        args.mosaic.resolve_auto(height=height, width=width)
 
     if args.normalize == "auto":
         normalize = model_init_args.get("image_normalize", "none")

@@ -28,6 +28,7 @@ from torch import Tensor
 from typing_extensions import Literal
 
 from lightly_train._configs.validate import no_auto
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
 from lightly_train._transforms.channel_drop import ChannelDrop
 from lightly_train._transforms.normalize import NormalizeDtypeAware as Normalize
 from lightly_train._transforms.random_resized_crop import get_random_resized_crop
@@ -231,6 +232,7 @@ class ImageClassificationTransform(TaskTransform):
     def __call__(
         self, input: ImageClassificationTransformInput
     ) -> ImageClassificationTransformOutput:
+        seed_in_worker(self.transform)
         transformed = self.transform(image=input["image"])
         return {
             "image": transformed["image"],

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -21,7 +22,7 @@ from torch.nn import Module
 from torchvision import models
 
 from lightly_train._checkpoint import Checkpoint
-from lightly_train._commands import train, train_helpers
+from lightly_train._commands import common_helpers, train, train_helpers
 from lightly_train._commands.train import (
     CLITrainConfig,
     FunctionTrainConfig,
@@ -132,6 +133,32 @@ def test_pretrain__batch_sizes_for_gradient_accumulation(
         get_method_spy.call_args.kwargs["global_batch_size"]
         == effective_global_batch_size
     )
+
+
+def test_pretrain__resume_interrupted__seed(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    helpers.create_images(image_dir=data, files=4)
+    with helpers.record_train_dataloader_seeds() as seeds:
+        # One epoch has two steps.
+        for epochs, resume_interrupted, trained_steps in [(1, False, 0), (2, True, 2)]:
+            train.pretrain(
+                out=tmp_path / "out",
+                data=data,
+                model="torchvision/resnet18",
+                method="simclr",
+                batch_size=2,
+                num_workers=0,
+                epochs=epochs,
+                devices=1,
+                accelerator="cpu",
+                resume_interrupted=resume_interrupted,
+            )
+            global_seed = common_helpers.get_global_seed(
+                seed=0, trained_steps=trained_steps
+            )
+            assert os.environ["PL_GLOBAL_SEED"] == str(global_seed)
+    assert len(seeds) >= 2
+    helpers.assert_all_different(seeds)
 
 
 @pytest.mark.gpu

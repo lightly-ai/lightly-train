@@ -72,21 +72,21 @@ def sigmoid_ce_cost(inputs: Tensor, targets: Tensor) -> Tensor:
     Uses the factored formulation to avoid materializing a ``(Q, T, P)`` tensor.
 
     Args:
-        inputs: Predicted mask logits of shape ``(Q, P)``.
-        targets: Target masks of shape ``(T, P)``.
+        inputs: Predicted mask logits of shape ``(..., Q, P)``.
+        targets: Target masks of shape ``(..., T, P)``.
 
     Returns:
-        Pairwise cost matrix of shape ``(Q, T)``.
+        Pairwise cost matrix of shape ``(..., Q, T)``.
     """
-    num_points = inputs.shape[1]
+    num_points = inputs.shape[-1]
     pos = F.binary_cross_entropy_with_logits(
         inputs, torch.ones_like(inputs), reduction="none"
     )
     neg = F.binary_cross_entropy_with_logits(
         inputs, torch.zeros_like(inputs), reduction="none"
     )
-    loss = torch.einsum("qp,tp->qt", pos, targets) + torch.einsum(
-        "qp,tp->qt", neg, 1 - targets
+    loss = torch.einsum("...qp,...tp->...qt", pos, targets) + torch.einsum(
+        "...qp,...tp->...qt", neg, 1 - targets
     )
     result = loss / num_points
     if not isinstance(result, Tensor):
@@ -98,15 +98,15 @@ def dice_cost(inputs: Tensor, targets: Tensor) -> Tensor:
     """Computes pairwise dice costs.
 
     Args:
-        inputs: Predicted mask logits of shape ``(Q, P)``.
-        targets: Target masks of shape ``(T, P)``.
+        inputs: Predicted mask logits of shape ``(..., Q, P)``.
+        targets: Target masks of shape ``(..., T, P)``.
 
     Returns:
-        Pairwise cost matrix of shape ``(Q, T)``.
+        Pairwise cost matrix of shape ``(..., Q, T)``.
     """
     inputs = inputs.sigmoid()
-    numerator = 2 * torch.einsum("qp,tp->qt", inputs, targets)
-    denominator = inputs.sum(-1)[:, None] + targets.sum(-1)[None, :]
+    numerator = 2 * torch.einsum("...qp,...tp->...qt", inputs, targets)
+    denominator = inputs.sum(-1)[..., None] + targets.sum(-1)[..., None, :]
     result = 1 - (numerator + 1) / (denominator + 1)
     if not isinstance(result, Tensor):
         raise TypeError("Expected dice cost to be a tensor.")

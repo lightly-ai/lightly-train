@@ -157,3 +157,11 @@ def test_total_gradient_norm__non_cpu_grad_device() -> None:
     assert norm.device.type == "meta"
     assert norm.shape == torch.Size([])
     assert norm.dtype.is_floating_point
+
+
+def test_load_checkpoint_metadata(tmp_path: Path) -> None:
+    ckpt_path = tmp_path / "model.ckpt"
+    torch.save({"step": 1, "weight": torch.ones(2)}, ckpt_path)
+    ckpt = _torch_helpers.load_checkpoint_metadata(ckpt_path)
+    assert ckpt["step"] == 1
+    assert ckpt["weight"].shape == (2,)

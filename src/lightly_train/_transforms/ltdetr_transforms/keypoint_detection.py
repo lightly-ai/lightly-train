@@ -24,9 +24,8 @@ from lightly_train._transforms.ltdetr_transforms.components import (
     StepActivationTracker,
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
-    REFERENCE_POINTS,
     filter_degenerate_yolo_boxes,
-    get_transform_matrix,
+    filter_normalized_cxcywh_min_size,
     is_step_start_or_stop_configured,
     normalize_bboxes_and_labels,
 )
@@ -110,6 +109,7 @@ class LTDETRKeypointDetectionTransformArgs(TaskTransformArgs):
     resize: ResizeArgs | None
     bbox_params: BboxParams | None
     normalize: NormalizeArgs | Literal["auto"] | None
+    min_bbox_size_px: float = 0.0
 
     # Necessary for BboxParams, which are not serializable by pydantic.
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -195,7 +195,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
             indices=np.arange(len(bboxes), dtype=np.int64),
             keypoints=np.concatenate(
                 [
-                    REFERENCE_POINTS,
+                    _REFERENCE_POINTS,
                     (labels.keypoints * [width, height]).reshape(-1, 2),
                 ]
             ),
@@ -213,15 +213,18 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         )
 
         height, width = image.shape[:2]
-        num_reference_points = len(REFERENCE_POINTS)
+        num_reference_points = len(_REFERENCE_POINTS)
         keypoints = points[num_reference_points:].reshape(labels.keypoints.shape)
         # Areas are approximate if a box is cropped before it is rotated.
-        matrix = get_transform_matrix(points[:num_reference_points])
+        matrix = _get_transform_matrix(points[:num_reference_points])
         labels = (
             labels.move(keypoints / [width, height])
             .correct_area_ratios(bbox_sizes=bbox_sizes, matrix=matrix)
             .select(indices)
         )
+        if self.transform_args.random_iou_crop is not None:
+            # Crops can move keypoints annotated outside of the image far away.
+            labels = labels.unlabel_outside()
         if np.linalg.det(matrix) < 0:  # Mirrored
             assert self.transform_args.flip_idx is not None
             flip_idx = self.transform_args.flip_idx
@@ -294,6 +297,13 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
             # Objects can be copied without any of their keypoints.
             items = [_drop_unlabeled_instances(item) for item in items]
 
+        items = [
+            _drop_small_instances(
+                item, min_size_px=self.transform_args.min_bbox_size_px
+            )
+            for item in items
+        ]
+
         labels: list[KeypointLabels] = [item["keypoint_labels"] for item in items]
         return {
             "image_path": [item["image_path"] for item in batch],
@@ -325,6 +335,25 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
             and _is_active(args, step=self._activation.step)
             and np.random.random() < args.prob
         )
+
+
+# Origin and one point on each axis, in pixels. Transformed together with the keypoints to
+# recover the transform matrix.
+_REFERENCE_LENGTH = 100.0
+_REFERENCE_POINTS: NDArray[np.float64] = np.array(
+    [[0.0, 0.0], [_REFERENCE_LENGTH, 0.0], [0.0, _REFERENCE_LENGTH]]
+)
+
+
+def _get_transform_matrix(
+    reference_points: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Returns the (2, 2) matrix that moved the reference points, without translation."""
+    origin, x_point, y_point = reference_points
+    matrix: NDArray[np.float64] = (
+        np.stack([x_point - origin, y_point - origin], axis=1) / _REFERENCE_LENGTH
+    )
+    return matrix
 
 
 def _clip_bboxes(bboxes: NDArrayBBoxes) -> NDArrayBBoxes:
@@ -361,7 +390,21 @@ def _to_collate_item(item: KeypointDetectionDatasetItem) -> dict[str, Any]:
 
 def _drop_unlabeled_instances(item: dict[str, Any]) -> dict[str, Any]:
     labels: KeypointLabels = item["keypoint_labels"]
-    keep = labels.is_labeled()
+    return _select_instances(item, keep=labels.is_labeled())
+
+
+def _drop_small_instances(item: dict[str, Any], min_size_px: float) -> dict[str, Any]:
+    height, width = item["image"].shape[:2]
+    keep = filter_normalized_cxcywh_min_size(
+        torch.from_numpy(item["bboxes"]),
+        image_size=(height, width),
+        min_size_px=min_size_px,
+    )
+    return _select_instances(item, keep=keep.numpy())
+
+
+def _select_instances(item: dict[str, Any], keep: NDArray[np.bool_]) -> dict[str, Any]:
+    labels: KeypointLabels = item["keypoint_labels"]
     return {
         "image": item["image"],
         "bboxes": item["bboxes"][keep],

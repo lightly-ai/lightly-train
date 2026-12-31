@@ -15,6 +15,8 @@ from torch import Tensor
 from lightly_train._transforms.batch_transform import BatchReplayCompose, BatchTransform
 from lightly_train._transforms.scale_jitter import ScaleJitter
 
+from .. import helpers
+
 
 class TestBatchTransform:
     def test__call__(self) -> None:
@@ -61,3 +63,17 @@ class TestBatchReplayCompose:
             if image_shape != transformed[0]["image"].shape:
                 return
         assert False, f"Transformed images always have shape {image_shape}"
+
+    def test__call__workers(self) -> None:
+        outputs = helpers.transform_in_workers(
+            BatchReplayCompose(
+                transforms=[ScaleJitter(sizes=[(i, i) for i in range(1, 33)])]
+            ),
+            input=[{"image": np.zeros((8, 8, 3), dtype=np.uint8)}] * 2,
+        )
+        sizes = [
+            [[item["image"].shape for item in batch] for batch in worker]
+            for worker in outputs
+        ]
+        helpers.assert_all_different(sizes)
+        assert all(batch[0] == batch[1] for worker in sizes for batch in worker)

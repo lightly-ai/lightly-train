@@ -54,8 +54,17 @@ class CopyBlend:
         num_objects: int,
         expand_ratios: tuple[float, float],
         beta_range: tuple[float, float] = (0.45, 0.55),
+        area_threshold_image_size: tuple[int, int] | None = None,
     ) -> None:
+        """
+        Args:
+            area_threshold: Minimum object area in pixels.
+            area_threshold_image_size:
+                (height, width) that area_threshold refers to. The threshold is scaled
+                for other image sizes. If None, the threshold is never scaled.
+        """
         self.area_threshold = area_threshold
+        self.area_threshold_image_size = area_threshold_image_size
         self.num_objects = num_objects
         self.expand_ratios = expand_ratios
         self.beta_range = beta_range
@@ -128,7 +137,12 @@ class CopyBlend:
                                 np.array([instance_index])
                             ),
                             source_bbox=batch[source_index]["bboxes"][instance_index],
-                            dest_bbox=placement["bbox"],
+                            shift=np.array(
+                                [
+                                    (dst_x1 - src_x1) / image_width,
+                                    (dst_y1 - src_y1) / image_height,
+                                ]
+                            ),
                         )
                     )
                 copied_any_object = True
@@ -176,6 +190,11 @@ class CopyBlend:
         # instance_indices)
         per_image: list[tuple[_Int64Array, ...]] = []
 
+        area_threshold: float = self.area_threshold
+        if self.area_threshold_image_size is not None:
+            height, width = self.area_threshold_image_size
+            area_threshold *= (image_height * image_width) / (height * width)
+
         for image_index, item in enumerate(batch):
             bboxes = item["bboxes"]
             if len(bboxes) == 0:
@@ -194,7 +213,7 @@ class CopyBlend:
             widths_px = x2 - x1
             heights_px = y2 - y1
             areas = widths_px * heights_px
-            keep = (widths_px > 0) & (heights_px > 0) & (areas >= self.area_threshold)
+            keep = (widths_px > 0) & (heights_px > 0) & (areas >= area_threshold)
             if not np.any(keep):
                 continue
 
@@ -316,16 +335,19 @@ class CopyBlend:
 
 
 def _copy_keypoint_labels(
-    labels: KeypointLabels, source_bbox: _Float64Array, dest_bbox: _Float64Array
+    labels: KeypointLabels, source_bbox: _Float64Array, shift: _Float64Array
 ) -> KeypointLabels:
-    """Moves keypoints with their box. Keypoints outside of the box are not copied."""
+    """Moves keypoints by the normalized (x, y) shift of the copied pixels.
+
+    Keypoints outside of the box are not copied.
+    """
     offset = labels.keypoints - source_bbox[:2]
     is_in_bbox = (np.abs(offset) <= source_bbox[2:] / 2.0 + BORDER_TOLERANCE).all(
         axis=-1
     )
     visibility = np.where(is_in_bbox, labels.visibility, 0)
     return KeypointLabels(
-        keypoints=np.where(visibility[..., None] > 0, dest_bbox[:2] + offset, 0.0),
+        keypoints=np.where(visibility[..., None] > 0, labels.keypoints + shift, 0.0),
         visibility=visibility,
         area_ratios=labels.area_ratios,
     )

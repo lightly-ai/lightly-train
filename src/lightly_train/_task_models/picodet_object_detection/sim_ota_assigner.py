@@ -10,7 +10,7 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from lightly_train._task_models.picodet_object_detection.losses import (
+from lightly_train._task_models.box_ops import (
     box_iou,
     generalized_box_iou,
 )
@@ -68,7 +68,7 @@ class TaskAlignedTop1Assigner:
             assigned_ious = torch.zeros((num_preds,), device=device)
             return assigned_gt, assigned_labels, assigned_ious
 
-        ious = box_iou(pred_boxes_xyxy, gt_boxes_xyxy)
+        ious = box_iou(pred_boxes_xyxy, gt_boxes_xyxy, eps=1e-6)
         cls_prob = pred_cls_logits.sigmoid()
         gt_onehot = torch.nn.functional.one_hot(
             gt_labels, num_classes=pred_cls_logits.shape[1]
@@ -222,12 +222,12 @@ class SimOTAAssigner:
         valid_pred_scores = pred_scores[valid_mask]
         valid_decoded_bboxes = decoded_bboxes[valid_mask]
 
-        pairwise_ious = box_iou(valid_decoded_bboxes, gt_bboxes)
+        pairwise_ious = box_iou(valid_decoded_bboxes, gt_bboxes, eps=1e-6)
         matched_pred_ious = decoded_bboxes.new_zeros(
             num_priors, dtype=pairwise_ious.dtype
         )
 
-        pairwise_giou = generalized_box_iou(valid_decoded_bboxes, gt_bboxes)
+        pairwise_giou = generalized_box_iou(valid_decoded_bboxes, gt_bboxes, eps=1e-6)
         pairwise_giou_cost = 1.0 - pairwise_giou
 
         vfl_cost = self._compute_vfl_cost(valid_pred_scores, gt_labels, pairwise_ious)

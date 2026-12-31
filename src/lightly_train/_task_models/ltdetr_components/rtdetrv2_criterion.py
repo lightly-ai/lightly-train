@@ -23,10 +23,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
-from lightly_train._task_models.ltdetr_components.box_ops import (
+from lightly_train._task_models.box_ops import (
     box_cxcywh_to_xyxy,
-    box_iou,
-    generalized_box_iou,
+    box_iou_aligned,
+    generalized_box_iou_aligned,
     sanitize_boxes_cxcywh_normalized,
 )
 from lightly_train._task_models.ltdetr_components.dist_utils import (
@@ -102,10 +102,9 @@ class RTDETRCriterionv2(nn.Module):
             target_boxes = torch.cat(
                 [t["boxes"][i] for t, (_, i) in zip(targets, indices)], dim=0
             )
-            ious, _ = box_iou(
+            ious = box_iou_aligned(
                 box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
-            )
-            ious = torch.diag(ious).detach()
+            ).detach()
         else:
             ious = values
 
@@ -152,10 +151,8 @@ class RTDETRCriterionv2(nn.Module):
         loss_bbox = F.l1_loss(src_boxes, target_boxes, reduction="none")
         losses["loss_bbox"] = loss_bbox.sum() / num_boxes
 
-        loss_giou = 1 - torch.diag(
-            generalized_box_iou(
-                box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
-            )
+        loss_giou = 1 - generalized_box_iou_aligned(
+            box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
         )
         loss_giou = loss_giou if boxes_weight is None else loss_giou * boxes_weight
         losses["loss_giou"] = loss_giou.sum() / num_boxes
@@ -306,16 +303,13 @@ class RTDETRCriterionv2(nn.Module):
         )
 
         if self.boxes_weight_format == "iou":
-            iou, _ = box_iou(
+            iou = box_iou_aligned(
                 box_cxcywh_to_xyxy(src_boxes.detach()), box_cxcywh_to_xyxy(target_boxes)
             )
-            iou = torch.diag(iou)
         elif self.boxes_weight_format == "giou":
-            iou = torch.diag(
-                generalized_box_iou(
-                    box_cxcywh_to_xyxy(src_boxes.detach()),
-                    box_cxcywh_to_xyxy(target_boxes),
-                )
+            iou = generalized_box_iou_aligned(
+                box_cxcywh_to_xyxy(src_boxes.detach()),
+                box_cxcywh_to_xyxy(target_boxes),
             )
         else:
             raise AttributeError()

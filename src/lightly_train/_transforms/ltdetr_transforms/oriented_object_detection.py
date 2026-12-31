@@ -22,9 +22,7 @@ from lightly_train._transforms.ltdetr_transforms.components import (
     StepActivationTracker,
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
-    REFERENCE_POINTS,
     filter_degenerate_yolo_boxes,
-    get_transform_matrix,
     is_step_start_or_stop_configured,
 )
 from lightly_train._transforms.mixup import MixUp
@@ -166,15 +164,13 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
             skip_zoomout_ioucrop=apply_mosaic
         )
         height, width = image.shape[:2]
-        # Albumentations places keypoints at pixel centers, but the edge of a box is
-        # between pixels. Without the offset, flips move boxes by one pixel.
-        corners = labels.keypoints * [width, height] - 0.5
+        corners = labels.keypoints * [width, height]
         transformed = transform(
             image=image,
             bboxes=bboxes,
             class_labels=class_labels,
             indices=np.arange(len(bboxes), dtype=np.int64),
-            keypoints=np.concatenate([REFERENCE_POINTS, corners.reshape(-1, 2)]),
+            keypoints=corners.reshape(-1, 2),
         )
 
         # Some albumentations versions return lists instead of arrays.
@@ -182,10 +178,7 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
         points = np.array(
             [point[:2] for point in transformed["keypoints"]], dtype=np.float64
         )
-        matrix = get_transform_matrix(points[: len(REFERENCE_POINTS)])
-        # The resize scales the offset.
-        points += 0.5 * np.linalg.norm(matrix, axis=1)
-        corners = points[len(REFERENCE_POINTS) :].reshape(-1, 8)[indices]
+        corners = points.reshape(-1, 8)[indices]
         return {
             "image": transformed["image"],
             "bboxes": yolo_helpers.oriented_bbox_from_corners(corners),

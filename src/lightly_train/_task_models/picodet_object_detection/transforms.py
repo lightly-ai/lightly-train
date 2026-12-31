@@ -23,6 +23,9 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionTransform,
     LTDETRObjectDetectionTransformArgs,
 )
+from lightly_train._transforms.ltdetr_transforms.utils import (
+    resolve_image_size_from_resize,
+)
 from lightly_train._transforms.scale_jitter import generate_discrete_sizes
 from lightly_train._transforms.transform import (
     NormalizeArgs,
@@ -134,7 +137,9 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
     random_rotate_90: RandomRotate90Args | None = None
     random_rotate: RandomRotationArgs | None = None
     image_size: tuple[int, int] | Literal["auto"] = "auto"
-    resize: ResizeArgs | None = None
+    resize: ResizeArgs | None = Field(
+        default_factory=lambda: ResizeArgs(height="auto", width="auto")
+    )
     scale_jitter: PicoDetScaleJitterArgs | None = Field(
         default_factory=PicoDetScaleJitterArgs
     )
@@ -156,9 +161,15 @@ class PicoDetObjectDetectionTrainTransformArgs(LTDETRObjectDetectionTransformArg
         super().resolve_auto(model_init_args=model_init_args)
 
         if self.image_size == "auto":
-            self.image_size = _get_image_size(model_init_args=model_init_args)
+            self.image_size = resolve_image_size_from_resize(
+                self.resize,
+                default_image_size=_get_image_size(model_init_args=model_init_args),
+            )
 
         height, width = self.image_size
+        if self.scale_jitter is not None:
+            self.scale_jitter.resolve_auto(height=height, width=width)
+        self._resolve_scale_jitter_max_size(image_size=(height, width))
         for field_name in self.__class__.model_fields:
             field = getattr(self, field_name)
             if hasattr(field, "resolve_auto"):
