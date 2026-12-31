@@ -42,6 +42,7 @@ NDArrayKeypoints = NDArray[np.float64]  # (n_instances, n_keypoints, 2)
 # Per-keypoint visibility: 0 not labeled, 1 labeled but not visible, 2 labeled and
 # visible. Coordinates of visibility 0 keypoints must not be read.
 NDArrayKeypointVisibility = NDArray[np.int64]  # (n_instances, n_keypoints)
+NDArrayAreas = NDArray[np.float64]  # (n_instances,)
 # Array with x0, y0, x1, y1, x2, y2, ... coordinates of the polygon points. Coordinates
 # are in [0, 1].
 NDArrayPolygon = NDArray[np.float64]  # (n_points*2,)
@@ -154,6 +155,7 @@ class KeypointDetectionDatasetItem(TaskDatasetItem):
     keypoint_visibility: (
         NDArrayKeypointVisibility  # Of shape (n_instances, n_keypoints).
     )
+    areas: NDArrayAreas  # Of shape (n_instances,), relative to the image area.
     original_size: tuple[int, int]  # (width, height) of the original image.
 
 
@@ -192,6 +194,20 @@ class InstanceSegmentationDatasetItem(TaskDatasetItem):
         Tensor  # Of shape (n_instances, 4) with (x_center, y_center, w, h) coordinates.
     )
     classes: Tensor  # Of shape (n_instances,) with class labels.
+
+
+class KeypointDetectionBatch(TypedDict):
+    image_path: list[ImageFilename]  # length==batch_size
+    image: Tensor  # Tensor with shape (batch_size, 3, H, W).
+    bboxes: list[Tensor]  # One tensor per image, each of shape (n_instances, 4).
+    classes: list[Tensor]  # One tensor per image, each of shape (n_instances,).
+    # One tensor per image, each of shape (n_instances, n_keypoints, 2).
+    keypoints: list[Tensor]
+    # One tensor per image, each of shape (n_instances, n_keypoints).
+    keypoint_visibility: list[Tensor]
+    # One tensor per image, each of shape (n_instances,). Relative to the image area.
+    areas: list[Tensor]
+    original_size: list[tuple[int, int]]  # One (width, height) per image.
 
 
 class InstanceSegmentationBatch(TypedDict):

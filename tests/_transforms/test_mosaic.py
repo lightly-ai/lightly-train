@@ -46,7 +46,9 @@ class TestMosaicTransform:
         labels = np.array([1], dtype=np.int64)
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, out_masks = transform(image, bboxes, labels)
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
+            image, bboxes, labels
+        )
 
         assert isinstance(out_image, np.ndarray)
         assert out_image.dtype == np.uint8
@@ -72,7 +74,9 @@ class TestMosaicTransform:
         labels = np.zeros((0,), dtype=np.int64)
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, out_masks = transform(image, bboxes, labels)
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
+            image, bboxes, labels
+        )
 
         assert out_image.dtype == np.uint8
         assert out_image.ndim == 3 and out_image.shape[2] == 3
@@ -88,7 +92,7 @@ class TestMosaicTransform:
         labels = np.array([0], dtype=np.int64)
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, _ = transform(image, bboxes, labels)
+        out_image, out_bboxes, out_labels, _, _ = transform(image, bboxes, labels)
 
         assert out_image.dtype == np.float32
         assert out_image.ndim == 3 and out_image.shape[2] == 3
@@ -136,7 +140,7 @@ class TestMosaicTransform:
             translation_range=(0.0, 0.0),
             scaling_range=(1.0, 1.0),
         )
-        out_image, out_bboxes, out_labels, _ = transform(image, bboxes, labels)
+        out_image, out_bboxes, out_labels, _, _ = transform(image, bboxes, labels)
 
         # The first call has an empty cache, so all four mosaic slots are filled
         # with copies of the single input sample (one bbox each).
@@ -159,7 +163,7 @@ class TestMosaicTransform:
         masks[0, 24:40, 24:40] = 1
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, out_masks = transform(
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
             image, bboxes, labels, masks
         )
 
@@ -189,7 +193,7 @@ class TestMosaicTransform:
             translation_range=(0.0, 0.0),
             scaling_range=(1.0, 1.0),
         )
-        out_image, out_bboxes, out_labels, out_masks = transform(
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
             image, bboxes, labels, masks
         )
 
@@ -212,7 +216,7 @@ class TestMosaicTransform:
         masks = np.zeros((0, 64, 64), dtype=np.uint8)
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, out_masks = transform(
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
             image, bboxes, labels, masks
         )
 
@@ -230,7 +234,7 @@ class TestMosaicTransform:
         masks[0, 24:40, 24:40] = 1
 
         transform = _make_transform()
-        out_image, out_bboxes, out_labels, out_masks = transform(
+        out_image, out_bboxes, out_labels, out_masks, _ = transform(
             image, bboxes, labels, masks
         )
 

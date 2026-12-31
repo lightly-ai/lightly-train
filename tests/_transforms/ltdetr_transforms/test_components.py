@@ -230,6 +230,32 @@ def test_resolve_ltdetr_step_schedule_for_augmentation__keeps_non_empty_windows(
     assert transform_args.scale_jitter.step_stop == 100
 
 
+@pytest.mark.parametrize(
+    "step_stops, expected_mosaic, expected_mixup",
+    [
+        ({"mosaic_step_stop": 150}, 150, 200),
+        ({"mixup_step_stop": 250}, 200, 250),
+        ({"mosaic_step_stop": 150, "mixup_step_stop": 250}, 150, 250),
+    ],
+)
+def test_resolve_ltdetr_step_schedule_for_augmentation__step_stop_overrides(
+    step_stops: dict[str, int], expected_mosaic: int, expected_mixup: int
+) -> None:
+    transform_args = _get_ltdetr_train_transform_args()
+    transform_args.resolve_auto(model_init_args={})
+    resolve_ltdetr_step_schedule_for_augmentation(
+        args=transform_args,
+        total_steps=300,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+        **step_stops,
+    )
+    assert transform_args.mosaic is not None
+    assert transform_args.mixup is not None
+    assert transform_args.mosaic.step_stop == expected_mosaic
+    assert transform_args.mixup.step_stop == expected_mixup
+
+
 def test_requires_dataloader_reinitialization() -> None:
     transform_args = LTDETRObjectDetectionTransformArgs(
         channel_drop=None,

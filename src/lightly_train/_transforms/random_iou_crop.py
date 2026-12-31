@@ -256,7 +256,11 @@ class RandomIoUCropV2(RandomIoUCropBase):
     def apply_to_keypoints(
         self, keypoints: NDArray[np.float32], **params: Any
     ) -> NDArray[np.float32]:
-        raise NotImplementedError("Keypoints are not supported by RandomIoUCropV2.")
+        x_min, y_min, _, _ = params["crop_coords"]
+        cropped = keypoints.copy()
+        cropped[:, 0] -= x_min
+        cropped[:, 1] -= y_min
+        return cropped
 
 
 class RandomIoUCropV1(RandomIoUCropBase):
@@ -342,9 +346,11 @@ class RandomIoUCropV1(RandomIoUCropBase):
             return tr_bbox  # type: ignore[no-any-return]
 
     def apply_to_keypoint(
-        self, keypoint: NDArray[np.float32], **params: Any
-    ) -> NDArray[np.float32]:
-        raise NotImplementedError("Keypoints are not supported by RandomIoUCropV1.")
+        self, keypoint: tuple[float, float, float, float], **params: Any
+    ) -> tuple[float, float, float, float]:
+        x_min, y_min, _, _ = params["crop_coords"]
+        x, y, angle, scale = keypoint[:4]
+        return x - x_min, y - y_min, angle, scale
 
 
 def _iou(box_a: Sequence[float], box_b: Sequence[float]) -> float:

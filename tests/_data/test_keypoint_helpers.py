@@ -170,3 +170,11 @@ def test_resolve_bbox__no_area() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "area, expected", [(0.03, 0.03), (0.0, 0.0424), (None, 0.0424)]
+)
+def test_resolve_area(area: Optional[float], expected: float) -> None:
+    resolved = keypoint_helpers.resolve_area(area=area, bbox=[0.5, 0.5, 0.2, 0.4])
+    assert resolved == pytest.approx(expected)

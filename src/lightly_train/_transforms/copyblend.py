@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 import numpy as np
 
+from lightly_train._transforms.keypoint_labels import BORDER_TOLERANCE, KeypointLabels
+
 if TYPE_CHECKING:
     _Int64Array = np.ndarray[Any, np.dtype[np.int64]]
     _Float64Array = np.ndarray[Any, np.dtype[np.float64]]
@@ -28,6 +30,7 @@ class _ObjectPool(TypedDict):
     widths: _Int64Array
     heights: _Int64Array
     labels: _Int64Array
+    instance_indices: _Int64Array
 
 
 class _Placement(TypedDict):
@@ -98,6 +101,7 @@ class CopyBlend:
 
             copied_bboxes: list[_Float64Array] = []
             copied_labels: list[np.int64] = []
+            copied_keypoint_labels: list[KeypointLabels] = []
 
             for object_index in selected_indices:
                 placement = self._sample_placement(
@@ -125,6 +129,22 @@ class CopyBlend:
 
                 copied_bboxes.append(placement["bbox"])
                 copied_labels.append(object_pool["labels"][int(object_index)])
+                if "keypoint_labels" in item:
+                    instance_index = object_pool["instance_indices"][int(object_index)]
+                    copied_keypoint_labels.append(
+                        _copy_keypoint_labels(
+                            labels=batch[source_index]["keypoint_labels"].select(
+                                np.array([instance_index])
+                            ),
+                            source_bbox=batch[source_index]["bboxes"][instance_index],
+                            shift=np.array(
+                                [
+                                    (dst_x1 - src_x1) / image_width,
+                                    (dst_y1 - src_y1) / image_height,
+                                ]
+                            ),
+                        )
+                    )
                 copied_any_object = True
 
             if copied_bboxes:
@@ -143,13 +163,16 @@ class CopyBlend:
                 blended_bboxes = item["bboxes"]
                 blended_class_labels = item["class_labels"]
 
-            updated_batch.append(
-                {
-                    "image": blended_images[image_index],
-                    "bboxes": blended_bboxes,
-                    "class_labels": blended_class_labels,
-                }
-            )
+            updated_item = {
+                "image": blended_images[image_index],
+                "bboxes": blended_bboxes,
+                "class_labels": blended_class_labels,
+            }
+            if "keypoint_labels" in item:
+                updated_item["keypoint_labels"] = KeypointLabels.concatenate(
+                    [item["keypoint_labels"], *copied_keypoint_labels]
+                )
+            updated_batch.append(updated_item)
 
         if not copied_any_object:
             return batch
@@ -163,7 +186,8 @@ class CopyBlend:
         image_width: int,
         image_height: int,
     ) -> _ObjectPool:
-        # Each tuple: (source_indices, x1, y1, x2, y2, widths, heights, labels)
+        # Each tuple: (source_indices, x1, y1, x2, y2, widths, heights, labels,
+        # instance_indices)
         per_image: list[tuple[_Int64Array, ...]] = []
 
         area_threshold: float = self.area_threshold
@@ -204,6 +228,7 @@ class CopyBlend:
                     widths_px[keep],
                     heights_px[keep],
                     item["class_labels"][keep],
+                    np.flatnonzero(keep),
                 )
             )
 
@@ -218,9 +243,10 @@ class CopyBlend:
                 "widths": empty_int,
                 "heights": empty_int,
                 "labels": empty_int,
+                "instance_indices": empty_int,
             }
 
-        si, sx1, sy1, sx2, sy2, w, h, lbl = (
+        si, sx1, sy1, sx2, sy2, w, h, lbl, idx = (
             np.concatenate(col) for col in zip(*per_image)
         )
         return {
@@ -232,6 +258,7 @@ class CopyBlend:
             "widths": w,
             "heights": h,
             "labels": lbl,
+            "instance_indices": idx,
         }
 
     def _sample_placement(
@@ -305,3 +332,22 @@ class CopyBlend:
             "dest_y2": dest_y2 + bottom_expand,
             "bbox": bbox,
         }
+
+
+def _copy_keypoint_labels(
+    labels: KeypointLabels, source_bbox: _Float64Array, shift: _Float64Array
+) -> KeypointLabels:
+    """Moves keypoints by the normalized (x, y) shift of the copied pixels.
+
+    Keypoints outside of the box are not copied.
+    """
+    offset = labels.keypoints - source_bbox[:2]
+    is_in_bbox = (np.abs(offset) <= source_bbox[2:] / 2.0 + BORDER_TOLERANCE).all(
+        axis=-1
+    )
+    visibility = np.where(is_in_bbox, labels.visibility, 0)
+    return KeypointLabels(
+        keypoints=np.where(visibility[..., None] > 0, labels.keypoints + shift, 0.0),
+        visibility=visibility,
+        area_ratios=labels.area_ratios,
+    )
