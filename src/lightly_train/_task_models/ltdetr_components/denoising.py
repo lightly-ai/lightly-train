@@ -140,25 +140,11 @@ def get_contrastive_denoising_queries(
     # match query cannot see the reconstruction
     attn_mask[num_denoising:, :num_denoising] = True
 
-    # reconstruct cannot see each other
-    for i in range(num_group):
-        if i == 0:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1),
-                max_gt_num * 2 * (i + 1) : num_denoising,
-            ] = True
-        if i == num_group - 1:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1), : max_gt_num * i * 2
-            ] = True
-        else:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1),
-                max_gt_num * 2 * (i + 1) : num_denoising,
-            ] = True
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1), : max_gt_num * 2 * i
-            ] = True
+    # Denoising queries of different groups cannot see each other. Every group has a
+    # positive and a negative query for each of the max_gt_num boxes.
+    group_size = max(2 * max_gt_num, 1)
+    group_idx = torch.arange(num_denoising, device=device) // group_size
+    attn_mask[:num_denoising, :num_denoising] = group_idx[:, None] != group_idx
 
     dn_meta = {
         "dn_positive_idx": dn_positive_idx,
