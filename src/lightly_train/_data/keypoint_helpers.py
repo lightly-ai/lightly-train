@@ -16,6 +16,12 @@ from typing import Any
 # without areas.
 _AREA_TO_BBOX_AREA_RATIO = 0.53
 
+# Tolerances of the 17 COCO person keypoints.
+_COCO_OKS_SIGMAS = [
+    *[0.026, 0.025, 0.025, 0.035, 0.035, 0.079, 0.079, 0.072, 0.072],
+    *[0.062, 0.062, 0.107, 0.107, 0.087, 0.087, 0.089, 0.089],
+]
+
 
 class Visibility(IntEnum):
     """Keypoint visibility flag, shared by COCO and YOLO pose."""
@@ -127,6 +133,21 @@ def validate_kpt_oks_sigmas(
             f"Expected 'kpt_oks_sigmas' to be {num_keypoints} positive values, got "
             f"{kpt_oks_sigmas}."
         )
+
+
+def resolve_oks_sigmas(
+    kpt_oks_sigmas: list[float] | None, num_keypoints: int
+) -> list[float]:
+    """Returns the OKS sigmas, or defaults if they are not configured.
+
+    Follows the YOLO pose defaults: the COCO sigmas for 17 keypoints, else
+    ``1 / num_keypoints`` for every keypoint.
+    """
+    if kpt_oks_sigmas is not None:
+        return kpt_oks_sigmas
+    if num_keypoints == len(_COCO_OKS_SIGMAS):
+        return list(_COCO_OKS_SIGMAS)
+    return [1.0 / num_keypoints] * num_keypoints
 
 
 def get_coco_num_keypoints(
