@@ -29,6 +29,7 @@ class RandomPhotometricDistort(ImageOnlyTransform):  # type: ignore[misc]
         saturation: tuple[float, float],
         hue: tuple[float, float],
         p: float = 0.5,
+        channel_shuffle: bool = True,
     ):
         """
         Apply random photometric distortions to an image.
@@ -49,8 +50,11 @@ class RandomPhotometricDistort(ImageOnlyTransform):  # type: ignore[misc]
             hue:
                 Tuple (min, max) from which to uniformly sample hue adjustment factor
                 in degrees. Should respect -0.5 <= min <= max <= 0.5.
-            prob:
-                Probability of applying the transform. Should be in [0, 1].
+            p:
+                Probability of applying the color jitter, and separately of shuffling
+                the channels. Should be in (0, 1].
+            channel_shuffle:
+                Whether to shuffle the channels.
         """
         # The pipeline should always be applied and the probability of application
         # should be handled in the subtransforms.
@@ -59,7 +63,7 @@ class RandomPhotometricDistort(ImageOnlyTransform):  # type: ignore[misc]
         self.contrast = contrast
         self.saturation = saturation
         self.hue = hue
-        self.p = p
+        self.channel_shuffle = channel_shuffle
 
         if any(b < 0 for b in brightness):
             raise ValueError(
@@ -80,20 +84,20 @@ class RandomPhotometricDistort(ImageOnlyTransform):  # type: ignore[misc]
         if not 0 < p <= 1:
             raise ValueError(f"Probability must be in (0, 1], got {p}.")
 
-        self.transform = RandomOrder(
-            [
-                ColorJitter(
-                    brightness=self.brightness,
-                    contrast=self.contrast,
-                    saturation=self.saturation,
-                    hue=self.hue,
-                    p=p,
-                ),
-                # TODO: Lionel (09/25): This might be stronger augmentation than in
-                # torchvision. Verify influence on performance.
-                ChannelShuffle(p=p),
-            ]
-        )
+        transforms = [
+            ColorJitter(
+                brightness=self.brightness,
+                contrast=self.contrast,
+                saturation=self.saturation,
+                hue=self.hue,
+                p=p,
+            )
+        ]
+        if channel_shuffle:
+            # TODO: Lionel (09/25): This might be stronger augmentation than in
+            # torchvision. Verify influence on performance.
+            transforms.append(ChannelShuffle(p=p))
+        self.transform = RandomOrder(transforms)
 
     def set_random_state(
         self, random_generator: np.random.Generator, py_random: random.Random

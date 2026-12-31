@@ -242,6 +242,7 @@ def build_ltdetr_sample_transform_parts(
             saturation=transform_args.photometric_distort.saturation,
             hue=transform_args.photometric_distort.hue,
             p=transform_args.photometric_distort.prob,
+            channel_shuffle=transform_args.photometric_distort.channel_shuffle,
         )
     if transform_args.random_zoom_out is not None:
         parts["random_zoom_out"] = RandomZoomOut(
