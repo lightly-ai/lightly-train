@@ -798,7 +798,8 @@ lightly_train.train_object_detection(
 Dictionary to configure mosaic augmentation, which combines four images into one. Only
 supported by LTDETR models. `output_size` is the size of the shorter side of each image
 before combining. By default, it is half of the longer side of
-[`image_size`](#image_size).
+[`image_size`](#image_size), or of the largest scale jitter size if images are randomly
+resized during training. The scale jitter size is not used if `resize` is set.
 
 ```python
 import lightly_train

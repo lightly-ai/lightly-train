@@ -51,8 +51,17 @@ class CopyBlend:
         num_objects: int,
         expand_ratios: tuple[float, float],
         beta_range: tuple[float, float] = (0.45, 0.55),
+        area_threshold_image_size: tuple[int, int] | None = None,
     ) -> None:
+        """
+        Args:
+            area_threshold: Minimum object area in pixels.
+            area_threshold_image_size:
+                (height, width) that area_threshold refers to. The threshold is scaled
+                for other image sizes. If None, the threshold is never scaled.
+        """
         self.area_threshold = area_threshold
+        self.area_threshold_image_size = area_threshold_image_size
         self.num_objects = num_objects
         self.expand_ratios = expand_ratios
         self.beta_range = beta_range
@@ -157,6 +166,11 @@ class CopyBlend:
         # Each tuple: (source_indices, x1, y1, x2, y2, widths, heights, labels)
         per_image: list[tuple[_Int64Array, ...]] = []
 
+        area_threshold: float = self.area_threshold
+        if self.area_threshold_image_size is not None:
+            height, width = self.area_threshold_image_size
+            area_threshold *= (image_height * image_width) / (height * width)
+
         for image_index, item in enumerate(batch):
             bboxes = item["bboxes"]
             if len(bboxes) == 0:
@@ -175,7 +189,7 @@ class CopyBlend:
             widths_px = x2 - x1
             heights_px = y2 - y1
             areas = widths_px * heights_px
-            keep = (widths_px > 0) & (heights_px > 0) & (areas >= self.area_threshold)
+            keep = (widths_px > 0) & (heights_px > 0) & (areas >= area_threshold)
             if not np.any(keep):
                 continue
 
