@@ -26,6 +26,7 @@ from pytorch_lightning.trainer.connectors.accelerator_connector import (  # type
 from torch.nn import Module
 from torch.utils.data import DataLoader, Dataset
 
+from lightly_train import _torch_helpers
 from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._callbacks.callback_args import CallbackArgs
 from lightly_train._checkpoint import Checkpoint
@@ -477,6 +478,19 @@ def get_last_checkpoint_path(out: Path, callback_args: CallbackArgs) -> Path:
         key=lambda path: path.stat().st_mtime,
         default=checkpoint_dir / "last.ckpt",
     )
+
+
+def get_trained_steps(ckpt_path: Path) -> int:
+    """Return the number of trained steps, or 0 if the checkpoint cannot be read."""
+    # Some strategies, e.g. DeepSpeed, save checkpoints as directories.
+    if not ckpt_path.is_file():
+        logger.warning(
+            f"Could not read the number of trained steps because '{ckpt_path}' is not "
+            "a file. If the training resumes from another checkpoint, it can repeat "
+            "the data order and augmentations from the start of the original run."
+        )
+        return 0
+    return int(_torch_helpers.load_checkpoint_metadata(ckpt_path)["global_step"])
 
 
 def load_checkpoint(

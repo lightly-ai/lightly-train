@@ -746,3 +746,21 @@ def test_get_last_checkpoint_path__dirpath(tmp_path: Path) -> None:
         ),
     )
     assert path == tmp_path / "last-v1.ckpt"
+
+
+def test_get_trained_steps(tmp_path: Path) -> None:
+    ckpt_path = tmp_path / "last.ckpt"
+    torch.save({"global_step": 10}, ckpt_path)
+    assert train_helpers.get_trained_steps(ckpt_path=ckpt_path) == 10
+
+
+@pytest.mark.parametrize("is_dir", [True, False])
+def test_get_trained_steps__no_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, is_dir: bool
+) -> None:
+    ckpt_path = tmp_path / "last.ckpt"
+    if is_dir:
+        ckpt_path.mkdir()
+    with caplog.at_level(logging.WARNING):
+        assert train_helpers.get_trained_steps(ckpt_path=ckpt_path) == 0
+    assert "Could not read the number of trained steps" in caplog.text
