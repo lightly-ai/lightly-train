@@ -89,6 +89,17 @@ class TestDINOv2ViTModelWrapper:
 
         assert torch.equal(inputs[0], image)
 
+    def test_forward_features__mask_token_has_grad(self) -> None:
+        # DDP fails if a trainable parameter gets no gradient.
+        model = vit_small()
+        feature_extractor = DINOv2ViTModelWrapper(model=model)
+
+        features = feature_extractor.forward_features(torch.rand(1, 3, 224, 224))
+        features["features"].sum().backward()  # type: ignore[no-untyped-call]
+
+        assert model.mask_token.grad is not None
+        assert torch.all(model.mask_token.grad == 0)
+
     def test_forward_pool(self) -> None:
         model = vit_small()
         feature_extractor = DINOv2ViTModelWrapper(model=model)
