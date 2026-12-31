@@ -81,6 +81,48 @@ class TestDFINECriterion:
             _box_grad(losses, outputs), _box_grad(expected, outputs)
         )
 
+    @pytest.mark.parametrize(
+        "num_targets",
+        [[0], [1], [40], [0, 1, 7, 40]],
+        ids=["empty", "one", "many", "uneven"],
+    )
+    @pytest.mark.parametrize("num_layers", [1, 2, 6])
+    def test__get_go_indices__matches_reference(
+        self, num_targets: list[int], num_layers: int
+    ) -> None:
+        torch.manual_seed(0)
+        criterion = DFINECriterion(matcher=None, weight_dict={}, losses=[])  # type: ignore[no-untyped-call]
+        # With 50 queries and up to 40 targets, layers agree on some pairs, and they
+        # match some queries to different targets.
+        layers = [
+            [(torch.randperm(50)[:n].sort()[0], torch.randperm(n)) for n in num_targets]
+            for _ in range(num_layers)
+        ]
+        layers[-1] = layers[0]
+
+        indices = criterion._get_go_indices(layers[0], layers[1:])  # type: ignore[no-untyped-call]
+
+        assert len(indices) == len(num_targets)
+        for i, (src, tgt) in enumerate(indices):
+            expected = _merge_matches_reference([layer[i] for layer in layers])
+            assert src.dtype == tgt.dtype == torch.int64
+            assert list(zip(src.tolist(), tgt.tolist())) == expected
+
+
+def _merge_matches_reference(
+    matches: list[tuple[Tensor, Tensor]],
+) -> list[tuple[int, int]]:
+    """Merges the matches of one image: one target per query, most frequent pair first."""
+    pairs = torch.cat([torch.stack(match, dim=1) for match in matches])
+    unique, counts = torch.unique(pairs, return_counts=True, dim=0)
+    merged: dict[int, int] = {}
+    # The order of pairs with equal counts depends on torch.argsort.
+    for i in torch.argsort(counts, descending=True):
+        src, tgt = unique[i].tolist()
+        if src not in merged:
+            merged[src] = tgt
+    return list(merged.items())
+
 
 def _box_grad(losses: dict[str, Tensor], outputs: dict[str, Tensor]) -> Tensor:
     return torch.autograd.grad(sum(losses.values()), outputs["pred_boxes"])[0]  # type: ignore[arg-type]
