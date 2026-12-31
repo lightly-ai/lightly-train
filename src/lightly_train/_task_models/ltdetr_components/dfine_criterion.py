@@ -23,15 +23,17 @@ Copyright (c) 2023 lyuwenyu. All Rights Reserved.
 #  - Added explicit ``world_size`` forwarding for LightlyTrain's Fabric training loop.
 #  - Supports validation-time loss computation when auxiliary outputs are absent.
 #  - Added FP32 guards around bbox refinement for stability in mixed precision
+#  - Compute the losses of all decoder layers at once instead of layer by layer
 from __future__ import annotations
 
-import copy
+from dataclasses import dataclass
 
 import torch
 import torch.distributed
 import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
+from torch import Tensor
 
 from lightly_train._task_models.box_ops import (
     box_cxcywh_to_xyxy,
@@ -80,64 +82,28 @@ class DFINECriterion(nn.Module):
         self.share_matched_indices = share_matched_indices
         self.alpha = alpha
         self.gamma = gamma
-        self.fgl_targets, self.fgl_targets_dn = None, None
-        self.own_targets, self.own_targets_dn = None, None
         self.reg_max = reg_max
-        self.num_pos, self.num_neg = None, None
 
-    def loss_labels_focal(self, outputs, targets, indices, num_boxes):
-        assert "pred_logits" in outputs
-        src_logits = outputs["pred_logits"]
-        idx = self._get_src_permutation_idx(indices)
-        target_classes_o = torch.cat(
-            [t["labels"][J] for t, (_, J) in zip(targets, indices)]
-        )
-        target_classes = torch.full(
-            src_logits.shape[:2],
-            self.num_classes,
-            dtype=torch.int64,
-            device=src_logits.device,
-        )
-        target_classes[idx] = target_classes_o
-        target = F.one_hot(target_classes, num_classes=self.num_classes + 1)[..., :-1]
+    def loss_labels_focal(self, layers, matches, num_boxes):
+        src_logits = _stack(layers, "pred_logits")
+        target = torch.zeros_like(src_logits)
+        target[matches.batch_idx, matches.src_idx, matches.labels] = 1
         loss = torchvision.ops.sigmoid_focal_loss(
             src_logits, target, self.alpha, self.gamma, reduction="none"
         )
-        loss = loss.mean(1).sum() * src_logits.shape[1] / num_boxes
+        return {"loss_focal": _sum_per_layer(loss, len(layers)) / num_boxes}
 
-        return {"loss_focal": loss}
+    def loss_labels_vfl(self, layers, matches, num_boxes):
+        ious = self._get_boxes_weight(layers, matches)
+        if ious is None:
+            ious = _matched_iou(layers, matches)
 
-    def loss_labels_vfl(self, outputs, targets, indices, num_boxes, values=None):
-        assert "pred_boxes" in outputs
-        idx = self._get_src_permutation_idx(indices)
-        if values is None:
-            src_boxes = outputs["pred_boxes"][idx]
-            src_boxes = sanitize_boxes_cxcywh_normalized(src_boxes)
-            target_boxes = torch.cat(
-                [t["boxes"][i] for t, (_, i) in zip(targets, indices)], dim=0
-            )
-            ious = box_iou_aligned(
-                box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
-            ).detach()
-        else:
-            ious = values
-
-        src_logits = outputs["pred_logits"]
-        target_classes_o = torch.cat(
-            [t["labels"][J] for t, (_, J) in zip(targets, indices)]
-        )
-        target_classes = torch.full(
-            src_logits.shape[:2],
-            self.num_classes,
-            dtype=torch.int64,
-            device=src_logits.device,
-        )
-        target_classes[idx] = target_classes_o
-        target = F.one_hot(target_classes, num_classes=self.num_classes + 1)[..., :-1]
-
-        target_score_o = torch.zeros_like(target_classes, dtype=src_logits.dtype)
-        target_score_o[idx] = ious.to(target_score_o.dtype)
-        target_score = target_score_o.unsqueeze(-1) * target
+        src_logits = _stack(layers, "pred_logits")
+        idx = (matches.batch_idx, matches.src_idx, matches.labels)
+        target = torch.zeros_like(src_logits)
+        target[idx] = 1
+        target_score = torch.zeros_like(src_logits)
+        target_score[idx] = ious.to(target_score.dtype)
 
         pred_score = F.sigmoid(src_logits).detach()
         weight = self.alpha * pred_score.pow(self.gamma) * (1 - target) + target_score
@@ -145,139 +111,90 @@ class DFINECriterion(nn.Module):
         loss = F.binary_cross_entropy_with_logits(
             src_logits, target_score, weight=weight, reduction="none"
         )
-        loss = loss.mean(1).sum() * src_logits.shape[1] / num_boxes
-        return {"loss_vfl": loss}
+        return {"loss_vfl": _sum_per_layer(loss, len(layers)) / num_boxes}
 
-    def loss_boxes(self, outputs, targets, indices, num_boxes, boxes_weight=None):
-        """Compute the losses related to the bounding boxes, the L1 regression loss and the GIoU loss
-        targets dicts must contain the key "boxes" containing a tensor of dim [nb_target_boxes, 4]
+    def loss_boxes(self, layers, matches, num_boxes):
+        """Compute the losses related to the bounding boxes, the L1 regression loss and the GIoU loss.
         The target boxes are expected in format (center_x, center_y, w, h), normalized by the image size.
         """
-        assert "pred_boxes" in outputs
-        idx = self._get_src_permutation_idx(indices)
-        src_boxes = outputs["pred_boxes"][idx]
-        src_boxes = sanitize_boxes_cxcywh_normalized(src_boxes)
-        target_boxes = torch.cat(
-            [t["boxes"][i] for t, (_, i) in zip(targets, indices)], dim=0
-        )
-        losses = {}
-        loss_bbox = F.l1_loss(src_boxes, target_boxes, reduction="none")
-        losses["loss_bbox"] = loss_bbox.sum() / num_boxes
-
+        src_boxes = _matched_boxes(layers, matches)
+        loss_bbox = F.l1_loss(src_boxes, matches.boxes, reduction="none")
         loss_giou = 1 - generalized_box_iou_aligned(
-            box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
+            box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(matches.boxes)
         )
-        loss_giou = loss_giou if boxes_weight is None else loss_giou * boxes_weight
-        losses["loss_giou"] = loss_giou.sum() / num_boxes
+        boxes_weight = self._get_boxes_weight(layers, matches)
+        if boxes_weight is not None:
+            loss_giou = loss_giou * boxes_weight
+        return {
+            "loss_bbox": _sum_per_layer(loss_bbox, len(layers)) / num_boxes,
+            "loss_giou": _sum_per_layer(loss_giou, len(layers)) / num_boxes,
+        }
 
-        return losses
-
-    def loss_local(self, outputs, targets, indices, num_boxes, T=5):
-        """Compute Fine-Grained Localization (FGL) Loss
-        and Decoupled Distillation Focal (DDF) Loss."""
-
-        losses = {}
-        if "pred_corners" in outputs:
-            idx = self._get_src_permutation_idx(indices)
-            target_boxes = torch.cat(
-                [t["boxes"][i] for t, (_, i) in zip(targets, indices)], dim=0
+    def loss_fgl(self, layers, matches, num_boxes, up, reg_scale):
+        """Compute Fine-Grained Localization (FGL) Loss."""
+        idx = (matches.batch_idx, matches.src_idx)
+        pred_corners = _stack(layers, "pred_corners")[idx]
+        with torch.no_grad():
+            target_corners, weight_right, weight_left = bbox2distance(
+                _stack(layers, "ref_points")[idx],
+                box_cxcywh_to_xyxy(matches.boxes),
+                self.reg_max,
+                reg_scale,
+                up,
             )
+        loss = self.unimodal_distribution_focal_loss(
+            pred_corners.reshape(-1, self.reg_max + 1),
+            target_corners,
+            weight_right,
+            weight_left,
+            _matched_iou(layers, matches).repeat_interleave(4),
+            reduction="none",
+        )
+        return {"loss_fgl": _sum_per_layer(loss, len(layers)) / num_boxes}
 
-            pred_corners = outputs["pred_corners"][idx].reshape(-1, (self.reg_max + 1))
-            ref_points = outputs["ref_points"][idx].detach()
-            with torch.no_grad():
-                if self.fgl_targets_dn is None and "is_dn" in outputs:
-                    self.fgl_targets_dn = bbox2distance(
-                        ref_points,
-                        box_cxcywh_to_xyxy(target_boxes),
-                        self.reg_max,
-                        outputs["reg_scale"],
-                        outputs["up"],
-                    )
-                if self.fgl_targets is None and "is_dn" not in outputs:
-                    self.fgl_targets = bbox2distance(
-                        ref_points,
-                        box_cxcywh_to_xyxy(target_boxes),
-                        self.reg_max,
-                        outputs["reg_scale"],
-                        outputs["up"],
-                    )
+    def loss_ddf(self, layers, matches, pos_neg_weights, T=5):
+        """Compute Decoupled Distillation Focal (DDF) Loss.
 
-            target_corners, weight_right, weight_left = (
-                self.fgl_targets_dn if "is_dn" in outputs else self.fgl_targets
-            )
+        Args:
+            pos_neg_weights: Weights of the matched and the unmatched predictions.
+        """
+        num_layers = len(layers)
+        # Shape (num_layers, B, num_queries, 4, reg_max + 1)
+        pred_corners = torch.stack([o["pred_corners"] for o in layers])
+        pred_corners = pred_corners.unflatten(-1, (4, self.reg_max + 1))
+        # All layers have the same teacher. Shape (B, num_queries, 4, reg_max + 1)
+        teacher_corners = layers[0]["teacher_corners"].detach()
+        teacher_corners = teacher_corners.unflatten(-1, (4, self.reg_max + 1))
 
-            ious = box_iou_aligned(
-                box_cxcywh_to_xyxy(
-                    sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"][idx])
-                ),
-                box_cxcywh_to_xyxy(target_boxes),
-            )
-            weight_targets = ious.unsqueeze(-1).repeat(1, 1, 4).reshape(-1).detach()
+        # Shape (num_layers * B, num_queries)
+        idx = (matches.batch_idx, matches.src_idx)
+        weight = layers[0]["teacher_logits"].detach().sigmoid().max(dim=-1)[0]
+        weight = weight.repeat(num_layers, 1)
+        weight[idx] = _matched_iou(layers, matches).to(weight.dtype)
+        mask = torch.zeros_like(weight, dtype=torch.bool)
+        mask[idx] = True
 
-            losses["loss_fgl"] = self.unimodal_distribution_focal_loss(
-                pred_corners,
-                target_corners,
-                weight_right,
-                weight_left,
-                weight_targets,
-                avg_factor=num_boxes,
-            )
+        loss = F.kl_div(
+            F.log_softmax(pred_corners / T, dim=-1),
+            F.softmax(teacher_corners / T, dim=-1).expand_as(pred_corners),
+            reduction="none",
+        )
+        # The four edges of a box have the same weight.
+        loss = weight * (T**2) * loss.sum((-1, -2)).flatten(0, 1)
 
-            if "teacher_corners" in outputs:
-                pred_corners = outputs["pred_corners"].reshape(-1, (self.reg_max + 1))
-                target_corners = outputs["teacher_corners"].reshape(
-                    -1, (self.reg_max + 1)
-                )
-                if torch.equal(pred_corners, target_corners):
-                    losses["loss_ddf"] = pred_corners.sum() * 0
-                else:
-                    weight_targets_local = (
-                        outputs["teacher_logits"].sigmoid().max(dim=-1)[0]
-                    )
+        # Mean over the edges of the matched and of the unmatched predictions.
+        num_matched = 4 * len(matches.src_idx) // num_layers
+        num_unmatched = 4 * mask.numel() // num_layers - num_matched
+        loss_pos = _sum_per_layer(loss * mask, num_layers) / max(num_matched, 1)
+        loss_neg = _sum_per_layer(loss * ~mask, num_layers) / max(num_unmatched, 1)
+        weight_pos, weight_neg = pos_neg_weights
+        loss = (loss_pos * weight_pos + loss_neg * weight_neg) / (
+            weight_pos + weight_neg
+        )
 
-                    mask = torch.zeros_like(weight_targets_local, dtype=torch.bool)
-                    mask[idx] = True
-                    mask = mask.unsqueeze(-1).repeat(1, 1, 4).reshape(-1)
-
-                    weight_targets_local[idx] = ious.reshape_as(
-                        weight_targets_local[idx]
-                    ).to(weight_targets_local.dtype)
-                    weight_targets_local = (
-                        weight_targets_local.unsqueeze(-1)
-                        .repeat(1, 1, 4)
-                        .reshape(-1)
-                        .detach()
-                    )
-
-                    loss_match_local = (
-                        weight_targets_local
-                        * (T**2)
-                        * (
-                            nn.KLDivLoss(reduction="none")(
-                                F.log_softmax(pred_corners / T, dim=1),
-                                F.softmax(target_corners.detach() / T, dim=1),
-                            )
-                        ).sum(-1)
-                    )
-                    if "is_dn" not in outputs:
-                        batch_scale = 8 / outputs["pred_boxes"].shape[0]
-                        self.num_pos, self.num_neg = (
-                            (mask.sum() * batch_scale) ** 0.5,
-                            ((~mask).sum() * batch_scale) ** 0.5,
-                        )
-                    loss_match_local1 = (
-                        loss_match_local[mask].mean() if mask.any() else 0
-                    )
-                    loss_match_local2 = (
-                        loss_match_local[~mask].mean() if (~mask).any() else 0
-                    )
-                    losses["loss_ddf"] = (
-                        loss_match_local1 * self.num_pos
-                        + loss_match_local2 * self.num_neg
-                    ) / (self.num_pos + self.num_neg)
-
-        return losses
+        # The last denoising layer is its own teacher and has no loss.
+        is_teacher = (pred_corners == teacher_corners).flatten(1).all(dim=1)
+        return {"loss_ddf": torch.where(is_teacher, 0.0, loss)}
 
     def _get_src_permutation_idx(self, indices):
         # permute predictions following indices
@@ -320,20 +237,14 @@ class DFINECriterion(nn.Module):
             results.append((final_rows.long(), final_cols.long()))
         return results
 
-    def _clear_cache(self):
-        self.fgl_targets, self.fgl_targets_dn = None, None
-        self.own_targets, self.own_targets_dn = None, None
-        self.num_pos, self.num_neg = None, None
+    def get_layer_loss(self, loss, outputs, targets, indices, num_boxes):
+        """Computes a loss that cannot be computed for all layers at once.
 
-    def get_loss(self, loss, outputs, targets, indices, num_boxes, **kwargs):
-        loss_map = {
-            "boxes": self.loss_boxes,
-            "focal": self.loss_labels_focal,
-            "vfl": self.loss_labels_vfl,
-            "local": self.loss_local,
-        }
-        assert loss in loss_map, f"do you really want to compute {loss} loss?"
-        return loss_map[loss](outputs, targets, indices, num_boxes, **kwargs)
+        Args:
+            outputs: Outputs of a single layer.
+            indices: Matches of the layer, one (prediction, target) tuple per image.
+        """
+        raise ValueError(f"Unknown loss '{loss}'.")
 
     def forward(self, outputs, targets, world_size, **kwargs):
         """This performs the loss computation.
@@ -342,230 +253,191 @@ class DFINECriterion(nn.Module):
              targets: list of dicts, such that len(targets) == batch_size.
                       The expected keys in each dict depends on the losses applied, see each loss' doc
         """
-        outputs_without_aux = {k: v for k, v in outputs.items() if "aux" not in k}
+        device = outputs["pred_logits"].device
+        batch_size = len(targets)
 
-        # Retrieve the matching between the outputs of the last layer and the targets
-        indices = self.matcher(outputs_without_aux, targets)["indices"]
-        self._clear_cache()
-
-        # Compute the average number of target boxes accross all nodes, for normalization purposes
-        num_boxes = sum(len(t["labels"]) for t in targets)
-        num_boxes = torch.as_tensor(
-            [num_boxes], dtype=torch.float, device=next(iter(outputs.values())).device
-        )
-        if is_dist_available_and_initialized():
-            torch.distributed.all_reduce(num_boxes)
-        num_boxes = torch.clamp(num_boxes / world_size, min=1).item()
-
-        # Get the matching union set across all decoder layers.
-        if "aux_outputs" in outputs:
-            indices_aux_list, cached_indices, cached_indices_enc = [], [], []
-            for aux_outputs in outputs["aux_outputs"] + [outputs["pre_outputs"]]:
-                indices_aux = self.matcher(aux_outputs, targets)["indices"]
-                cached_indices.append(indices_aux)
-                indices_aux_list.append(indices_aux)
-            for aux_outputs in outputs["enc_aux_outputs"]:
-                indices_enc = self.matcher(aux_outputs, targets)["indices"]
-                cached_indices_enc.append(indices_enc)
-                indices_aux_list.append(indices_enc)
-            indices_go = self._get_go_indices(indices, indices_aux_list)
-
-            num_boxes_go = sum(len(x[0]) for x in indices_go)
-            num_boxes_go = torch.as_tensor(
-                [num_boxes_go],
-                dtype=torch.float,
-                device=next(iter(outputs.values())).device,
-            )
-            if is_dist_available_and_initialized():
-                torch.distributed.all_reduce(num_boxes_go)
-            num_boxes_go = torch.clamp(num_boxes_go / world_size, min=1).item()
-        else:
-            indices_go = indices
-            num_boxes_go = num_boxes
-
-        # Compute all the requested losses
-        losses = {}
-        for loss in self.losses:
-            indices_in = indices_go if loss in ["boxes", "local"] else indices
-            num_boxes_in = num_boxes_go if loss in ["boxes", "local"] else num_boxes
-            meta = self.get_loss_meta_info(loss, outputs, targets, indices_in)
-            l_dict = self.get_loss(
-                loss, outputs, targets, indices_in, num_boxes_in, **meta
-            )
-            l_dict = {
-                k: l_dict[k] * self.weight_dict[k]
-                for k in l_dict
-                if k in self.weight_dict
-            }
-            losses.update(l_dict)
-
-        # In case of auxiliary losses, we repeat this process with the output of each intermediate layer.
+        # The outputs of all layers that predict the same queries, by loss name suffix.
+        layers = {"": {k: v for k, v in outputs.items() if "aux" not in k}}
+        enc_layers = {}
         if "aux_outputs" in outputs:
             for i, aux_outputs in enumerate(outputs["aux_outputs"]):
-                aux_outputs["up"], aux_outputs["reg_scale"] = (
-                    outputs["up"],
-                    outputs["reg_scale"],
-                )
-                for loss in self.losses:
-                    indices_in = (
-                        indices_go if loss in ["boxes", "local"] else cached_indices[i]
-                    )
-                    num_boxes_in = (
-                        num_boxes_go if loss in ["boxes", "local"] else num_boxes
-                    )
-                    meta = self.get_loss_meta_info(
-                        loss, aux_outputs, targets, indices_in
-                    )
-                    l_dict = self.get_loss(
-                        loss, aux_outputs, targets, indices_in, num_boxes_in, **meta
-                    )
+                layers[f"_aux_{i}"] = aux_outputs
+            layers["_pre"] = outputs["pre_outputs"]
+            for i, aux_outputs in enumerate(outputs["enc_aux_outputs"]):
+                enc_layers[f"_enc_{i}"] = aux_outputs
 
-                    l_dict = {
-                        k: l_dict[k] * self.weight_dict[k]
-                        for k in l_dict
-                        if k in self.weight_dict
-                    }
-                    l_dict = {k + f"_aux_{i}": v for k, v in l_dict.items()}
-                    losses.update(l_dict)
+        # Match every layer separately.
+        indices = {
+            suffix: self.matcher(layer, targets)["indices"]
+            for suffix, layer in {**layers, **enc_layers}.items()
+        }
+        # Compute the average number of target boxes accross all nodes, for normalization purposes
+        num_boxes = _mean_across_devices(
+            sum(len(t["labels"]) for t in targets), world_size, device
+        )
 
-        # In case of auxiliary traditional head output at first decoder layer.
-        if "pre_outputs" in outputs:
-            aux_outputs = outputs["pre_outputs"]
-            for loss in self.losses:
-                indices_in = (
-                    indices_go if loss in ["boxes", "local"] else cached_indices[-1]
-                )
-                num_boxes_in = num_boxes_go if loss in ["boxes", "local"] else num_boxes
-                meta = self.get_loss_meta_info(loss, aux_outputs, targets, indices_in)
-                l_dict = self.get_loss(
-                    loss, aux_outputs, targets, indices_in, num_boxes_in, **meta
-                )
+        # The box losses use the matching union set across all decoder layers.
+        if "aux_outputs" in outputs:
+            first, *others = indices.values()
+            indices_go = self._get_go_indices(first, others)
+            num_boxes_go = _mean_across_devices(
+                sum(len(src) for src, _ in indices_go), world_size, device
+            )
+        else:
+            indices_go = indices[""]
+            num_boxes_go = num_boxes
 
-                l_dict = {
-                    k: l_dict[k] * self.weight_dict[k]
-                    for k in l_dict
-                    if k in self.weight_dict
-                }
-                l_dict = {k + "_pre": v for k, v in l_dict.items()}
-                losses.update(l_dict)
+        # Predictions with many matches have a higher weight in the DDF loss. The
+        # denoising queries use the same weights.
+        num_edges = 4 * outputs["pred_logits"].shape[:2].numel()
+        num_edges_pos = 4 * sum(len(src) for src, _ in indices_go)
+        loss_kwargs = {
+            "up": outputs.get("up"),
+            "reg_scale": outputs.get("reg_scale"),
+            "pos_neg_weights": (
+                (num_edges_pos * 8 / batch_size) ** 0.5,
+                ((num_edges - num_edges_pos) * 8 / batch_size) ** 0.5,
+            ),
+        }
+
+        losses = self._get_losses(
+            layers=layers,
+            targets=targets,
+            indices=indices,
+            indices_go=indices_go,
+            num_boxes=num_boxes,
+            num_boxes_go=num_boxes_go,
+            **loss_kwargs,
+        )
 
         # In case of encoder auxiliary losses.
-        if "enc_aux_outputs" in outputs:
-            assert "enc_meta" in outputs, ""
-            class_agnostic = outputs["enc_meta"]["class_agnostic"]
-            if class_agnostic:
-                orig_num_classes = self.num_classes
-                self.num_classes = 1
-                enc_targets = copy.deepcopy(targets)
-                for t in enc_targets:
-                    t["labels"] = torch.zeros_like(t["labels"])
-            else:
-                enc_targets = targets
-
-            for i, aux_outputs in enumerate(outputs["enc_aux_outputs"]):
-                for loss in self.losses:
-                    indices_in = (
-                        indices_go if loss == "boxes" else cached_indices_enc[i]
-                    )
-                    num_boxes_in = num_boxes_go if loss == "boxes" else num_boxes
-                    meta = self.get_loss_meta_info(
-                        loss, aux_outputs, enc_targets, indices_in
-                    )
-                    l_dict = self.get_loss(
-                        loss, aux_outputs, enc_targets, indices_in, num_boxes_in, **meta
-                    )
-                    l_dict = {
-                        k: l_dict[k] * self.weight_dict[k]
-                        for k in l_dict
-                        if k in self.weight_dict
-                    }
-                    l_dict = {k + f"_enc_{i}": v for k, v in l_dict.items()}
-                    losses.update(l_dict)
-
-            if class_agnostic:
-                self.num_classes = orig_num_classes
+        if enc_layers:
+            enc_targets = targets
+            if outputs["enc_meta"]["class_agnostic"]:
+                enc_targets = [
+                    {**t, "labels": torch.zeros_like(t["labels"])} for t in targets
+                ]
+            losses.update(
+                self._get_losses(
+                    layers=enc_layers,
+                    targets=enc_targets,
+                    indices=indices,
+                    indices_go=indices_go,
+                    num_boxes=num_boxes,
+                    num_boxes_go=num_boxes_go,
+                    **loss_kwargs,
+                )
+            )
 
         # In case of cdn auxiliary losses. For dfine
         if "dn_outputs" in outputs:
-            assert "dn_meta" in outputs, ""
-            indices_dn = self.get_cdn_matched_indices(outputs["dn_meta"], targets)
-            dn_num_boxes = num_boxes * outputs["dn_meta"]["dn_num_group"]
-            dn_num_boxes = dn_num_boxes if dn_num_boxes > 0 else 1
-
-            for i, aux_outputs in enumerate(outputs["dn_outputs"]):
-                aux_outputs["is_dn"] = True
-                aux_outputs["up"], aux_outputs["reg_scale"] = (
-                    outputs["up"],
-                    outputs["reg_scale"],
-                )
-                for loss in self.losses:
-                    meta = self.get_loss_meta_info(
-                        loss, aux_outputs, targets, indices_dn
-                    )
-                    l_dict = self.get_loss(
-                        loss, aux_outputs, targets, indices_dn, dn_num_boxes, **meta
-                    )
-                    l_dict = {
-                        k: l_dict[k] * self.weight_dict[k]
-                        for k in l_dict
-                        if k in self.weight_dict
-                    }
-                    l_dict = {k + f"_dn_{i}": v for k, v in l_dict.items()}
-                    losses.update(l_dict)
-
-            # In case of auxiliary traditional head output at first decoder layer.
+            dn_layers = {f"_dn_{i}": o for i, o in enumerate(outputs["dn_outputs"])}
             if "dn_pre_outputs" in outputs:
-                aux_outputs = outputs["dn_pre_outputs"]
-                for loss in self.losses:
-                    meta = self.get_loss_meta_info(
-                        loss, aux_outputs, targets, indices_dn
-                    )
-                    l_dict = self.get_loss(
-                        loss, aux_outputs, targets, indices_dn, dn_num_boxes, **meta
-                    )
-                    l_dict = {
-                        k: l_dict[k] * self.weight_dict[k]
-                        for k in l_dict
-                        if k in self.weight_dict
-                    }
-                    l_dict = {k + "_dn_pre": v for k, v in l_dict.items()}
-                    losses.update(l_dict)
+                dn_layers["_dn_pre"] = outputs["dn_pre_outputs"]
+            indices_dn = self.get_cdn_matched_indices(outputs["dn_meta"], targets)
+            dn_num_boxes = max(num_boxes * outputs["dn_meta"]["dn_num_group"], 1)
+            losses.update(
+                self._get_losses(
+                    layers=dn_layers,
+                    targets=targets,
+                    indices=dict.fromkeys(dn_layers, indices_dn),
+                    indices_go=indices_dn,
+                    num_boxes=dn_num_boxes,
+                    num_boxes_go=dn_num_boxes,
+                    **loss_kwargs,
+                )
+            )
 
-        # For debugging Objects365 pre-train.
-        losses = {k: torch.nan_to_num(v, nan=0.0) for k, v in losses.items()}
         return losses
 
-    def get_loss_meta_info(self, loss, outputs, targets, indices):
-        if self.boxes_weight_format is None:
-            return {}
+    def _get_losses(
+        self,
+        layers: dict[str, dict[str, Tensor]],
+        targets: list[dict[str, Tensor]],
+        indices: dict[str, list[tuple[Tensor, Tensor]]],
+        indices_go: list[tuple[Tensor, Tensor]],
+        num_boxes: float,
+        num_boxes_go: float,
+        up: Tensor | None,
+        reg_scale: Tensor | None,
+        pos_neg_weights: tuple[float, float],
+    ) -> dict[str, Tensor]:
+        """Computes the weighted losses of layers that predict the same queries.
 
-        src_boxes = outputs["pred_boxes"][self._get_src_permutation_idx(indices)]
-        src_boxes = sanitize_boxes_cxcywh_normalized(src_boxes)
-        target_boxes = torch.cat(
-            [t["boxes"][j] for t, (_, j) in zip(targets, indices)], dim=0
+        Args:
+            layers: Outputs of every layer, by the suffix of the loss names.
+            indices: Matches of every layer for the classification losses.
+            indices_go: Matches of all layers for the box losses.
+        """
+        cls_matches = Matches.from_indices(
+            [match for suffix in layers for match in indices[suffix]], targets
         )
+        box_matches = Matches.from_indices(indices_go * len(layers), targets)
+        losses: dict[str, Tensor] = {}
 
+        def add(suffixes: list[str], layer_losses: dict[str, Tensor]) -> None:
+            for name, values in layer_losses.items():
+                if name in self.weight_dict:
+                    # NaNs are ignored. For debugging Objects365 pre-train.
+                    values = torch.nan_to_num(values * self.weight_dict[name], nan=0.0)
+                    losses.update(
+                        {name + s: v for s, v in zip(suffixes, values.unbind())}
+                    )
+
+        suffixes, outputs = list(layers), list(layers.values())
+        for loss in self.losses:
+            if loss == "vfl":
+                add(suffixes, self.loss_labels_vfl(outputs, cls_matches, num_boxes))
+            elif loss == "focal":
+                add(suffixes, self.loss_labels_focal(outputs, cls_matches, num_boxes))
+            elif loss == "boxes":
+                add(suffixes, self.loss_boxes(outputs, box_matches, num_boxes_go))
+            elif loss == "local":
+                fgl_suffixes = [s for s in layers if "pred_corners" in layers[s]]
+                if fgl_suffixes:
+                    add(
+                        fgl_suffixes,
+                        self.loss_fgl(
+                            [layers[s] for s in fgl_suffixes],
+                            Matches.from_indices(
+                                indices_go * len(fgl_suffixes), targets
+                            ),
+                            num_boxes_go,
+                            up=up,
+                            reg_scale=reg_scale,
+                        ),
+                    )
+                ddf_suffixes = [s for s in layers if "teacher_corners" in layers[s]]
+                if ddf_suffixes:
+                    add(
+                        ddf_suffixes,
+                        self.loss_ddf(
+                            [layers[s] for s in ddf_suffixes],
+                            Matches.from_indices(
+                                indices_go * len(ddf_suffixes), targets
+                            ),
+                            pos_neg_weights=pos_neg_weights,
+                        ),
+                    )
+            else:
+                for suffix, layer in layers.items():
+                    layer_losses = self.get_layer_loss(
+                        loss, layer, targets, indices[suffix], num_boxes
+                    )
+                    add([suffix], {k: v[None] for k, v in layer_losses.items()})
+        return losses
+
+    def _get_boxes_weight(self, layers, matches):
+        if self.boxes_weight_format is None:
+            return None
         if self.boxes_weight_format == "iou":
-            iou = box_iou_aligned(
-                box_cxcywh_to_xyxy(src_boxes.detach()),
-                box_cxcywh_to_xyxy(target_boxes),
+            return _matched_iou(layers, matches)
+        if self.boxes_weight_format == "giou":
+            return generalized_box_iou_aligned(
+                box_cxcywh_to_xyxy(_matched_boxes(layers, matches).detach()),
+                box_cxcywh_to_xyxy(matches.boxes),
             )
-        elif self.boxes_weight_format == "giou":
-            iou = generalized_box_iou_aligned(
-                box_cxcywh_to_xyxy(src_boxes.detach()),
-                box_cxcywh_to_xyxy(target_boxes),
-            )
-        else:
-            raise AttributeError()
-
-        if loss in ("boxes",):
-            meta = {"boxes_weight": iou}
-        elif loss in ("vfl",):
-            meta = {"values": iou}
-        else:
-            meta = {}
-
-        return meta
+        raise AttributeError()
 
     @staticmethod
     def get_cdn_matched_indices(dn_meta, targets):
@@ -637,3 +509,88 @@ class DFINECriterion(nn.Module):
             [0.5 + step * i for i in range(num_layers)] if num_layers > 1 else [1]
         )
         return opt_list
+
+
+@dataclass
+class Matches:
+    """Matched predictions and targets of all images in all layers.
+
+    The layers are stacked along the batch dimension. All tensors have one entry per
+    match, ordered by layer and image.
+
+    Attributes:
+        batch_idx: Index of the image in the stacked batch, ``layer * B + image``.
+        src_idx: Index of the query.
+        labels: Target class ids.
+        boxes: Target boxes of shape ``(num_matches, 4)`` in ``cxcywh`` format.
+    """
+
+    batch_idx: Tensor
+    src_idx: Tensor
+    labels: Tensor
+    boxes: Tensor
+
+    @classmethod
+    def from_indices(
+        cls, indices: list[tuple[Tensor, Tensor]], targets: list[dict[str, Tensor]]
+    ) -> Matches:
+        """Creates the matches from one (prediction, target) tuple per layer and image."""
+        num_layers = len(indices) // len(targets)
+        device = targets[0]["labels"].device
+        labels = torch.cat([t["labels"] for t in targets]).long()
+        boxes = torch.cat([t["boxes"] for t in targets])
+
+        # Every image starts at an offset in the concatenated targets.
+        sizes = torch.tensor([0] + [len(t["labels"]) for t in targets[:-1]])
+        offsets = sizes.cumsum(0).repeat(num_layers)
+        image_idx = torch.stack([torch.arange(len(indices)), offsets])
+        num_matches = torch.tensor([len(src) for src, _ in indices])
+        image_idx = image_idx.repeat_interleave(num_matches, dim=1)
+
+        # Move everything at once, because the matcher returns the indices on the CPU.
+        src_tgt = torch.stack(
+            [
+                torch.cat([src for src, _ in indices]),
+                torch.cat([tgt for _, tgt in indices]),
+            ]
+        )
+        batch_idx, offset = image_idx.to(device)
+        src_idx, tgt_idx = src_tgt.to(device)
+        tgt_idx = tgt_idx + offset
+        return cls(
+            batch_idx=batch_idx,
+            src_idx=src_idx,
+            labels=labels[tgt_idx],
+            boxes=boxes[tgt_idx],
+        )
+
+
+def _stack(layers: list[dict[str, Tensor]], name: str) -> Tensor:
+    """Stacks the outputs of all layers along the batch dimension."""
+    return torch.cat([layer[name] for layer in layers])
+
+
+def _matched_boxes(layers: list[dict[str, Tensor]], matches: Matches) -> Tensor:
+    boxes = _stack(layers, "pred_boxes")[matches.batch_idx, matches.src_idx]
+    return sanitize_boxes_cxcywh_normalized(boxes)
+
+
+def _matched_iou(layers: list[dict[str, Tensor]], matches: Matches) -> Tensor:
+    return box_iou_aligned(
+        box_cxcywh_to_xyxy(_matched_boxes(layers, matches).detach()),
+        box_cxcywh_to_xyxy(matches.boxes),
+    )
+
+
+def _sum_per_layer(loss: Tensor, num_layers: int) -> Tensor:
+    """Sums a loss with the same number of elements for every layer."""
+    return loss.reshape(num_layers, loss.numel() // num_layers).sum(dim=1)
+
+
+def _mean_across_devices(value: int, world_size: int, device: torch.device) -> float:
+    """Returns the mean value across all devices, but at least 1."""
+    if not is_dist_available_and_initialized():
+        return max(value / world_size, 1.0)
+    total = torch.as_tensor([value], dtype=torch.float, device=device)
+    torch.distributed.all_reduce(total)
+    return torch.clamp(total / world_size, min=1).item()
