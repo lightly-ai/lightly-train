@@ -14,6 +14,7 @@ import numpy as np
 from albumentations import Compose
 
 from lightly_train._configs.validate import no_auto
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
 from lightly_train._transforms.ltdetr_transforms.transform_args import (
     LTDETRTransformArgs,
 )
@@ -220,7 +221,9 @@ class StepScheduledCompose:
             # Mosaic samples need the current active pipeline without
             # RandomZoomOut/RandomIoUCrop, so keep that variant cached too.
             self._compose_cache[cache_key] = self._build_transform(cache_key)
-        return self._compose_cache[cache_key]
+        transform = self._compose_cache[cache_key]
+        seed_in_worker(transform)
+        return transform
 
     def set_step(self, step: int) -> None:
         self._activation.set_step(step)
