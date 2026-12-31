@@ -32,6 +32,7 @@ Copyright (c) 2022 IDEA. All Rights Reserved.
 # - Return empty queries if there are no targets.
 # - Fix the direction of the keypoint noise. ECPose normalizes over the keypoints with
 #   p=-1 instead of over the coordinates with p=2.
+# - Fix the size of the keypoint noise for non-square images.
 # - Fix the center of the queries. ECPose treats the cxcywh boxes as xyxy.
 from __future__ import annotations
 
@@ -90,7 +91,6 @@ def get_keypoint_denoising_queries(
     sigmas: Tensor,
     num_queries: int,
     num_classes: int,
-    image_size: tuple[int, int],
     num_denoising: int = 20,
     label_noise_ratio: float = 0.5,
 ) -> KeypointDenoisingQueries:
@@ -101,7 +101,6 @@ def get_keypoint_denoising_queries(
         sigmas: Shape ``(num_keypoints,)``. OKS tolerance per keypoint.
         num_queries: Number of decoder queries without the denoising queries.
         num_classes: Noised labels are sampled from ``[0, num_classes)``.
-        image_size: ``(height, width)`` of the images.
         num_denoising: Approximate number of positive queries per image.
         label_noise_ratio: Labels are noised with half of this probability.
     """
@@ -128,7 +127,7 @@ def get_keypoint_denoising_queries(
     labels = torch.where(is_noised, torch.randint_like(labels, num_classes), labels)
 
     keypoints = keypoints + is_labeled[..., None] * _get_keypoint_noise(
-        areas=areas, sigmas=sigmas, image_size=image_size
+        areas=areas, sigmas=sigmas
     )
     centers = boxes[..., :2]
     reference_points = torch.cat([centers[..., None, :], keypoints], dim=-2)
@@ -151,17 +150,13 @@ def get_keypoint_denoising_queries(
     )
 
 
-def _get_keypoint_noise(
-    *, areas: Tensor, sigmas: Tensor, image_size: tuple[int, int]
-) -> Tensor:
+def _get_keypoint_noise(*, areas: Tensor, sigmas: Tensor) -> Tensor:
     """Returns offsets of shape ``(B, num_groups, 2, T, num_keypoints, 2)``.
 
     Args:
         areas: Shape ``(B, num_groups, 2, T)``.
         sigmas: Shape ``(num_keypoints,)``.
-        image_size: ``(height, width)`` of the images.
     """
-    height, width = image_size
     shape = (*areas.shape, len(sigmas))
 
     # Negative log of the keypoint similarity: at least 0.5 for positives and between
@@ -171,8 +166,8 @@ def _get_keypoint_noise(
     maximum = areas.new_tensor([positive, negative])[:, None, None]
     exponents = minimum + (maximum - minimum) * torch.rand(shape, device=areas.device)
     variances = (2 * sigmas).square()
-    distances = (2 * exponents * variances * areas[..., None] * height * width).sqrt()
-    distances = distances / max(height, width)
+    # Same normalized coordinates and areas as in the loss.
+    distances = (2 * exponents * variances * areas[..., None]).sqrt()
 
     # Uniformly distributed directions.
     directions = F.normalize(torch.randn((*shape, 2), device=areas.device), dim=-1)

@@ -33,7 +33,6 @@ def test_get_keypoint_denoising_queries() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=5,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=6,
     )
 
@@ -56,7 +55,6 @@ def test_get_keypoint_denoising_queries__attn_mask() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=2,
     )
 
@@ -80,7 +78,6 @@ def test_get_keypoint_denoising_queries__unlabeled_keypoints_have_no_noise() -> 
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
     )
 
     is_noised = (queries.reference_points[0, :, 1:] != 0.5).any(dim=-1)
@@ -95,7 +92,6 @@ def test_get_keypoint_denoising_queries__label_noise() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=5000,
         label_noise_ratio=0.5,
     )
@@ -114,7 +110,6 @@ def test_get_keypoint_denoising_queries__box_center() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
     )
 
     centers = queries.reference_points[0, :, 0]
@@ -132,7 +127,6 @@ def test_get_keypoint_denoising_queries__keypoint_noise() -> None:
         sigmas=sigmas,
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=5000,
     )
 
@@ -155,7 +149,6 @@ def test_get_keypoint_denoising_queries__no_targets() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
     )
 
     assert queries.labels.shape == (2, 0)
@@ -171,7 +164,6 @@ class TestKeypointDenoisingQueries:
             sigmas=torch.full((3,), 0.1),
             num_queries=2,
             num_classes=80,
-            image_size=(64, 64),
             num_denoising=6,
         )
 

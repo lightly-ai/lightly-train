@@ -121,7 +121,6 @@ class TestPoseTransformer:
             sigmas=torch.full((3,), 0.1),
             num_queries=model.num_queries,
             num_classes=model.num_denoising_classes,
-            image_size=(64, 64),
         )
         num_denoising = denoising.labels.shape[1]
 
@@ -161,7 +160,6 @@ class TestPoseTransformer:
             sigmas=torch.full((3,), 0.1),
             num_queries=model.num_queries,
             num_classes=model.num_denoising_classes,
-            image_size=(64, 64),
         )
 
         outputs = model(

@@ -320,13 +320,11 @@ class LTDETRKeypointDetectionTrain(TrainModel):
     ) -> TaskStepResult:
         images = batch["image"]
         targets = get_keypoint_targets(batch)
-        height, width = images.shape[-2:]
         denoising = get_keypoint_denoising_queries(
             targets=targets,
             sigmas=self.criterion.sigmas,
             num_queries=self.model.decoder.num_queries,
             num_classes=self.model.decoder.num_denoising_classes,
-            image_size=(height, width),
         )
         outputs = self.model._forward_train(images, denoising=denoising)
         loss_dict = self.criterion(
