@@ -436,8 +436,8 @@ lightly_train.train_object_detection(
 ### `logger_args`
 
 Dictionary to configure logging behavior. By default, LightlyTrain uses the built-in
-TensorBoard logger. You can customize logging frequency and enable/disable additional
-loggers like MLflow and Weights & Biases.
+TensorBoard logger. You can customize logging frequency, enable example images, and
+enable/disable additional loggers like MLflow and Weights & Biases.
 
 | Key                                                   | Type              | Description                                                 |
 | ----------------------------------------------------- | ----------------- | ----------------------------------------------------------- |
@@ -447,7 +447,7 @@ loggers like MLflow and Weights & Biases.
 | [`log_every_num_steps`](#log_every_num_steps)         | `int`<br>`"auto"` | Training step interval for logging training metrics.        |
 | [`val_every_num_steps`](#val_every_num_steps)         | `int`<br>`"auto"` | Training step interval that triggers a validation run.      |
 | [`val_log_every_num_steps`](#val_log_every_num_steps) | `int`<br>`"auto"` | Validation step interval for logging validation metrics.    |
-| [`log_example_images`](#log_example_images)           | `bool`            | Log a few images with labels and predictions.               |
+| [`log_example_images`](#log_example_images)           | `bool`            | Log images with labels and predictions. Off by default.     |
 
 #### `mlflow`
 
@@ -620,10 +620,17 @@ lightly_train.train_object_detection(
 )
 ```
 
-LightlyTrain draws the labels of the first batch in each of the first three training
-steps, and the labels and predictions of the first three batches of every validation
-run. The images are saved in `out/my_experiment/image_examples` and sent to all enabled
-loggers.
+LightlyTrain draws the following images. Each one is a grid with a few samples of a
+batch:
+
+- The labels of the first three training steps.
+- The labels of the first three validation batches. They are drawn only once.
+- The predictions for the first three validation batches, in every validation run.
+
+The images are saved in `out/my_experiment/image_examples`, where new predictions
+overwrite the old ones. They are also sent to TensorBoard, MLflow, and Weights & Biases,
+if enabled. Multihead image classification and multihead semantic segmentation don't
+support example images.
 
 #### Logged metrics
 

@@ -139,6 +139,7 @@ def test_train_image_classification__multilabel(tmp_path: Path) -> None:
         steps=2,
         batch_size=2,
         num_workers=0,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -152,7 +153,44 @@ def test_train_image_classification__multilabel(tmp_path: Path) -> None:
     assert results["labels"].shape == (3,)
     assert results["scores"].shape == (3,)
 
-    # Check that example images are not logged by default.
+    # Check that example images were logged for training and validation.
+    image_examples_dir = out / "image_examples"
+    assert image_examples_dir.exists()
+    assert (image_examples_dir / "train_labels_0.jpg").exists()
+    assert (image_examples_dir / "val_labels_0.jpg").exists()
+    assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+def test_train_image_classification__no_example_images_by_default(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    lightly_train.train_image_classification(
+        out=out,
+        model="dinov3/vitt16-notpretrained",
+        data={
+            "train": data / "train",
+            "val": data / "val",
+            "classes": {
+                0: "class_0",
+                1: "class_1",
+            },
+        },
+        steps=1,
+        batch_size=2,
+        num_workers=0,
+        devices=1,
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+    )
+
+    assert (out / "train.log").exists()
     assert not (out / "image_examples").exists()
 
 
