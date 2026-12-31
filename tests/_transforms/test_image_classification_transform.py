@@ -7,6 +7,8 @@
 #
 from __future__ import annotations
 
+import numpy as np
+
 from lightly_train._configs import validate
 from lightly_train._task_models.image_classification.transforms import (
     ImageClassificationTrainTransformArgs,
@@ -14,6 +16,8 @@ from lightly_train._task_models.image_classification.transforms import (
 from lightly_train._transforms.image_classification_transform import (
     ImageClassificationTransform,
 )
+
+from .. import helpers
 
 
 class TestImageClassificationTransform:
@@ -34,3 +38,17 @@ class TestImageClassificationTransform:
         ]
         assert len(crops) == 1
         assert crops[0].ratio == (0.5, 2.0)
+
+    def test__call__workers(self) -> None:
+        args = ImageClassificationTrainTransformArgs(image_size=(32, 32))
+        args.resolve_auto(model_init_args={})
+        args.resolve_incompatible()
+        outputs = helpers.transform_in_workers(
+            ImageClassificationTransform(transform_args=args),
+            input={
+                "image": np.random.randint(0, 255, size=(32, 32, 3), dtype=np.uint8)
+            },
+        )
+        helpers.assert_all_different(
+            [[out["image"].sum().item() for out in worker] for worker in outputs]
+        )

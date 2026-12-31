@@ -27,6 +27,7 @@ from torch.nn import Module
 from torch.utils.data import DataLoader, Dataset
 
 from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
+from lightly_train._callbacks.callback_args import CallbackArgs
 from lightly_train._checkpoint import Checkpoint
 from lightly_train._configs import validate
 from lightly_train._env import Env
@@ -462,6 +463,20 @@ def get_epochs(
             f"An unexpected error occurred while determining the number of epochs for method '{method_args_cls.__name__}'. "
             "Please contact the Lightly team."
         )
+
+
+def get_last_checkpoint_path(out: Path, callback_args: CallbackArgs) -> Path:
+    """Return the checkpoint from which Lightning resumes the training."""
+    checkpoint_dir = out / "checkpoints"
+    checkpoint_args = callback_args.model_checkpoint
+    if checkpoint_args is not None and checkpoint_args.dirpath is not None:
+        checkpoint_dir = Path(checkpoint_args.dirpath)
+    # There can be multiple files, e.g. last.ckpt and last-v1.ckpt.
+    return max(
+        checkpoint_dir.glob("last*.ckpt"),
+        key=lambda path: path.stat().st_mtime,
+        default=checkpoint_dir / "last.ckpt",
+    )
 
 
 def load_checkpoint(
