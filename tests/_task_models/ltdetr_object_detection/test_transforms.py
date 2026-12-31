@@ -7,10 +7,12 @@
 #
 from __future__ import annotations
 
+import pickle
 from typing import Any
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from lightly_train._task_models.ltdetr_object_detection.transforms import (
     DINOv2LTDETRObjectDetectionTrainTransformArgsV2,
@@ -218,12 +220,89 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
         expected: int,
     ) -> None:
         transform_args = transform_args_cls.model_validate(
-            {"image_size": image_size, "mosaic": mosaic}
+            {"image_size": image_size, "mosaic": mosaic, "scale_jitter": None}
         )
         transform_args.resolve_auto(model_init_args={"patch_size": 16})
         transform = LTDETRObjectDetectionTransform(transform_args)
         assert transform._transform_compose.mosaic is not None
         assert transform._transform_compose.mosaic.output_size == expected
+
+    @pytest.mark.parametrize(
+        "transform_args, expected",
+        [
+            ({}, 400),
+            ({"image_size": (640, 1280)}, 800),
+            ({"scale_jitter": {"sizes": [(320, 320)]}}, 320),
+            ({"mosaic": {"output_size": 320}}, 320),
+            ({"mosaic": {"max_size": 350}}, 349),
+            ({"mosaic": {"max_size": 1000}}, 400),
+            ({"resize": {"height": 640, "width": 640}}, 320),
+        ],
+    )
+    def test_resolve_auto__mosaic_output_size_scale_jitter(
+        self, transform_args: dict[str, Any], expected: int
+    ) -> None:
+        args = LTDETRObjectDetectionTrainTransformArgs.model_validate(transform_args)
+        args.resolve_auto(model_init_args={"patch_size": 16})
+        assert args.mosaic is not None
+        assert args.mosaic.output_size == expected
+
+    @pytest.mark.parametrize(
+        "transform_args, expected",
+        [
+            ({}, (800, 800)),
+            ({"image_size": (640, 1280)}, (800, 1600)),
+            ({"scale_jitter": {"sizes": [(480, 800), (704, 512)]}}, (704, 800)),
+            ({"scale_jitter": {"sizes": [(700, 700)]}}, (704, 704)),
+            ({"scale_jitter": {"sizes": [(320, 320)]}}, (640, 640)),
+            (
+                {
+                    "scale_jitter": {
+                        "sizes": None,
+                        "min_scale": 0.5,
+                        "max_scale": 1.5,
+                        "num_scales": 3,
+                    }
+                },
+                (960, 960),
+            ),
+            ({"scale_jitter": {"prob": 0.0}}, None),
+            ({"scale_jitter": None}, None),
+            ({"resize": None}, None),
+            ({"resize": {"height": 640, "width": "auto"}}, None),
+        ],
+    )
+    def test_resolve_auto__scale_jitter_max_size(
+        self, transform_args: dict[str, Any], expected: tuple[int, int] | None
+    ) -> None:
+        args = LTDETRObjectDetectionTrainTransformArgs.model_validate(transform_args)
+        args.resolve_auto(model_init_args={"patch_size": 16})
+        assert args.scale_jitter_max_size == expected
+        if args.resize is not None:
+            assert (args.resize.height, args.resize.width) == args.image_size
+
+    def test_scale_jitter_max_size__copy(self) -> None:
+        args = LTDETRObjectDetectionTrainTransformArgs()
+        args.resolve_auto(model_init_args={"patch_size": 16})
+        # Dataloader workers can receive a pickled copy.
+        assert pickle.loads(pickle.dumps(args)).scale_jitter_max_size == (800, 800)
+        assert args.model_copy(deep=True).scale_jitter_max_size == (800, 800)
+        # Resolving again has no effect.
+        args.resolve_auto(model_init_args={"patch_size": 16})
+        assert args.scale_jitter_max_size == (800, 800)
+
+    def test_scale_jitter_max_size__not_configurable(self) -> None:
+        with pytest.raises(ValidationError, match="scale_jitter_max_size"):
+            LTDETRObjectDetectionTrainTransformArgs.model_validate(
+                {"scale_jitter_max_size": (800, 800)}
+            )
+
+    def test_resolve_auto__scale_jitter_max_size_dinov2(self) -> None:
+        args = DINOv2LTDETRObjectDetectionTrainTransformArgsV2()
+        args.resolve_auto(model_init_args={"patch_size": 14})
+        assert args.scale_jitter_max_size == (812, 812)
+        assert args.mosaic is not None
+        assert args.mosaic.output_size == 406
 
     @pytest.mark.parametrize(
         "mosaic, valid",
@@ -235,11 +314,12 @@ class TestLTDETRObjectDetectionTrainTransformArgs:
             ({"max_size": 320, "output_size": 320}, False),
         ],
     )
+    @pytest.mark.parametrize("scale_jitter", [{}, None])
     def test_resolve_auto__mosaic_max_size(
-        self, mosaic: dict[str, Any], valid: bool
+        self, mosaic: dict[str, Any], valid: bool, scale_jitter: dict[str, Any] | None
     ) -> None:
         transform_args = LTDETRObjectDetectionTrainTransformArgs.model_validate(
-            {"image_size": (1280, 1280), "mosaic": mosaic}
+            {"image_size": (1280, 1280), "mosaic": mosaic, "scale_jitter": scale_jitter}
         )
         if valid:
             transform_args.resolve_auto(model_init_args={"patch_size": 16})
