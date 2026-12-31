@@ -47,8 +47,8 @@ lightly_train.train_object_detection(
     ## Total number of training steps. The default is "auto", which selects a model-dependent value.
     steps={% if steps is number %}{{ steps }}{% else %}"{{ steps or 'auto' }}"{% endif %},
 
-    ## Floating point precision for training (e.g. "bf16-mixed", "32").
-    precision="{{ precision or 'bf16-mixed' }}",
+    ## Floating point precision for training (e.g. "bf16-mixed", "32"). "auto" selects based on the hardware.
+    precision="{{ precision or 'auto' }}",
     ## Controls reproducibility for data order, augmentation randomness, and initialization. Default is 0.
     seed={{ seed|default(0) }},
 
