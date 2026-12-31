@@ -42,14 +42,38 @@ def test_get_contrastive_denoising_queries() -> None:
     assert denoising.labels.tolist() == [[1] * 8, [1, 3] * 4]
     assert denoising.boxes_unact.shape == (2, 8, 4)
     assert denoising.attn_mask.shape == (13, 13)
-    # Matching queries cannot attend to denoising queries.
-    assert denoising.attn_mask[8:, :8].all()
-    assert not denoising.attn_mask[8:, 8:].any()
-    # Denoising groups cannot attend to each other.
-    assert denoising.attn_mask[:4, 4:8].all()
-    assert denoising.attn_mask[4:8, :4].all()
     assert denoising.meta["dn_num_split"] == [8, 5]
     assert denoising.meta["dn_num_group"] == 2
+
+
+@pytest.mark.parametrize(
+    "num_boxes, num_denoising, num_groups",
+    [
+        pytest.param([0, 1], 3, 3, id="one_box"),
+        pytest.param([0, 1, 3], 10, 3, id="uneven"),
+        pytest.param([5, 2], 4, 1, id="more_boxes_than_denoising_queries"),
+    ],
+)
+def test_get_contrastive_denoising_queries__attn_mask(
+    num_boxes: list[int], num_denoising: int, num_groups: int
+) -> None:
+    denoising = get_contrastive_denoising_queries(
+        targets=_create_targets(num_boxes),
+        num_classes=3,
+        num_queries=2,
+        num_denoising=num_denoising,
+    )
+
+    assert denoising is not None
+    group_size = 2 * max(num_boxes)
+    # Matching queries have no group.
+    groups = [i // group_size for i in range(num_groups * group_size)] + [None, None]
+    # A query is blocked from the denoising queries of all other groups. Denoising
+    # queries can attend to the matching queries.
+    expected = [
+        [key is not None and key != query for key in groups] for query in groups
+    ]
+    assert denoising.attn_mask.tolist() == expected
 
 
 def test_get_contrastive_denoising_queries__no_boxes() -> None:
@@ -60,6 +84,7 @@ def test_get_contrastive_denoising_queries__no_boxes() -> None:
     assert denoising is not None
     assert denoising.labels.shape == (2, 0)
     assert denoising.attn_mask.shape == (5, 5)
+    assert not denoising.attn_mask.any()
 
 
 def test_get_contrastive_denoising_queries__disabled() -> None:
