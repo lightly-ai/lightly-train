@@ -776,7 +776,7 @@ def _dinov3_vit_test(
         pos_embed_rope_rescale_coords=2,
         pos_embed_rope_dtype="fp32",
         embed_dim=64,
-        depth=2,
+        depth=3,
         num_heads=4,
         ffn_ratio=4,
         qkv_bias=True,
