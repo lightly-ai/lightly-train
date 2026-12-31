@@ -68,7 +68,8 @@ class DFINECriterion(nn.Module):
         Parameters:
             matcher: module able to compute a matching between targets and proposals.
             weight_dict: dict containing as key the names of the losses and as values their relative weight.
-            losses: list of all the losses to be applied. See get_loss for list of available losses.
+            losses: list of all the losses to be applied. Available losses are vfl, focal, boxes and local.
+                    Subclasses can add losses in get_layer_loss.
             num_classes: number of object categories, omitting the special no-object category.
             reg_max (int): Max number of the discrete bins in D-FINE.
             boxes_weight_format: format for boxes weight (iou, ).
@@ -126,8 +127,8 @@ class DFINECriterion(nn.Module):
         if boxes_weight is not None:
             loss_giou = loss_giou * boxes_weight
         return {
-            "loss_bbox": _sum_per_layer(loss_bbox, len(layers)) / num_boxes,
-            "loss_giou": _sum_per_layer(loss_giou, len(layers)) / num_boxes,
+            "loss_bbox": matches.sum_per_layer(loss_bbox) / num_boxes,
+            "loss_giou": matches.sum_per_layer(loss_giou) / num_boxes,
         }
 
     def loss_fgl(self, layers, matches, num_boxes, up, reg_scale):
@@ -150,7 +151,7 @@ class DFINECriterion(nn.Module):
             _matched_iou(layers, matches).repeat_interleave(4),
             reduction="none",
         )
-        return {"loss_fgl": _sum_per_layer(loss, len(layers)) / num_boxes}
+        return {"loss_fgl": matches.sum_per_layer(loss) / num_boxes}
 
     def loss_ddf(self, layers, matches, pos_neg_weights, T=5):
         """Compute Decoupled Distillation Focal (DDF) Loss.
@@ -162,14 +163,14 @@ class DFINECriterion(nn.Module):
         # Shape (num_layers, B, num_queries, 4, reg_max + 1)
         pred_corners = torch.stack([o["pred_corners"] for o in layers])
         pred_corners = pred_corners.unflatten(-1, (4, self.reg_max + 1))
-        # All layers have the same teacher. Shape (B, num_queries, 4, reg_max + 1)
-        teacher_corners = layers[0]["teacher_corners"].detach()
+        # The first dimension is 1 if all layers have the same teacher.
+        teacher_corners = _stack_teacher(layers, "teacher_corners")
         teacher_corners = teacher_corners.unflatten(-1, (4, self.reg_max + 1))
 
         # Shape (num_layers * B, num_queries)
         idx = (matches.batch_idx, matches.src_idx)
-        weight = layers[0]["teacher_logits"].detach().sigmoid().max(dim=-1)[0]
-        weight = weight.repeat(num_layers, 1)
+        weight = _stack_teacher(layers, "teacher_logits").sigmoid().max(dim=-1)[0]
+        weight = weight.expand(num_layers, -1, -1).flatten(0, 1).clone()
         weight[idx] = _matched_iou(layers, matches).to(weight.dtype)
         mask = torch.zeros_like(weight, dtype=torch.bool)
         mask[idx] = True
@@ -183,7 +184,7 @@ class DFINECriterion(nn.Module):
         loss = weight * (T**2) * loss.sum((-1, -2)).flatten(0, 1)
 
         # Mean over the edges of the matched and of the unmatched predictions.
-        num_matched = 4 * len(matches.src_idx) // num_layers
+        num_matched = 4 * matches.num_per_layer
         num_unmatched = 4 * mask.numel() // num_layers - num_matched
         loss_pos = _sum_per_layer(loss * mask, num_layers) / max(num_matched, 1)
         loss_neg = _sum_per_layer(loss * ~mask, num_layers) / max(num_unmatched, 1)
@@ -240,11 +241,15 @@ class DFINECriterion(nn.Module):
     def get_layer_loss(self, loss, outputs, targets, indices, num_boxes):
         """Computes a loss that cannot be computed for all layers at once.
 
+        Override this method in a subclass to add a loss.
+
         Args:
             outputs: Outputs of a single layer.
             indices: Matches of the layer, one (prediction, target) tuple per image.
         """
-        raise ValueError(f"Unknown loss '{loss}'.")
+        raise ValueError(
+            f"Unknown loss '{loss}'. Available losses are vfl, focal, boxes and local."
+        )
 
     def forward(self, outputs, targets, world_size, **kwargs):
         """This performs the loss computation.
@@ -254,7 +259,11 @@ class DFINECriterion(nn.Module):
                       The expected keys in each dict depends on the losses applied, see each loss' doc
         """
         device = outputs["pred_logits"].device
-        batch_size = len(targets)
+        if outputs["pred_logits"].shape[-1] != self.num_classes:
+            raise ValueError(
+                f"Expected logits with {self.num_classes} classes, but got "
+                f"{outputs['pred_logits'].shape[-1]}."
+            )
 
         # The outputs of all layers that predict the same queries, by loss name suffix.
         layers = {"": {k: v for k, v in outputs.items() if "aux" not in k}}
@@ -287,16 +296,17 @@ class DFINECriterion(nn.Module):
             indices_go = indices[""]
             num_boxes_go = num_boxes
 
-        # Predictions with many matches have a higher weight in the DDF loss. The
-        # denoising queries use the same weights.
+        # The DDF loss weights the mean loss of the matched and of the unmatched
+        # predictions by the square root of their number. The denoising queries use the
+        # same weights.
         num_edges = 4 * outputs["pred_logits"].shape[:2].numel()
         num_edges_pos = 4 * sum(len(src) for src, _ in indices_go)
         loss_kwargs = {
             "up": outputs.get("up"),
             "reg_scale": outputs.get("reg_scale"),
             "pos_neg_weights": (
-                (num_edges_pos * 8 / batch_size) ** 0.5,
-                ((num_edges - num_edges_pos) * 8 / batch_size) ** 0.5,
+                num_edges_pos**0.5,
+                (num_edges - num_edges_pos) ** 0.5,
             ),
         }
 
@@ -369,10 +379,13 @@ class DFINECriterion(nn.Module):
             indices: Matches of every layer for the classification losses.
             indices_go: Matches of all layers for the box losses.
         """
-        cls_matches = Matches.from_indices(
-            [match for suffix in layers for match in indices[suffix]], targets
-        )
-        box_matches = Matches.from_indices(indices_go * len(layers), targets)
+        box_matches = _Matches.from_indices(indices_go * len(layers), targets)
+        if all(indices[suffix] is indices_go for suffix in layers):
+            cls_matches = box_matches
+        else:
+            cls_matches = _Matches.from_indices(
+                [match for suffix in layers for match in indices[suffix]], targets
+            )
         losses: dict[str, Tensor] = {}
 
         def add(suffixes: list[str], layer_losses: dict[str, Tensor]) -> None:
@@ -399,9 +412,7 @@ class DFINECriterion(nn.Module):
                         fgl_suffixes,
                         self.loss_fgl(
                             [layers[s] for s in fgl_suffixes],
-                            Matches.from_indices(
-                                indices_go * len(fgl_suffixes), targets
-                            ),
+                            box_matches.for_layers(len(fgl_suffixes)),
                             num_boxes_go,
                             up=up,
                             reg_scale=reg_scale,
@@ -413,9 +424,7 @@ class DFINECriterion(nn.Module):
                         ddf_suffixes,
                         self.loss_ddf(
                             [layers[s] for s in ddf_suffixes],
-                            Matches.from_indices(
-                                indices_go * len(ddf_suffixes), targets
-                            ),
+                            box_matches.for_layers(len(ddf_suffixes)),
                             pos_neg_weights=pos_neg_weights,
                         ),
                     )
@@ -512,7 +521,7 @@ class DFINECriterion(nn.Module):
 
 
 @dataclass
-class Matches:
+class _Matches:
     """Matched predictions and targets of all images in all layers.
 
     The layers are stacked along the batch dimension. All tensors have one entry per
@@ -523,17 +532,19 @@ class Matches:
         src_idx: Index of the query.
         labels: Target class ids.
         boxes: Target boxes of shape ``(num_matches, 4)`` in ``cxcywh`` format.
+        layer_sizes: Number of matches of every layer.
     """
 
     batch_idx: Tensor
     src_idx: Tensor
     labels: Tensor
     boxes: Tensor
+    layer_sizes: list[int]
 
     @classmethod
     def from_indices(
         cls, indices: list[tuple[Tensor, Tensor]], targets: list[dict[str, Tensor]]
-    ) -> Matches:
+    ) -> _Matches:
         """Creates the matches from one (prediction, target) tuple per layer and image."""
         num_layers = len(indices) // len(targets)
         device = targets[0]["labels"].device
@@ -544,8 +555,8 @@ class Matches:
         sizes = torch.tensor([0] + [len(t["labels"]) for t in targets[:-1]])
         offsets = sizes.cumsum(0).repeat(num_layers)
         image_idx = torch.stack([torch.arange(len(indices)), offsets])
-        num_matches = torch.tensor([len(src) for src, _ in indices])
-        image_idx = image_idx.repeat_interleave(num_matches, dim=1)
+        num_matches = [len(src) for src, _ in indices]
+        image_idx = image_idx.repeat_interleave(torch.tensor(num_matches), dim=1)
 
         # Move everything at once, because the matcher returns the indices on the CPU.
         src_tgt = torch.stack(
@@ -562,6 +573,37 @@ class Matches:
             src_idx=src_idx,
             labels=labels[tgt_idx],
             boxes=boxes[tgt_idx],
+            layer_sizes=[
+                sum(num_matches[i : i + len(targets)])
+                for i in range(0, len(indices), len(targets))
+            ],
+        )
+
+    @property
+    def num_per_layer(self) -> int:
+        """Number of matches per layer. Fails if the layers have different numbers."""
+        if len(set(self.layer_sizes)) != 1:
+            raise ValueError(
+                "All layers must have the same number of matches, but got "
+                f"{self.layer_sizes}."
+            )
+        return self.layer_sizes[0]
+
+    def sum_per_layer(self, loss: Tensor) -> Tensor:
+        """Sums a loss with the same number of values for every match."""
+        values_per_match = loss.numel() // max(len(self.src_idx), 1)
+        num_values = self.num_per_layer * values_per_match
+        return loss.reshape(len(self.layer_sizes), num_values).sum(dim=1)
+
+    def for_layers(self, num_layers: int) -> _Matches:
+        """Returns the matches for fewer layers. All layers must have the same matches."""
+        end = num_layers * self.num_per_layer
+        return _Matches(
+            batch_idx=self.batch_idx[:end],
+            src_idx=self.src_idx[:end],
+            labels=self.labels[:end],
+            boxes=self.boxes[:end],
+            layer_sizes=self.layer_sizes[:num_layers],
         )
 
 
@@ -570,12 +612,22 @@ def _stack(layers: list[dict[str, Tensor]], name: str) -> Tensor:
     return torch.cat([layer[name] for layer in layers])
 
 
-def _matched_boxes(layers: list[dict[str, Tensor]], matches: Matches) -> Tensor:
+def _stack_teacher(layers: list[dict[str, Tensor]], name: str) -> Tensor:
+    """Returns the teacher outputs with shape ``(num_layers or 1, B, ...)``.
+
+    The first dimension is 1 if all layers have the same teacher, which saves memory.
+    """
+    if all(layer[name] is layers[0][name] for layer in layers):
+        return layers[0][name].detach()[None]
+    return torch.stack([layer[name].detach() for layer in layers])
+
+
+def _matched_boxes(layers: list[dict[str, Tensor]], matches: _Matches) -> Tensor:
     boxes = _stack(layers, "pred_boxes")[matches.batch_idx, matches.src_idx]
     return sanitize_boxes_cxcywh_normalized(boxes)
 
 
-def _matched_iou(layers: list[dict[str, Tensor]], matches: Matches) -> Tensor:
+def _matched_iou(layers: list[dict[str, Tensor]], matches: _Matches) -> Tensor:
     return box_iou_aligned(
         box_cxcywh_to_xyxy(_matched_boxes(layers, matches).detach()),
         box_cxcywh_to_xyxy(matches.boxes),
