@@ -47,6 +47,10 @@ from lightly_train._data.instance_segmentation_dataset import (
     COCOInstanceSegmentationDataArgs,
     YOLOInstanceSegmentationDataArgs,
 )
+from lightly_train._data.keypoint_detection_dataset import (
+    COCOKeypointDetectionDataArgs,
+    YOLOKeypointDetectionDataArgs,
+)
 from lightly_train._data.mask_panoptic_segmentation_dataset import (
     MaskPanopticSegmentationDataArgs,
 )
@@ -599,6 +603,180 @@ def train_instance_segmentation(
         steps=steps,
     )
     return _train_task(config_cls=InstanceSegmentationTrainTaskConfig, **locals())
+
+
+def train_keypoint_detection(
+    *,
+    out: PathLike,
+    data: dict[str, Any] | PathLike,
+    model: str,
+    steps: int | Literal["auto"] = "auto",
+    batch_size: int | Literal["auto"] = "auto",
+    num_workers: int | Literal["auto"] = "auto",
+    devices: int | str | list[int] = "auto",
+    num_nodes: int = 1,
+    resume_interrupted: bool = False,
+    checkpoint: PathLike | None = None,
+    overwrite: bool = False,
+    accelerator: str = "auto",
+    strategy: str = "auto",
+    precision: _PRECISION_INPUT = "bf16-mixed",
+    float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
+    seed: int = 0,
+    logger_args: dict[str, Any] | None = None,
+    model_args: dict[str, Any] | None = None,
+    transform_args: dict[str, Any] | None = None,
+    metric_args: dict[str, Any] | None = None,
+    loader_args: dict[str, Any] | None = None,
+    save_checkpoint_args: dict[str, Any] | None = None,
+    torch_compile_args: dict[str, Any] | None = None,
+    gradient_accumulation_steps: int | Literal["auto"] = "auto",
+    debug_args: dict[str, Any] | None = None,
+) -> None:
+    """Train a keypoint detection model.
+
+    The training process can be monitored with TensorBoard:
+
+    .. code-block:: bash
+
+        tensorboard --logdir out
+
+    After training, the last model checkpoint is saved in the out directory to:
+    ``out/checkpoints/last.ckpt`` and also exported to ``out/exported_models/exported_last.pt``.
+
+    Args:
+        out:
+            The output directory where the model checkpoints and logs are saved.
+        data:
+            The dataset configuration or path to a YAML file with the configuration.
+            Supports the YOLO pose format (default) and the COCO keypoint format
+            (``"format": "coco"``). For example:
+
+            .. code-block:: python
+
+                data = {
+                    "path": "my_data_dir",
+                    "train": "images/train",
+                    "val": "images/val",
+                    "names": {0: "person"},
+                    "kpt_shape": (3, 3),
+                    "flip_idx": [0, 2, 1],
+                }
+
+            Horizontal flips are disabled if ``flip_idx`` is not set.
+        model:
+            The model to train. For example, "ltdetrv2-pose-s", "ltdetrv2-pose-m",
+            "ltdetrv2-pose-l", "ltdetrv2-pose-x", or a path to a local model checkpoint.
+
+            If you want to resume training from an interrupted or crashed run, use the
+            ``resume_interrupted`` parameter.
+        steps:
+            The number of training steps.
+        batch_size:
+            Global batch size. The batch size per device/GPU is inferred from this value
+            and the number of devices and nodes.
+        num_workers:
+            Number of workers for the dataloader per device/GPU. 'auto' automatically
+            sets the number of workers based on the available CPU cores.
+        devices:
+            Number of devices/GPUs for training. 'auto' automatically selects all
+            available devices. The device type is determined by the ``accelerator``
+            parameter.
+        num_nodes:
+            Number of nodes for distributed training.
+        checkpoint:
+            Use this parameter to further fine-tune a model from a previous fine-tuned
+            checkpoint. The checkpoint must be a path to a checkpoint file, for example
+            "checkpoints/model.ckpt". This will only load the model weights from the
+            previous run. All other training state (e.g. optimizer state, epochs) from
+            the previous run are not loaded.
+
+            This option is equivalent to setting ``model="<path_to_checkpoint>"``.
+
+            If you want to resume training from an interrupted or crashed run, use the
+            ``resume_interrupted`` parameter instead.
+        resume_interrupted:
+            Set this to True if you want to resume training from an **interrupted or
+            crashed** training run. This will pick up exactly where the training left
+            off, including the optimizer state and the current step.
+
+            - You must use the same ``out`` directory as the interrupted run.
+            - You must **NOT** change any training parameters (e.g., learning rate, batch size, data, etc.).
+            - This is intended for continuing the same run without modification.
+        overwrite:
+            Overwrite the output directory if it already exists. Warning, this might
+            overwrite existing files in the directory!
+        accelerator:
+            Hardware accelerator. Can be one of ['cpu', 'gpu', 'mps', 'auto'].
+            'auto' will automatically select the best accelerator available.
+        strategy:
+            Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
+            selects the best strategy available.
+        precision:
+            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
+            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+        float32_matmul_precision:
+            Precision for float32 matrix multiplication. Can be one of ['auto',
+            'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
+            for more information.
+        seed:
+            Random seed for reproducibility.
+        logger_args:
+            Logger arguments. Either None or a dictionary of logger names to either
+            None or a dictionary of logger arguments. None uses the default loggers.
+            To disable a logger, set it to None: ``logger_args={"tensorboard": None}``.
+            To configure a logger, pass the respective arguments:
+            ``logger_args={"mlflow": {"experiment_name": "my_experiment", ...}}``.
+        model_args:
+            Model training arguments. Either None or a dictionary of model arguments.
+        transform_args:
+            Transform arguments. Either None or a dictionary of transform arguments.
+            The image size and normalization parameters can be set with
+            ``transform_args={"image_size": (height, width), "normalize": {"mean": (r, g, b), "std": (r, g, b)}}``
+        metric_args:
+            Metric arguments. Either None or a dictionary of metric arguments.
+            Set ``metric_args={"train": True}`` to also log metrics on training data.
+            Set ``metric_args={"classwise": True}`` to log per-class metrics.
+            Set ``metric_args={"watch_metric": "val_metric/map"}`` to configure the
+            metric used to select the best checkpoint.
+        loader_args:
+            Arguments for the PyTorch DataLoader. Should only be used in special cases
+            as default values are automatically set. Prefer to use the `batch_size` and
+            `num_workers` arguments instead. For details, see:
+            https://pytorch.org/docs/stable/data.html#torch.utils.data.DataLoader
+        save_checkpoint_args:
+            Arguments to configure the saving of checkpoints. The checkpoint frequency
+            can be set with ``save_checkpoint_args={"save_every_num_steps": 100}``.
+        torch_compile_args:
+            Arguments to configure model compilation with torch.compile. The arguments
+            are directly passed to torch.compile. Model compilation is disabled for most
+            models by default. Set ``torch_compile_args={"disable": True}`` to disable
+            it if you encounter any issues.
+        gradient_accumulation_steps:
+            Number of gradient accumulation steps. 'auto' automatically enables
+            gradient accumulation when batch_size is smaller than the model's default
+            batch size, using ``max(1, default_batch_size // batch_size)`` steps to
+            keep the effective batch size and learning rate close to the model defaults.
+            Set to 1 to explicitly disable gradient accumulation.
+        debug_args:
+            Debug configuration dict. `None` disables debugging; keys
+            configure individual debug tools. Supported keys are
+            ``underflow_overflow`` (detect inf/nan activations and weights via
+            forward hooks on all model modules) and ``nancapture`` (capture a
+            replayable bad-batch snapshot when parameter gradients become
+            non-finite). Reports/captures are written under ``out/debug/``.
+            ``underflow_overflow`` cannot be combined with
+            ``torch_compile_args={"disable": False}``.
+    """
+    tracker.track_training_started(
+        task_type="keypoint_detection",
+        model=model,
+        method="ltdetr",
+        batch_size=batch_size,
+        devices=devices,
+        steps=steps,
+    )
+    return _train_task(config_cls=KeypointDetectionTrainTaskConfig, **locals())
 
 
 def train_object_detection(
@@ -1529,6 +1707,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             transform_args=config.transform_args,
             # TODO (Lionel, 10/25): Handle ignore_index properly for object detection.
             ignore_index=getattr(config.data, "ignore_index", None),
+            # Only defined for keypoint detection.
+            flip_idx=getattr(config.data, "flip_idx", None),
             model_init_args=resolved_model_init_args,
             total_steps=no_auto(config.steps),
             num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
@@ -2063,6 +2243,7 @@ class TrainTaskConfig(PydanticConfig):
         "image_classification",
         "image_classification_multihead",
         "instance_segmentation",
+        "keypoint_detection",
         "panoptic_segmentation",
         "semantic_segmentation",
         "semantic_segmentation_multihead",
@@ -2119,6 +2300,23 @@ class InstanceSegmentationTrainTaskConfig(TrainTaskConfig):
         Field(discriminator="format"),
     ]
     task: Literal["instance_segmentation"] = "instance_segmentation"
+
+    @override
+    @field_validator("data", mode="before")
+    @classmethod
+    def _load_yaml_if_path(cls, v: Any) -> Any:
+        data_dict = data_helpers.load_data_yaml_if_path(
+            v, cls.model_fields["data"].annotation
+        )
+        return data_helpers.set_default_data_format(data_dict, default="yolo")
+
+
+class KeypointDetectionTrainTaskConfig(TrainTaskConfig):
+    data: Annotated[
+        Union[YOLOKeypointDetectionDataArgs, COCOKeypointDetectionDataArgs],
+        Field(discriminator="format"),
+    ]
+    task: Literal["keypoint_detection"] = "keypoint_detection"
 
     @override
     @field_validator("data", mode="before")

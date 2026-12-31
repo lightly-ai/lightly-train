@@ -519,6 +519,11 @@ class PoseTransformerConfig(PydanticConfig):
 
 
 class LTDETRPoseTransformerConfig(ConfigsNamespace):
+    class ViTTest(PoseTransformerConfig):
+        hidden_dim: int = 8
+        num_layers: int = 2
+        dim_feedforward: int = 32
+
     class ViTTiny(PoseTransformerConfig):
         hidden_dim: int = 192
         num_layers: int = 3

@@ -35,6 +35,9 @@ from lightly_train._pre_post_processing.keypoint_detection import (
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionPreprocessor,
 )
+from lightly_train._task_models.keypoint_detection_components.denoising import (
+    KeypointDenoisingQueries,
+)
 from lightly_train._task_models.keypoint_detection_components.pose_decoder import (
     PoseTransformer,
 )
@@ -238,6 +241,14 @@ class LTDETRKeypointDetection(
             keypoints=raw["pred_keypoints"],
         )
 
+    def _forward_train(
+        self, x: Tensor, denoising: KeypointDenoisingQueries | None = None
+    ) -> dict[str, Any]:
+        x = self.backbone(x)
+        x = self.encoder(x)
+        out: dict[str, Any] = self.decoder(x, denoising=denoising)
+        return out
+
     def freeze_backbone(self) -> None:
         self.backbone.eval()
         self.backbone.requires_grad_(False)
@@ -255,6 +266,22 @@ class LTDETRKeypointDetection(
                 m.convert_to_deploy()  # type: ignore[operator]
         self._deployed = True
         return self
+
+    def load_train_state_dict(
+        self, state_dict: dict[str, Any], strict: bool = True, assign: bool = False
+    ) -> Any:
+        """Load the state dict from a training checkpoint.
+
+        Loads the EMA weights if available, otherwise falls back to the model weights.
+        """
+        has_ema_weights = any(k.startswith("ema_model.model.") for k in state_dict)
+        prefix = "ema_model.model." if has_ema_weights else "model."
+        new_state_dict = {
+            name[len(prefix) :]: param
+            for name, param in state_dict.items()
+            if name.startswith(prefix)
+        }
+        return self.load_state_dict(new_state_dict, strict=strict, assign=assign)
 
     @torch.no_grad()
     def predict_batch(

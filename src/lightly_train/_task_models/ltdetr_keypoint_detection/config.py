@@ -27,6 +27,22 @@ LTDETR_POSE_MODEL_REGISTRY: ModelRegistry[LTDETRConfig] = ModelRegistry()
 
 
 class LTDETRv2PoseConfigRegistry(ConfigsNamespace):
+    @LTDETR_POSE_MODEL_REGISTRY.register(
+        "_ltdetrv2-pose-test", include_in_model_list=False
+    )
+    class EdgeCrafterECViTTest(LTDETRBaseConfig.ViTTest):
+        version: Literal["v2"] = "v2"
+        backbone_name: str = "edgecrafter/_ecvittest-notpretrained"
+        transformer: PoseTransformerConfig = Field(
+            default_factory=LTDETRPoseTransformerConfig.ViTTest
+        )
+        backbone_wrapper: ECViTBackboneWrapperConfig = Field(
+            default_factory=ECViTBackboneWrapperConfig
+        )
+        backbone_args: dict[str, Any] = Field(
+            default_factory=lambda: {"patch_size": 16}
+        )
+
     @LTDETR_POSE_MODEL_REGISTRY.register("ltdetrv2-pose-s")
     class EdgeCrafterECViTTiny(LTDETRBaseConfig.ViTTiny):
         version: Literal["v2"] = "v2"

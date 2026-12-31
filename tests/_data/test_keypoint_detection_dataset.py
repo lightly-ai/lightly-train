@@ -206,6 +206,26 @@ class TestYOLOKeypointDetectionDatasetArgs:
 
 
 class TestCOCOKeypointDetectionDataArgs:
+    def test_oks_sigmas(self, tmp_path: Path) -> None:
+        helpers.create_coco_keypoint_detection_dataset(tmp_path, num_keypoints=2)
+        assert _coco_data_args(tmp_path).oks_sigmas == [0.5, 0.5]
+        data_args = _coco_data_args(tmp_path, kpt_oks_sigmas=[0.1, 0.2])
+        assert data_args.oks_sigmas == [0.1, 0.2]
+
+    @pytest.mark.parametrize(
+        "kwargs, match",
+        [
+            ({"flip_idx": [0, 1]}, "'flip_idx'"),
+            ({"kpt_oks_sigmas": [0.1, 0.2]}, "'kpt_oks_sigmas'"),
+        ],
+    )
+    def test_get_train_args__invalid_keypoint_config(
+        self, tmp_path: Path, kwargs: dict[str, Any], match: str
+    ) -> None:
+        helpers.create_coco_keypoint_detection_dataset(tmp_path, num_keypoints=3)
+        with pytest.raises(ValueError, match=match):
+            _coco_data_args(tmp_path, **kwargs).get_train_args()
+
     def test_get_train_args(self, tmp_path: Path) -> None:
         helpers.create_coco_keypoint_detection_dataset(tmp_path)
         dataset_args = _coco_data_args(tmp_path).get_train_args()

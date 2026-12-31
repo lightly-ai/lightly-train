@@ -93,6 +93,9 @@ from lightly_train._task_models.linear_semantic_segmentation.train_model import 
 from lightly_train._task_models.ltdetr_instance_segmentation.train_model import (
     LTDETRInstanceSegmentationTrain,
 )
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
@@ -158,6 +161,7 @@ TASK_TRAIN_MODEL_CLASSES: list[type[TrainModel]] = [
     SemanticSegmentationMultiheadTrain,
     LTDETRObjectDetectionTrain,
     LTDETRInstanceSegmentationTrain,
+    LTDETRKeypointDetectionTrain,
     PicoDetObjectDetectionTrain,
 ]
 
@@ -169,6 +173,13 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
         "val_metric/map_50": "Val mAP@0.5",
         "val_metric/map_75": "Val mAP@0.75",
         "val_metric/map_small": "Val mAP (small)",
+        "val_metric/map_medium": "Val mAP (medium)",
+        "val_metric/map_large": "Val mAP (large)",
+    },
+    "keypoint_detection": {
+        "val_metric/map": "Val mAP@0.5:0.95",
+        "val_metric/map_50": "Val mAP@0.5",
+        "val_metric/map_75": "Val mAP@0.75",
         "val_metric/map_medium": "Val mAP (medium)",
         "val_metric/map_large": "Val mAP (large)",
     },
@@ -393,6 +404,7 @@ def get_transform_args(
     total_steps: int,
     num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
+    flip_idx: list[int] | None = None,
 ) -> tuple[TaskTransformArgs, TaskTransformArgs]:
     if (
         train_model_cls.task
@@ -405,6 +417,8 @@ def get_transform_args(
     transform_args = {} if transform_args is None else transform_args.copy()
     if ignore_index is not None:
         transform_args["ignore_index"] = ignore_index
+    if flip_idx is not None:
+        transform_args["flip_idx"] = flip_idx
     # Allows passing validation specific args via transform_args:
     # transform_args={
     #   "image_size": ..., # train only

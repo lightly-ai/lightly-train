@@ -46,6 +46,12 @@ from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
 from lightly_train._metrics.task_metric import AggregatedMetricValues, TaskMetricArgs
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
+from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
+    LTDETRKeypointDetectionTrainTransformArgs,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     DINOv2LTDETRObjectDetectionTrainArgsV2,
     LTDETRObjectDetectionTrain,
@@ -345,6 +351,26 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
     assert train_model_args.patch_size == 14
     assert train_transform_args.scale_jitter is not None
     assert train_transform_args.scale_jitter.divisible_by == 28
+
+
+@pytest.mark.parametrize("flip_idx", [None, [0, 2, 1]])
+def test_get_transform_args__flip_idx(flip_idx: list[int] | None) -> None:
+    train_transform_args, _ = get_transform_args(
+        train_model_cls=LTDETRKeypointDetectionTrain,
+        model_name="ltdetrv2-pose-s",
+        transform_args=None,
+        ignore_index=None,
+        model_init_args={},
+        total_steps=1000,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+        flip_idx=flip_idx,
+    )
+
+    assert isinstance(train_transform_args, LTDETRKeypointDetectionTrainTransformArgs)
+    assert train_transform_args.flip_idx == flip_idx
+    # Flips would swap left and right without a mapping.
+    assert (train_transform_args.random_flip is None) == (flip_idx is None)
 
 
 def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to_scale_jitter() -> (

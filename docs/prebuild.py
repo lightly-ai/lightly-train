@@ -18,6 +18,9 @@ from lightly_train._task_models.image_classification_multihead.train_model impor
 from lightly_train._task_models.linear_semantic_segmentation.train_model import (
     LinearSemanticSegmentationTrain,
 )
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
 from lightly_train._task_models.semantic_segmentation_multihead.train_model import (
     SemanticSegmentationMultiheadTrain,
 )
@@ -118,6 +121,8 @@ def dump_transform_args_for_tasks(dest_dir: Path) -> None:
             SemanticSegmentationMultiheadTrain,
             ImageClassificationMultiheadTrain,
             LinearSemanticSegmentationTrain,
+            # TODO(Lionel, 12/26): Remove once keypoint detection is documented.
+            LTDETRKeypointDetectionTrain,
         }:
             continue
         variants = [("", train_model_cls.__name__.lower())]
