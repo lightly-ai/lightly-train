@@ -20,6 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Generator, Literal, TypeVar
 
+import numpy as np
 import torch
 from filelock import FileLock
 from pytorch_lightning.accelerators.accelerator import Accelerator
@@ -68,6 +69,21 @@ def get_resume_interrupted(resume_interrupted: bool, resume: bool | None) -> boo
             f"set at the same time! Please only set 'resume_interrupted' as 'resume' "
             "is deprecated and will be removed in a future version."
         )
+
+
+def get_global_seed(seed: int, trained_steps: int) -> int:
+    """Return the global seed for a run that starts after the given number of steps.
+
+    Depends on the steps because a resumed run would otherwise repeat the data order and
+    augmentations from the start of the original run.
+    """
+    global_seed = int(
+        np.random.SeedSequence([seed, trained_steps]).generate_state(1)[0]
+    )
+    logger.info(
+        f"Using seed {seed} at step {trained_steps} (global seed {global_seed})."
+    )
+    return global_seed
 
 
 def get_checkpoint_path(checkpoint: PathLike) -> Path:

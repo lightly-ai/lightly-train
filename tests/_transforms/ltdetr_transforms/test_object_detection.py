@@ -54,6 +54,8 @@ from lightly_train._transforms.transform import (
 )
 from lightly_train.types import ObjectDetectionBatch, ObjectDetectionDatasetItem
 
+from ... import helpers
+
 
 def _get_channel_drop_args() -> ChannelDropArgs:
     return ChannelDropArgs(
@@ -413,6 +415,38 @@ class TestObjectDetectionTransform:
         assert tr_output["bboxes"].dtype == np.float64
         assert "class_labels" in tr_output
         assert tr_output["class_labels"].dtype == np.int64
+
+    def test__call__workers(self) -> None:
+        # Photometric distort is the only random transform. It has nested transforms
+        # that albumentations doesn't seed.
+        photometric_distort = _get_photometric_distort_args()
+        photometric_distort.prob = 1.0
+        transform_args = LTDETRObjectDetectionTransformArgs(
+            channel_drop=None,
+            num_channels=3,
+            photometric_distort=photometric_distort,
+            random_zoom_out=None,
+            random_iou_crop=None,
+            random_flip=None,
+            random_rotate_90=None,
+            random_rotate=None,
+            image_size=(32, 32),
+            bbox_params=_get_bbox_params(),
+            resize=None,
+            normalize=None,
+        )
+        transform_args.resolve_auto(model_init_args={})
+        outputs = helpers.transform_in_workers(
+            LTDETRObjectDetectionTransform(transform_args),
+            input={
+                "image": np.random.randint(0, 255, size=(32, 32, 3), dtype=np.uint8),
+                "bboxes": np.array([[0.5, 0.5, 0.4, 0.4]]),
+                "class_labels": np.array([1]),
+            },
+        )
+        helpers.assert_all_different(
+            [[out["image"].sum().item() for out in worker] for worker in outputs]
+        )
 
 
 class TestObjectDetectionCollateFunction:
