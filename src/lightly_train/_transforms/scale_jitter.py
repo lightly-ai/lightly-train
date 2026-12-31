@@ -118,6 +118,36 @@ class ScaleJitter(DualTransform):  # type: ignore[misc]
         return self._init_arg_names
 
 
+class ShrinkLargeImages(DualTransform):  # type: ignore[misc]
+    """Limit height and width of images with more than max_height * max_width pixels.
+
+    Other images are not changed. Height and width are limited independently and never
+    enlarged.
+    """
+
+    def __init__(self, *, max_height: int, max_width: int, p: float = 1.0):
+        super().__init__(p=p)
+        self.max_height = max_height
+        self.max_width = max_width
+
+    def apply(self, img: NDArrayImage, **params: Any) -> NDArrayImage:
+        height, width = img.shape[:2]
+        if height * width <= self.max_height * self.max_width:
+            return img
+        resize = Resize(
+            height=min(height, self.max_height), width=min(width, self.max_width)
+        )
+        return resize.apply(img=img, **params)  # type: ignore[no-any-return]
+
+    def apply_to_bboxes(self, bboxes: NDArrayBBoxes, **params: Any) -> NDArrayBBoxes:
+        # Bounding boxes are normalized.
+        return bboxes
+
+    # For compatibility with old Albumentations versions (1.3.1).
+    def get_transform_init_args_names(self) -> tuple[str, ...]:
+        return ("max_height", "max_width")
+
+
 class TorchVisionScaleJitter(v2.Transform):  # type: ignore
     """
     Resize an image to a random size from a list of sizes or a list of scales.

@@ -12,6 +12,7 @@
 # Modifications Copyright 2025 Lightly AG:
 # - added type hints for return values of the functions vit_small, vit_base, vit_large, and vit_giant2
 # - added overloads for get_intermediate_layers to specify the return type based on the input type
+# - use mask_token in the forward pass without masks
 
 import logging
 import math
@@ -312,8 +313,12 @@ class DinoVisionTransformer(nn.Module):
             x = torch.where(
                 masks.unsqueeze(-1), self.mask_token.to(x.dtype).unsqueeze(0), x
             )
+            cls_token = self.cls_token
+        else:
+            # Use the mask token so that DDP works without find_unused_parameters.
+            cls_token = self.cls_token + 0 * self.mask_token
 
-        x = torch.cat((self.cls_token.expand(x.shape[0], -1, -1), x), dim=1)
+        x = torch.cat((cls_token.expand(x.shape[0], -1, -1), x), dim=1)
         x = x + self.interpolate_pos_encoding(x, w, h)
 
         if self.register_tokens is not None:

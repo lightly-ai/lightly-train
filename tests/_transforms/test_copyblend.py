@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
 from lightly_train._transforms.copyblend import CopyBlend
@@ -142,3 +143,27 @@ class TestCopyBlend:
         np.testing.assert_allclose(
             result["keypoint_labels"].keypoints[0, 0] * size, keypoint + shift
         )
+
+    @pytest.mark.parametrize(
+        "area_threshold_image_size, expected",
+        # The objects have areas of 64 and 256 pixels in a 64x64 image.
+        [(None, 2), ((64, 64), 2), ((32, 32), 1), ((32, 64), 2), ((16, 16), 0)],
+    )
+    def test__call____area_threshold_image_size(
+        self, area_threshold_image_size: tuple[int, int] | None, expected: int
+    ) -> None:
+        batch = [
+            _make_item(
+                image=np.zeros((64, 64, 3), dtype=np.uint8),
+                bboxes=np.array([[0.25, 0.25, 0.125, 0.125], [0.5, 0.5, 0.25, 0.25]]),
+                class_labels=np.array([0, 1]),
+            )
+        ]
+        transform = CopyBlend(
+            area_threshold=30,
+            num_objects=10,
+            expand_ratios=(0.0, 0.0),
+            area_threshold_image_size=area_threshold_image_size,
+        )
+        result = transform(batch=batch)
+        assert len(result[0]["bboxes"]) - 2 == expected

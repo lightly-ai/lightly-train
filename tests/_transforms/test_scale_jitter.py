@@ -16,7 +16,11 @@ from torchvision import tv_tensors
 from lightly_train._data.yolo_oriented_object_detection_dataset import (
     TORCHVISION_GEQ_0_23_0,
 )
-from lightly_train._transforms.scale_jitter import ScaleJitter, TorchVisionScaleJitter
+from lightly_train._transforms.scale_jitter import (
+    ScaleJitter,
+    ShrinkLargeImages,
+    TorchVisionScaleJitter,
+)
 
 
 class TestRandomScaleJitter:
@@ -285,3 +289,31 @@ class TestTorchVisionScaleJitter:
         assert len(unique_shapes) > 1, (
             "Expected different sizes across iterations, got same size"
         )
+
+
+class TestShrinkLargeImages:
+    @pytest.mark.parametrize(
+        "image_size, expected",
+        [
+            ((20, 30), (20, 30)),
+            # Not more than 40 * 60 pixels.
+            ((80, 30), (80, 30)),
+            ((100, 30), (40, 30)),
+            ((20, 200), (20, 60)),
+            ((100, 100), (40, 60)),
+        ],
+    )
+    def test__call__(
+        self, image_size: tuple[int, int], expected: tuple[int, int]
+    ) -> None:
+        transform = Compose(
+            [ShrinkLargeImages(max_height=40, max_width=60)],
+            bbox_params=BboxParams(format="yolo", label_fields=["class_labels"]),
+        )
+        image = np.random.randint(0, 256, (*image_size, 3), dtype=np.uint8)
+        bboxes = np.array([[0.4, 0.6, 0.2, 0.4]])
+        out = transform(image=image, bboxes=bboxes, class_labels=np.array([1]))
+        assert out["image"].shape == (*expected, 3)
+        if image_size == expected:
+            np.testing.assert_array_equal(out["image"], image)
+        np.testing.assert_allclose(out["bboxes"], bboxes, rtol=1e-6)

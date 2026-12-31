@@ -751,9 +751,9 @@ def _self_attention(
 ) -> Tensor:
     # PyTorch uses a fast path if query, key, and value are the same object. It cannot
     # be exported with a dynamic batch size.
-    output: Tensor = attention(query=x, key=x, value=x.view_as(x), attn_mask=attn_mask)[
-        0
-    ]
+    output: Tensor = attention(
+        query=x, key=x, value=x.view_as(x), attn_mask=attn_mask, need_weights=False
+    )[0]
     return output
 
 
