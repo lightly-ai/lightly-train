@@ -20,12 +20,13 @@ from lightly_train._task_models.ltdetr_components.denoising import (
 from lightly_train._task_models.ltdetr_components.dfine_criterion import DFINECriterion
 from lightly_train._task_models.ltdetr_components.matcher import HungarianMatcher
 
-_NUM_TARGETS = [[0, 0], [1, 1], [0, 1, 4], [12, 3, 0]]
-_NUM_TARGETS_IDS = ["empty", "one", "uneven", "more_targets_than_queries"]
-
 
 class TestDFINECriterion:
-    @pytest.mark.parametrize("num_targets", _NUM_TARGETS, ids=_NUM_TARGETS_IDS)
+    @pytest.mark.parametrize(
+        "num_targets",
+        [[0, 0], [1, 1], [0, 1, 4], [12, 3, 0]],
+        ids=["empty", "one", "uneven", "more_targets_than_queries"],
+    )
     @pytest.mark.parametrize("nan_boxes", [True, False])
     def test_forward__matches_per_image_reference(
         self, num_targets: list[int], nan_boxes: bool
@@ -86,7 +87,11 @@ class TestDFINECriterion:
             _box_grad(losses, outputs), _box_grad(expected, outputs)
         )
 
-    @pytest.mark.parametrize("num_targets", _NUM_TARGETS, ids=_NUM_TARGETS_IDS)
+    @pytest.mark.parametrize(
+        "num_targets",
+        [[0, 0], [1, 1], [0, 1, 4], [12, 3, 0]],
+        ids=["empty", "one", "uneven", "more_targets_than_queries"],
+    )
     @pytest.mark.parametrize("boxes_weight_format", [None, "iou", "giou"])
     def test_forward__all_layers_match_single_layers(
         self,
@@ -139,7 +144,11 @@ class TestDFINECriterion:
             _box_grad(expected, outputs),
         )
 
-    @pytest.mark.parametrize("num_targets", _NUM_TARGETS, ids=_NUM_TARGETS_IDS)
+    @pytest.mark.parametrize(
+        "num_targets",
+        [[0, 0], [1, 1], [0, 1, 4], [12, 3, 0]],
+        ids=["empty", "one", "uneven", "more_targets_than_queries"],
+    )
     def test_forward__ddf_matches_reference(self, num_targets: list[int]) -> None:
         torch.manual_seed(0)
         outputs, targets = _create_training_batch(num_targets)
@@ -338,7 +347,7 @@ def _ddf_loss_reference(
     for is_matched, weight in zip([True, False], pos_neg_weights):
         if losses[is_matched]:
             loss = loss + weight * torch.stack(losses[is_matched]).mean()
-    return 1.5 * loss / sum(pos_neg_weights)
+    return 1.5 * loss / (pos_neg_weights[0] + pos_neg_weights[1])
 
 
 def _box_grad(losses: dict[str, Tensor], outputs: dict[str, Tensor]) -> Tensor:
