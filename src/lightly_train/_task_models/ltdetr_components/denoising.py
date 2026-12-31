@@ -135,30 +135,12 @@ def get_contrastive_denoising_queries(
         input_query_bbox = box_xyxy_to_cxcywh(known_bbox)
         input_query_bbox_unact = inverse_sigmoid(input_query_bbox)
 
-    tgt_size = num_denoising + num_queries
-    attn_mask = torch.full([tgt_size, tgt_size], False, dtype=torch.bool, device=device)
-    # match query cannot see the reconstruction
-    attn_mask[num_denoising:, :num_denoising] = True
-
-    # reconstruct cannot see each other
-    for i in range(num_group):
-        if i == 0:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1),
-                max_gt_num * 2 * (i + 1) : num_denoising,
-            ] = True
-        if i == num_group - 1:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1), : max_gt_num * i * 2
-            ] = True
-        else:
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1),
-                max_gt_num * 2 * (i + 1) : num_denoising,
-            ] = True
-            attn_mask[
-                max_gt_num * 2 * i : max_gt_num * 2 * (i + 1), : max_gt_num * 2 * i
-            ] = True
+    attn_mask = get_attention_mask(
+        num_groups=num_group,
+        group_size=2 * max_gt_num,
+        num_queries=num_queries,
+        device=device,
+    )
 
     dn_meta = {
         "dn_positive_idx": dn_positive_idx,
@@ -172,3 +154,16 @@ def get_contrastive_denoising_queries(
         attn_mask=attn_mask,
         meta=dn_meta,
     )
+
+
+def get_attention_mask(
+    *, num_groups: int, group_size: int, num_queries: int, device: torch.device
+) -> Tensor:
+    """Returns a mask that is True where attention is blocked.
+
+    - Matching queries cannot see denoising queries.
+    - Denoising queries can see their own group and the matching queries.
+    """
+    group = torch.arange(num_groups, device=device).repeat_interleave(group_size)
+    group = torch.cat([group, group.new_full((num_queries,), num_groups)])
+    return (group[:, None] != group) & (group < num_groups)
