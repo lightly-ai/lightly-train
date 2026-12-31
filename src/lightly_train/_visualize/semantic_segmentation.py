@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import torch
 from PIL import Image
 from PIL.Image import Image as PILImage
 from torch import Tensor
@@ -26,7 +25,8 @@ class SemanticSegmentationTaskStepVisualization:
     image_normalize: dict[str, tuple[float, ...]] | None
     max_images: int
     alpha: float
-    logits: list[Tensor] | None = None
+    # Predicted class of every pixel, one (H, W) tensor per drawn image.
+    pred_masks: list[Tensor] | None = None
 
     def create_label_image(self) -> PILImage | None:
         return plot_semantic_segmentation_labels(
@@ -38,11 +38,11 @@ class SemanticSegmentationTaskStepVisualization:
         )
 
     def create_prediction_image(self) -> PILImage | None:
-        if self.logits is None:
+        if self.pred_masks is None:
             return None
         return plot_semantic_segmentation_predictions(
             batch=self.batch,
-            logits=self.logits,
+            pred_masks=self.pred_masks,
             class_names=self.class_names,
             image_normalize=self.image_normalize,
             max_images=self.max_images,
@@ -118,7 +118,7 @@ def plot_semantic_segmentation_labels(
 
 def plot_semantic_segmentation_predictions(
     batch: MaskSemanticSegmentationBatch,
-    logits: list[Tensor],
+    pred_masks: list[Tensor],
     class_names: dict[int, str],
     max_images: int,
     image_normalize: dict[str, tuple[float, ...]] | None,
@@ -128,7 +128,9 @@ def plot_semantic_segmentation_predictions(
 
     Args:
         batch: Semantic segmentation batch with images.
-        logits: List of per-image logit tensors of shape (C, H, W).
+        pred_masks: List of per-image tensors of shape (H, W) with the predicted internal
+            class index of every pixel. Must have at least max_images entries or one for
+            every image in the batch.
         class_names: A dict mapping internal class IDs to class names.
         max_images: Maximum number of images to include in the grid.
         image_normalize: Optional dict with "mean" and "std" tuples used to
@@ -160,8 +162,7 @@ def plot_semantic_segmentation_predictions(
             )
 
         img = torchvision_functional.to_pil_image(image_tensor).convert("RGB")
-        logits_i = logits[i].cpu()
-        pred_mask = torch.argmax(logits_i, dim=0)
+        pred_mask = pred_masks[i].cpu()
 
         overlay = utils._build_semantic_mask_overlay(
             mask=pred_mask, size=img.size, class_names=class_names

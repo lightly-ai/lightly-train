@@ -377,7 +377,7 @@ class DINOv2EoMTSemanticSegmentationTrain(TrainModel):
         )
         num_blocks = self.model.backbone.n_blocks
         losses = {}
-        pred_logits: list[Tensor] | None = None
+        viz_pred_masks: list[Tensor] | None = None
         for i, (block_idx, mask_logits, class_logits) in enumerate(
             zip(
                 # Add +1 to num_blocks for final output.
@@ -413,7 +413,9 @@ class DINOv2EoMTSemanticSegmentationTrain(TrainModel):
                     self.val_metrics.update_with_predictions(
                         pred[None, ...], targ[None, ...]
                     )
-                pred_logits = [p.detach() for p in logits]
+                viz_pred_masks = [
+                    pred.argmax(dim=0) for pred in logits[: self.viz_max_images]
+                ]
 
         # Compute the total loss.
         loss = self.criterion.loss_total(losses_all_layers=losses)
@@ -426,7 +428,7 @@ class DINOv2EoMTSemanticSegmentationTrain(TrainModel):
             visualization=(
                 semantic_segmentation.SemanticSegmentationTaskStepVisualization(
                     batch=batch,
-                    logits=pred_logits,
+                    pred_masks=viz_pred_masks,
                     class_names=self.model.included_classes,
                     image_normalize=self.model.image_normalize,
                     max_images=self.viz_max_images,

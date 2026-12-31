@@ -235,7 +235,7 @@ class LinearSemanticSegmentationTrain(TrainModel):
             )
 
         loss = torch.tensor(0.0, device=images[0].device)
-        viz_logits: list[Tensor] = []
+        viz_pred_masks: list[Tensor] = []
         for logit_sum, logit_count, image_mask in zip(logit_sums, logit_counts, masks):
             # Average the logits in the regions of overlap.
             image_logits = logit_sum / logit_count
@@ -243,12 +243,11 @@ class LinearSemanticSegmentationTrain(TrainModel):
             image_logits = image_logits.unsqueeze(0)  # Add batch dimension.
             image_mask = image_mask.unsqueeze(0)  # Add batch dimension.
             loss += self.criterion(image_logits, image_mask)
-            self.val_metrics.update_with_predictions(
-                image_logits.argmax(dim=1), image_mask
-            )
+            pred_mask = image_logits.argmax(dim=1)
+            self.val_metrics.update_with_predictions(pred_mask, image_mask)
 
-            if len(viz_logits) < self.viz_max_images:
-                viz_logits.append(image_logits.squeeze(0).cpu())
+            if len(viz_pred_masks) < self.viz_max_images:
+                viz_pred_masks.append(pred_mask.squeeze(0))
         loss /= len(images)
 
         self.val_metrics.update_with_losses({"loss": loss.detach()}, weight=len(images))
@@ -259,7 +258,7 @@ class LinearSemanticSegmentationTrain(TrainModel):
             visualization=(
                 semantic_segmentation.SemanticSegmentationTaskStepVisualization(
                     batch=batch,
-                    logits=viz_logits,
+                    pred_masks=viz_pred_masks,
                     class_names=self.model.included_classes,
                     image_normalize=self.model.image_normalize,
                     max_images=self.viz_max_images,
