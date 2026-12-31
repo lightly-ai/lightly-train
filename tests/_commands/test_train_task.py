@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 
 import lightly_train
-from lightly_train._commands import train_task
+from lightly_train._commands import common_helpers, train_task
 from lightly_train._commands.train_task import (
     ImageClassificationMulticlassTrainTaskConfig,
     ImageClassificationMultiheadMulticlassTrainTaskConfig,
@@ -895,7 +896,7 @@ def test_train_semantic_segmentation__resume_interrupted__seed(tmp_path: Path) -
         helpers.create_semantic_segmentation_masks(masks, files=4)
         data[split] = {"images": images, "masks": masks}
     with helpers.record_train_dataloader_seeds() as seeds:
-        for steps, resume_interrupted in [(1, False), (2, True)]:
+        for steps, resume_interrupted, trained_steps in [(1, False, 0), (2, True, 1)]:
             lightly_train.train_semantic_segmentation(
                 out=tmp_path / "out",
                 data=data,
@@ -909,6 +910,10 @@ def test_train_semantic_segmentation__resume_interrupted__seed(tmp_path: Path) -
                 steps=steps,
                 resume_interrupted=resume_interrupted,
             )
+            global_seed = common_helpers.get_global_seed(
+                seed=0, trained_steps=trained_steps
+            )
+            assert os.environ["PL_GLOBAL_SEED"] == str(global_seed)
     assert len(seeds) >= 2
     helpers.assert_all_different(seeds)
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -21,7 +22,7 @@ from torch.nn import Module
 from torchvision import models
 
 from lightly_train._checkpoint import Checkpoint
-from lightly_train._commands import train, train_helpers
+from lightly_train._commands import common_helpers, train, train_helpers
 from lightly_train._commands.train import (
     CLITrainConfig,
     FunctionTrainConfig,
@@ -138,7 +139,8 @@ def test_pretrain__resume_interrupted__seed(tmp_path: Path) -> None:
     data = tmp_path / "data"
     helpers.create_images(image_dir=data, files=4)
     with helpers.record_train_dataloader_seeds() as seeds:
-        for epochs, resume_interrupted in [(1, False), (2, True)]:
+        # One epoch has two steps.
+        for epochs, resume_interrupted, trained_steps in [(1, False, 0), (2, True, 2)]:
             train.pretrain(
                 out=tmp_path / "out",
                 data=data,
@@ -151,6 +153,10 @@ def test_pretrain__resume_interrupted__seed(tmp_path: Path) -> None:
                 accelerator="cpu",
                 resume_interrupted=resume_interrupted,
             )
+            global_seed = common_helpers.get_global_seed(
+                seed=0, trained_steps=trained_steps
+            )
+            assert os.environ["PL_GLOBAL_SEED"] == str(global_seed)
     assert len(seeds) >= 2
     helpers.assert_all_different(seeds)
 

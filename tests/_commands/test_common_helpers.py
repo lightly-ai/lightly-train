@@ -1152,22 +1152,10 @@ def test_get_global_batch_size__error() -> None:
         )
 
 
-def test_get_resume_seed(tmp_path: Path) -> None:
-    ckpt_path = tmp_path / "last.ckpt"
-    seeds = []
-    for seed, step in [(0, -1), (0, 10), (0, 20), (1, 10), (0, 10)]:
-        torch.save({"step": step}, ckpt_path)
-        seeds.append(
-            common_helpers.get_resume_seed(
-                seed=seed, ckpt_path=ckpt_path, step_key="step"
-            )
-        )
-    helpers.assert_all_different(seeds[:4])
-    assert seeds[1] == seeds[4]
-
-
-def test_get_resume_seed__no_checkpoint(tmp_path: Path) -> None:
-    seed = common_helpers.get_resume_seed(
-        seed=5, ckpt_path=tmp_path / "last.ckpt", step_key="step"
-    )
-    assert seed == 5
+def test_get_global_seed() -> None:
+    seeds = [
+        common_helpers.get_global_seed(seed=seed, trained_steps=trained_steps)
+        for seed, trained_steps in [(0, 0), (0, 10), (0, 20), (1, 0), (1, 10)]
+    ]
+    helpers.assert_all_different(seeds)
+    assert common_helpers.get_global_seed(seed=0, trained_steps=10) == seeds[1]

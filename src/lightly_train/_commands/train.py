@@ -43,7 +43,10 @@ from lightly_train._models import package_helpers
 from lightly_train._models.model_wrapper import ModelWrapper
 from lightly_train._optim.optimizer_args import OptimizerArgs
 from lightly_train._optim.optimizer_type import OptimizerType
-from lightly_train._torch_helpers import _torch_weights_only_false
+from lightly_train._torch_helpers import (
+    _torch_weights_only_false,
+    load_checkpoint_metadata,
+)
 from lightly_train._transforms.transform import MethodTransformArgs
 from lightly_train.types import PathLike
 
@@ -334,18 +337,17 @@ def train_from_config(config: TrainConfig, called_via_train: bool = False) -> No
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
-    seed = config.seed
+    trained_steps = 0
     if config.resume_interrupted:
         config.callbacks = callback_helpers.get_callback_args(
             callback_args=config.callbacks
         )
-        seed = common_helpers.get_resume_seed(
-            seed=seed,
-            ckpt_path=train_helpers.get_last_checkpoint_path(
-                out=out_dir, callback_args=config.callbacks
-            ),
-            step_key="global_step",
+        ckpt_path = train_helpers.get_last_checkpoint_path(
+            out=out_dir, callback_args=config.callbacks
         )
+        if ckpt_path.exists():
+            trained_steps = load_checkpoint_metadata(ckpt_path)["global_step"]
+    seed = common_helpers.get_global_seed(seed=config.seed, trained_steps=trained_steps)
     pytorch_lightning.seed_everything(seed=seed, workers=True)
     config.transform_args = train_helpers.get_transform_args(
         method=config.method, transform_args=config.transform_args

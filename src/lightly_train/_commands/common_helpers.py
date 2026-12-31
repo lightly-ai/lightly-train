@@ -32,7 +32,6 @@ from torch.nn import Module
 from torch.utils.data import Dataset
 
 from lightly_train import _distributed as distributed_helpers
-from lightly_train import _torch_helpers
 from lightly_train._data import cache, file_helpers
 from lightly_train._data._serialize import memory_mapped_sequence
 from lightly_train._data._serialize.memory_mapped_sequence import (
@@ -72,17 +71,19 @@ def get_resume_interrupted(resume_interrupted: bool, resume: bool | None) -> boo
         )
 
 
-def get_resume_seed(seed: int, ckpt_path: PathLike, step_key: str) -> int:
-    """Return a seed that depends on the step of the checkpoint.
+def get_global_seed(seed: int, trained_steps: int) -> int:
+    """Return the global seed for a run that starts after the given number of steps.
 
-    With the original seed, a resumed run repeats the data order and augmentations from
-    the start of the original run. Returns the original seed if there is no checkpoint.
+    Depends on the steps because a resumed run would otherwise repeat the data order and
+    augmentations from the start of the original run.
     """
-    if not Path(ckpt_path).exists():
-        return seed
-    step = _torch_helpers.load_checkpoint_metadata(ckpt_path)[step_key]
-    # The step is -1 if no step was trained.
-    return int(np.random.SeedSequence([seed, step + 1]).generate_state(1)[0])
+    global_seed = int(
+        np.random.SeedSequence([seed, trained_steps]).generate_state(1)[0]
+    )
+    logger.info(
+        f"Using seed {seed} at step {trained_steps} (global seed {global_seed})."
+    )
+    return global_seed
 
 
 def get_checkpoint_path(checkpoint: PathLike) -> Path:
