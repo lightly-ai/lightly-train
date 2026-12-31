@@ -10,6 +10,7 @@ from __future__ import annotations
 import albumentations as A
 from albumentations.pytorch.transforms import ToTensorV2
 
+from lightly_train._transforms.normalize import NormalizeDtypeAware
 from lightly_train.types import (
     TransformInput,
     TransformOutput,
@@ -29,7 +30,7 @@ class EmbeddingTransform:
         self.transform = A.Compose(
             [
                 A.Resize(height=image_size[0], width=image_size[1]),
-                A.Normalize(mean=mean, std=std, max_pixel_value=255.0),
+                NormalizeDtypeAware(mean=mean, std=std),
                 ToTensorV2(),
             ]
         )
