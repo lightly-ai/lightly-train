@@ -626,7 +626,7 @@ def train_keypoint_detection(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -719,8 +719,10 @@ def train_keypoint_detection(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision

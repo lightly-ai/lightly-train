@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import sys
@@ -73,6 +74,14 @@ from lightly_train.errors import LightlyTrainError
 from .. import helpers
 
 pytestmark = pytest.mark.requires(ALBUMENTATIONS_GEQ_2_0_0, TORCHMETRICS_GEQ_1_5)
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in dir(train_task) if name.startswith("train_")]
+)
+def test_train__default_precision(name: str) -> None:
+    function = getattr(train_task, name)
+    assert inspect.signature(function).parameters["precision"].default == "auto"
 
 
 def test_train_image_classification__multiclass(tmp_path: Path) -> None:
