@@ -9,13 +9,17 @@
 from __future__ import annotations
 
 import itertools
+import multiprocessing
+from typing import Any, Literal
 
 import numpy as np
 import pytest
 from albumentations import BboxParams
 from numpy.typing import NDArray
 from torch import Tensor
+from torch.utils.data import DataLoader
 
+from lightly_train._data.infinite_cycle_iterator import InfiniteCycleIterator
 from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionCopyBlendArgs,
     LTDETRObjectDetectionMixUpArgs,
@@ -23,6 +27,9 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionTrainTransformArgs,
     LTDETRObjectDetectionValTransformArgs,
     LTDETRv2ObjectDetectionTrainTransformArgs,
+)
+from lightly_train._task_models.picodet_object_detection.transforms import (
+    PicoDetObjectDetectionTrainTransformArgs,
 )
 from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionCollateFunction,
@@ -199,6 +206,40 @@ def _get_bbox_params() -> BboxParams:
         label_fields=["class_labels"],
         min_area=0,
         min_visibility=0.0,
+    )
+
+
+def _get_item() -> ObjectDetectionDatasetItem:
+    return {
+        "image_path": "img.png",
+        "image": np.zeros((64, 64, 3), dtype=np.uint8),
+        "bboxes": np.array([[0.5, 0.5, 0.4, 0.4]]),
+        "classes": np.array([1], dtype=np.int64),
+        "original_size": (64, 64),
+    }
+
+
+def _get_scale_jitter_collate_fn(
+    *,
+    scale_jitter: dict[str, Any] | None,
+    transform_args_cls: type[
+        LTDETRObjectDetectionTransformArgs
+    ] = LTDETRObjectDetectionTrainTransformArgs,
+    split: Literal["train", "val"] = "train",
+) -> LTDETRObjectDetectionCollateFunction:
+    if scale_jitter is not None:
+        scale_jitter = {"step_stop": None, **scale_jitter}
+    transform_args = transform_args_cls.model_validate(
+        {
+            "image_size": _get_image_size(),
+            "scale_jitter": scale_jitter,
+            "mixup": None,
+            "copyblend": None,
+        }
+    )
+    transform_args.resolve_auto(model_init_args={})
+    return LTDETRObjectDetectionCollateFunction(
+        split=split, transform_args=transform_args
     )
 
 
@@ -438,6 +479,135 @@ class TestObjectDetectionCollateFunction:
         assert collate_fn.requires_dataloader_reinitialization() is True
         collate_fn.mark_dataloader_as_reinitialized()
         assert collate_fn.requires_dataloader_reinitialization() is False
+
+    @pytest.mark.parametrize(
+        "transform_args_cls, scale_jitter, expected",
+        [
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                # The largest area is neither the largest height nor the last size.
+                {"sizes": [(32, 160), (96, 128), (128, 64)], "divisible_by": None},
+                (96, 128),
+            ),
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                {"sizes": [(32, 32), (90, 90)], "divisible_by": 32, "prob": 0.5},
+                (96, 96),
+            ),
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                {
+                    "sizes": None,
+                    "min_scale": 0.5,
+                    "max_scale": 2.0,
+                    "num_scales": 4,
+                    "divisible_by": 32,
+                },
+                (128, 128),
+            ),
+            # Batches without scale jitter use the image size.
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                {"sizes": [(32, 32)], "divisible_by": None, "prob": 0.5},
+                (64, 64),
+            ),
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                {"sizes": [(32, 32)], "divisible_by": None, "step_stop": 5},
+                (64, 64),
+            ),
+            # The image size is never used without scale jitter.
+            (
+                LTDETRObjectDetectionTrainTransformArgs,
+                {"sizes": [(32, 32), (48, 48)], "divisible_by": None},
+                (48, 48),
+            ),
+            (PicoDetObjectDetectionTrainTransformArgs, {}, (128, 128)),
+        ],
+    )
+    def test__call____largest_scale_jitter_size(
+        self,
+        transform_args_cls: type[LTDETRObjectDetectionTransformArgs],
+        scale_jitter: dict[str, Any],
+        expected: tuple[int, int],
+    ) -> None:
+        collate_fn = _get_scale_jitter_collate_fn(
+            scale_jitter=scale_jitter, transform_args_cls=transform_args_cls
+        )
+        assert collate_fn.uses_step_dependent_worker_state() is True
+        batch = [_get_item(), _get_item()]
+
+        for step in range(2):
+            collate_fn.set_step(step)
+            for _ in range(5):
+                out = collate_fn(batch)
+                assert out["image"].shape == (2, 3, *expected)
+                for bboxes in out["bboxes"]:
+                    np.testing.assert_allclose(
+                        bboxes, [[0.5, 0.5, 0.4, 0.4]], rtol=1e-5
+                    )
+
+        # Sizes are random again from the third step on.
+        collate_fn.set_step(2)
+        sizes = {tuple(collate_fn(batch)["image"].shape[-2:]) for _ in range(30)}
+        assert sizes != {expected}
+
+    @pytest.mark.parametrize(
+        "split, scale_jitter",
+        [
+            ("val", {"sizes": [(32, 32), (64, 64)], "step_stop": None}),
+            ("train", {"sizes": [(32, 32), (128, 128)], "prob": 0.0}),
+            ("train", None),
+        ],
+    )
+    def test__call____largest_scale_jitter_size_inactive(
+        self, split: Literal["train", "val"], scale_jitter: dict[str, Any] | None
+    ) -> None:
+        collate_fn = _get_scale_jitter_collate_fn(
+            scale_jitter=scale_jitter, split=split
+        )
+        assert collate_fn.uses_step_dependent_worker_state() is False
+        sizes = {
+            tuple(collate_fn([_get_item()])["image"].shape[-2:]) for _ in range(30)
+        }
+        assert sizes == ({(32, 32), (64, 64)} if split == "val" else {(64, 64)})
+
+    @pytest.mark.parametrize("start_step, num_workers", [(0, 2), (2, 0)])
+    def test_set_step__largest_scale_jitter_size_dataloader(
+        self, start_step: int, num_workers: int
+    ) -> None:
+        # The largest size is rare to make random draws distinguishable.
+        collate_fn = _get_scale_jitter_collate_fn(
+            scale_jitter={"sizes": [(32, 32)] * 99 + [(128, 128)], "divisible_by": None}
+        )
+        # Fork is much faster than spawn but not available on Windows.
+        use_fork = num_workers > 0 and "fork" in multiprocessing.get_all_start_methods()
+        dataloader: DataLoader[Any] = DataLoader(
+            [_get_item() for _ in range(12)],  # type: ignore[arg-type]
+            batch_size=1,
+            num_workers=num_workers,
+            collate_fn=collate_fn,
+            multiprocessing_context="fork" if use_fork else None,
+        )
+        iterator = InfiniteCycleIterator(dataloader)
+        gradient_accumulation_steps = 2
+
+        # Same sequence as in the training loop.
+        reinit_steps = []
+        sizes = []
+        for step in range(start_step, start_step + 5):
+            collate_fn.set_step(step)
+            if collate_fn.requires_dataloader_reinitialization():
+                iterator.reset()
+                collate_fn.mark_dataloader_as_reinitialized()
+                reinit_steps.append(step)
+            for _ in range(gradient_accumulation_steps):
+                sizes.append(tuple(next(iterator)["image"].shape[-2:]))
+
+        assert reinit_steps == [2]
+        num_largest = (2 - start_step) * gradient_accumulation_steps
+        assert sizes[:num_largest] == [(128, 128)] * num_largest
+        assert (32, 32) in sizes[num_largest:]
 
 
 class TestObjectDetectionTransformBboxFilter:

@@ -41,7 +41,7 @@ from lightly_train._transforms.random_photometric_distort import (
     RandomPhotometricDistort,
 )
 from lightly_train._transforms.random_zoom_out import RandomZoomOut
-from lightly_train._transforms.transform import ActivationPolicyArgs
+from lightly_train._transforms.transform import ActivationPolicyArgs, ResizeArgs
 from lightly_train.types import NDArrayBBoxes, NDArrayClasses
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,19 @@ def resolve_image_size_for_patch_size(
     return (
         math.ceil(default_image_size[0] / divisor) * divisor,
         math.ceil(default_image_size[1] / divisor) * divisor,
+    )
+
+
+def resolve_image_size_from_resize(
+    resize: ResizeArgs | None, *, default_image_size: tuple[int, int]
+) -> tuple[int, int]:
+    """Return the resize size. Uses the default for sides that are not set."""
+    if resize is None:
+        return default_image_size
+    height, width = default_image_size
+    return (
+        height if resize.height == "auto" else resize.height,
+        width if resize.width == "auto" else resize.width,
     )
 
 

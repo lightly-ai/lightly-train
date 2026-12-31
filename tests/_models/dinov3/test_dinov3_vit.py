@@ -6,6 +6,7 @@
 # LICENSE file in the root directory of this source tree.
 #
 
+import pytest
 import torch
 
 from lightly_train._models.dinov3.dinov3_src.models.vision_transformer import (
@@ -24,6 +25,19 @@ class TestDINOv3ViTModelWrapper:
 
         for name, module in feature_extractor.named_modules():
             assert module.training, name
+
+    def test_init__does_not_change_dynamo_config(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = torch._dynamo.config
+        monkeypatch.setattr(config, "automatic_dynamic_shapes", True)
+        # Not available in old torch versions.
+        limit = getattr(config, "accumulated_cache_size_limit", None)
+
+        vit_small()
+
+        assert config.automatic_dynamic_shapes
+        assert getattr(config, "accumulated_cache_size_limit", None) == limit
 
     def test_feature_dim(self) -> None:
         model = vit_small()
