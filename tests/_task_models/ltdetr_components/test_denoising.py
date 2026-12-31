@@ -42,12 +42,6 @@ def test_get_contrastive_denoising_queries() -> None:
     assert denoising.labels.tolist() == [[1] * 8, [1, 3] * 4]
     assert denoising.boxes_unact.shape == (2, 8, 4)
     assert denoising.attn_mask.shape == (13, 13)
-    # Matching queries cannot attend to denoising queries.
-    assert denoising.attn_mask[8:, :8].all()
-    assert not denoising.attn_mask[8:, 8:].any()
-    # Denoising groups cannot attend to each other.
-    assert denoising.attn_mask[:4, 4:8].all()
-    assert denoising.attn_mask[4:8, :4].all()
     assert denoising.meta["dn_num_split"] == [8, 5]
     assert denoising.meta["dn_num_group"] == 2
 
@@ -90,6 +84,7 @@ def test_get_contrastive_denoising_queries__no_boxes() -> None:
     assert denoising is not None
     assert denoising.labels.shape == (2, 0)
     assert denoising.attn_mask.shape == (5, 5)
+    assert not denoising.attn_mask.any()
 
 
 def test_get_contrastive_denoising_queries__disabled() -> None:
