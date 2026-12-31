@@ -7,8 +7,10 @@
 #
 from __future__ import annotations
 
+import random
 from typing import Any
 
+import numpy as np
 from albumentations import (
     ChannelShuffle,
     ColorJitter,
@@ -92,6 +94,13 @@ class RandomPhotometricDistort(ImageOnlyTransform):  # type: ignore[misc]
                 ChannelShuffle(p=p),
             ]
         )
+
+    def set_random_state(
+        self, random_generator: np.random.Generator, py_random: random.Random
+    ) -> None:
+        super().set_random_state(random_generator, py_random)
+        # Albumentations doesn't know about the nested transform.
+        self.transform.set_random_state(random_generator, py_random)
 
     def apply(self, img: NDArrayImage, **params: dict[str, Any]) -> NDArrayImage:
         """Apply the random photometric distort transform to the image.

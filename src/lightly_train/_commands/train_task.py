@@ -1546,7 +1546,16 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
-    fabric.seed_everything(seed=config.seed, workers=True)
+    trained_steps = 0
+    if config.resume_interrupted:
+        ckpt_path = helpers.get_checkpoint_path(out_dir, best_or_last="last")
+        if ckpt_path.exists():
+            # The checkpoint contains the index of the last step.
+            trained_steps = (
+                _torch_helpers.load_checkpoint_metadata(ckpt_path)["step"] + 1
+            )
+    seed = common_helpers.get_global_seed(seed=config.seed, trained_steps=trained_steps)
+    fabric.seed_everything(seed=seed, workers=True)
     _torch_helpers.set_warn_on_accumulate_grad_stream_mismatch(False)
 
     config.float32_matmul_precision = (

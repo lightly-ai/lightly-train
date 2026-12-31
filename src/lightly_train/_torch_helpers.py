@@ -10,11 +10,13 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import Iterable
-from typing import Any, Callable, Generator
+from typing import Any, Callable, Dict, Generator, cast
 
 import torch
 from torch import Tensor
 from torch.nn import Module
+
+from lightly_train.types import PathLike
 
 
 # TODO(Guarin, 12/25): When you remove this context manager, also remove
@@ -31,6 +33,15 @@ def _torch_weights_only_false() -> Generator[None, None, None]:
             os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = previous_state
         else:
             del os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"]
+
+
+def load_checkpoint_metadata(path: PathLike) -> dict[str, Any]:
+    """Load a checkpoint without tensor data if supported, otherwise on the CPU."""
+    try:
+        ckpt = torch.load(path, map_location="meta", weights_only=False)
+    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    return cast(Dict[str, Any], ckpt)
 
 
 def autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[None]:

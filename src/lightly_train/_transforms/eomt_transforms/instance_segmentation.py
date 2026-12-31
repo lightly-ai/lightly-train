@@ -14,6 +14,7 @@ import torch
 from albumentations import BboxParams, Compose
 from torch import Tensor
 
+from lightly_train._transforms.albumentations_helpers import seed_in_worker
 from lightly_train._transforms.eomt_transforms.utils import (
     _build_transforms_eomt,
     _resolve_incompatible_eomt,
@@ -102,6 +103,7 @@ class EoMTInstanceSegmentationTransform(TaskTransform):
     def __call__(
         self, input: EoMTInstanceSegmentationTransformInput
     ) -> EoMTInstanceSegmentationTransformOutput:
+        seed_in_worker(self.transform)
         # Handle the case when there are no masks. Albumentations doesn't like passing
         # empty numpy arrays as masks.
         if len(input["binary_masks"]) == 0:
