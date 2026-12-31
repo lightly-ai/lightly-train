@@ -35,6 +35,7 @@ from lightning_fabric.accelerators.accelerator import Accelerator
 from lightning_fabric.accelerators.cuda import CUDAAccelerator
 from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from lightning_fabric.loggers.logger import Logger as FabricLogger
+from lightning_fabric.utilities.imports import _IS_INTERACTIVE
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
 from pytorch_lightning.accelerators.cuda import (
@@ -128,6 +129,7 @@ from lightly_train._transforms.task_transform import (
     TaskTransform,
     TaskTransformArgs,
 )
+from lightly_train.errors import LightlyTrainError
 from lightly_train.types import (
     PathLike,
     TaskDatasetItem,
@@ -209,22 +211,46 @@ def get_precision(
 
     "auto" is "bf16-mixed" if all selected GPUs support bfloat16 in hardware. It is
     "32-true" otherwise because bfloat16 is a lot slower on most CPUs, not supported on
-    MPS by older PyTorch versions, and emulated on older GPUs.
+    MPS by older PyTorch versions, and emulated on older GPUs. Pretraining has its own
+    "auto" that also accepts GPUs that emulate bfloat16.
 
-    Must be called before Fabric is created because Fabric needs the precision.
+    Must be called before Fabric is created because Fabric needs the precision. This
+    means that only the GPUs of the current node are known. Call
+    `raise_if_auto_precision_differs` after the launch to compare the nodes. Devices
+    from strategy instances or from Fabric's environment variables are ignored.
     """
     if precision != "auto":
         return precision
-    if _uses_cuda(accelerator=accelerator) and all(
-        _has_native_bf16(device=device) for device in _get_cuda_devices(devices=devices)
-    ):
-        return "bf16-mixed"
+    if _uses_cuda(accelerator=accelerator):
+        cuda_devices = _get_cuda_devices(devices=devices)
+        if cuda_devices and all(_has_native_bf16(device=d) for d in cuda_devices):
+            return "bf16-mixed"
     return "32-true"
 
 
+def raise_if_auto_precision_differs(
+    fabric: Fabric, precision: _PRECISION_INPUT
+) -> None:
+    """Raises an error if "auto" selected different precisions on different nodes.
+
+    Must be called on all ranks.
+    """
+    is_mixed = fabric.all_gather(
+        torch.tensor(precision == "bf16-mixed", dtype=torch.int64, device=fabric.device)
+    )
+    assert isinstance(is_mixed, torch.Tensor)
+    if is_mixed.min() != is_mixed.max():
+        raise LightlyTrainError(
+            "precision='auto' selected 'bf16-mixed' on some nodes and '32-true' on "
+            "others because not all GPUs support bfloat16 in hardware. Set "
+            "precision='32-true' or precision='bf16-mixed' to use the same precision "
+            "on all nodes."
+        )
+
+
 def _uses_cuda(accelerator: str | Accelerator) -> bool:
-    # Fabric also accepts accelerators from PyTorch Lightning. They don't inherit from
-    # the Fabric accelerators.
+    # Fabric also accepts accelerators from PyTorch Lightning. The PyTorch Lightning
+    # CUDAAccelerator is not a subclass of the Fabric CUDAAccelerator.
     is_cuda = accelerator in ("auto", "cuda", "gpu") or isinstance(
         accelerator, (CUDAAccelerator, PytorchLightningCUDAAccelerator)
     )
@@ -232,14 +258,24 @@ def _uses_cuda(accelerator: str | Accelerator) -> bool:
 
 
 def _get_cuda_devices(devices: int | str | list[int]) -> list[int]:
+    """Returns the visible GPUs that Fabric selects for the devices argument."""
+    num_visible = CUDAAccelerator.auto_device_count()
     if devices == "auto":
-        return list(range(CUDAAccelerator.auto_device_count()))
-    return CUDAAccelerator.parse_devices(devices) or []
+        # Fabric uses only one GPU for "auto" in notebooks.
+        return list(range(min(num_visible, 1) if _IS_INTERACTIVE else num_visible))
+    # Fabric accepts more devices than are visible if torchrun starts every process with
+    # a single visible GPU.
+    return [
+        device
+        for device in CUDAAccelerator.parse_devices(devices) or []
+        if device < num_visible
+    ]
 
 
 def _has_native_bf16(device: int) -> bool:
-    # torch.cuda.is_bf16_supported() is not used because it also returns True for GPUs
-    # that emulate bfloat16. Only newer PyTorch versions can exclude them.
+    # torch.cuda.is_bf16_supported() is not used because it only checks the current
+    # device and because it returns True for GPUs that emulate bfloat16 in newer PyTorch
+    # versions.
     if torch.version.hip is not None:
         # PyTorch assumes that all supported AMD GPUs have bfloat16.
         return True

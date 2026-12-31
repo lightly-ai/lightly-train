@@ -245,9 +245,11 @@ Epoch based training is currently not supported.
 Training precision setting. Must be one of the following strings:
 
 - `"auto"`: Default. Uses `"bf16-mixed"` if all selected GPUs support bfloat16 in
-  hardware (NVIDIA Ampere or newer, and AMD GPUs). Uses `"32-true"` on all other
-  hardware, for example CPUs, Apple GPUs, and older NVIDIA GPUs such as T4 or V100. The
-  selected precision is listed under `Resolved Args` in `train.log`.
+  hardware (NVIDIA Ampere or newer; AMD GPUs are assumed to support it). Uses
+  `"32-true"` on all other hardware, for example CPUs, Apple GPUs, and older NVIDIA GPUs
+  such as T4 or V100. The selected precision is shown in `train.log`. Set the precision
+  explicitly if the nodes of a multi-node training have different GPUs, or if you resume
+  a training on other hardware.
 - `"bf16-mixed"`: Operations run in bfloat16 where supported, weights are saved in
   float32. Not supported on all hardware.
 - `"16-true"`: All operations and weights are in float16. Fastest but may be unstable

@@ -22,7 +22,7 @@ from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 
 import lightly_train
-from lightly_train._commands import common_helpers, train_task
+from lightly_train._commands import common_helpers, train_task, train_task_helpers
 from lightly_train._commands.train_task import (
     ImageClassificationMulticlassTrainTaskConfig,
     ImageClassificationMultiheadMulticlassTrainTaskConfig,
@@ -114,8 +114,11 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
 
 
-def test_train_image_classification__auto_precision_cpu(tmp_path: Path) -> None:
+def test_train_image_classification__auto_precision_cpu(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     """The default precision must be full precision on CPU."""
+    get_precision = mocker.spy(train_task_helpers, "get_precision")
     out = tmp_path / "out"
     data = tmp_path / "data"
     helpers.create_multiclass_image_classification_dataset(
@@ -139,8 +142,12 @@ def test_train_image_classification__auto_precision_cpu(tmp_path: Path) -> None:
         accelerator="cpu",
     )
 
+    get_precision.assert_called_once_with(
+        precision="auto", accelerator="cpu", devices=1
+    )
     args, resolved_args = (out / "train.log").read_text().split("Resolved Args:")
     assert '"precision": "auto"' in args
+    assert "Selected precision '32-true' based on the hardware." in args
     assert '"precision": "32-true"' in resolved_args
 
 

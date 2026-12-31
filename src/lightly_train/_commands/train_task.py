@@ -1335,24 +1335,27 @@ def _raise_if_torchmetrics_unsupported() -> None:
 def _train_task_from_config(config: TrainTaskConfig) -> None:
     _raise_if_torchmetrics_unsupported()
     initial_config = config.model_dump()
+    is_auto_precision = config.precision == "auto"
+    precision = helpers.get_precision(
+        precision=config.precision,
+        accelerator=config.accelerator,
+        devices=config.devices,
+    )
     # NOTE(Guarin, 07/25): We add callbacks and loggers later to fabric because we first
     # have to initialize the output directory and some other things. Fabric doesn't
     # expose a method to add callbacks and loggers later but it should be safe to do
     # so anyways.
     # TODO(Guarin, 07/25): Validate and initialize arguments passed to Fabric properly.
-    config.precision = helpers.get_precision(
-        precision=config.precision,
-        accelerator=config.accelerator,
-        devices=config.devices,
-    )
     fabric = Fabric(
         accelerator=config.accelerator,
         strategy=config.strategy,
         devices=config.devices,
         num_nodes=config.num_nodes,
-        precision=no_auto(config.precision),
+        precision=precision,
     )
     fabric.launch()
+    if is_auto_precision:
+        helpers.raise_if_auto_precision_differs(fabric=fabric, precision=precision)
     config.accelerator = fabric.accelerator
     config.strategy = fabric.strategy
     # TODO(Guarin, 07/25): Figure out how to retrieve devices from fabric.
@@ -1373,6 +1376,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     _logging.set_up_file_logging(out_dir / "train.log")
     _logging.set_up_filters()
     logger.info(f"Args: {helpers.pretty_format_args(args=initial_config)}")
+    if is_auto_precision:
+        logger.info(f"Selected precision '{precision}' based on the hardware.")
     if config.reuse_class_head:
         logger.warning(
             "You've set `reuse_class_head=True`. It has been deprecated and will be \

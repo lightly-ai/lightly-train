@@ -48,6 +48,7 @@ from lightly_train._commands.train_task_helpers import (
     get_transform_args,
     load_checkpoint,
     log_step,
+    raise_if_auto_precision_differs,
     resume_from_checkpoint,
 )
 from lightly_train._data.task_dataset import TaskDataset
@@ -77,6 +78,7 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionCollateFunction,
     LTDETRObjectDetectionTransform,
 )
+from lightly_train.errors import LightlyTrainError
 
 
 def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> None:
@@ -105,7 +107,6 @@ def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> Non
         ([9], "cuda", "1", "bf16-mixed"),
         ([8], "cuda", -1, "bf16-mixed"),
         ([8], CUDAAccelerator(), [0], "bf16-mixed"),
-        ([8], PytorchLightningCUDAAccelerator(), [0], "bf16-mixed"),
         # One GPU that emulates bfloat16.
         ([7], "auto", "auto", "32-true"),
         # The GPU is not used.
@@ -117,7 +118,9 @@ def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> Non
         ([8, 7], "auto", 1, "bf16-mixed"),
         ([8, 7], "auto", [1], "32-true"),
         ([8, 7], "auto", "0,", "bf16-mixed"),
+        ([8, 7], "auto", "0,1", "32-true"),
         ([7, 8], "auto", [1], "bf16-mixed"),
+        ([8, 8], PytorchLightningCUDAAccelerator(), [0, 1], "bf16-mixed"),
     ],
 )
 def test_get_precision__auto(
@@ -134,6 +137,26 @@ def test_get_precision__auto(
     )
 
 
+def test_get_precision__auto_notebook(mocker: MockerFixture) -> None:
+    # Fabric uses only the first GPU for devices="auto" in notebooks.
+    _mock_gpus(mocker, majors=[8, 7], hip=None)
+    mocker.patch("lightly_train._commands.train_task_helpers._IS_INTERACTIVE", True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+    assert get_precision(precision="auto", accelerator="auto", devices=2) == "32-true"
+
+
+def test_get_precision__auto_torchrun_one_visible_gpu(mocker: MockerFixture) -> None:
+    # Every process sees one GPU but the training uses more.
+    _mock_gpus(mocker, majors=[8], hip=None)
+    mocker.patch("torch.distributed.is_torchelastic_launched", return_value=True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices=4) == "bf16-mixed"
+    )
+
+
 def test_get_precision__auto_amd_gpu(mocker: MockerFixture) -> None:
     # The compute capability of AMD GPUs has another meaning.
     _mock_gpus(mocker, majors=[0], hip="6.1")
@@ -143,8 +166,20 @@ def test_get_precision__auto_amd_gpu(mocker: MockerFixture) -> None:
     )
 
 
+def test_raise_if_auto_precision_differs(mocker: MockerFixture) -> None:
+    fabric = Fabric(accelerator="cpu", devices=1)
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 1]))
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 0]))
+    with pytest.raises(LightlyTrainError, match="on all nodes"):
+        raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+
 @pytest.mark.parametrize("precision", ["bf16-mixed", "16-mixed", "32-true", 32])
-@pytest.mark.parametrize("majors", [[], [7], [8]])
+@pytest.mark.parametrize("majors", [[7], [8]])
 def test_get_precision__set(
     mocker: MockerFixture, majors: list[int], precision: _PRECISION_INPUT
 ) -> None:
