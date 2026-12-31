@@ -18,19 +18,22 @@ from lightly_train._task_models.ltdetr_components.matcher import HungarianMatche
 class TestDFINECriterion:
     @pytest.mark.parametrize(
         "num_targets",
-        [[0], [1], [40], [0, 1, 7, 40]],
-        ids=["empty", "one", "many", "uneven"],
+        [[0], [1], [40], [80], [0, 1, 7, 40]],
+        ids=["empty", "one", "many", "more_targets_than_queries", "uneven"],
     )
-    @pytest.mark.parametrize("num_layers", [1, 2, 6])
+    @pytest.mark.parametrize("num_layers", [1, 3, 6])
     def test__get_go_indices__matches_reference(
         self, num_targets: list[int], num_layers: int
     ) -> None:
         torch.manual_seed(0)
         criterion = DFINECriterion(matcher=None, weight_dict={}, losses=[])  # type: ignore[no-untyped-call]
-        # With 50 queries and up to 40 targets, layers agree on some pairs, and they
-        # match some queries to different targets.
+        # With 50 queries, the first and the last layer agree on all pairs. The other
+        # layers match some queries to different targets.
         layers = [
-            [(torch.randperm(50)[:n].sort()[0], torch.randperm(n)) for n in num_targets]
+            [
+                (torch.randperm(50)[:n].sort()[0], torch.randperm(n)[:50])
+                for n in num_targets
+            ]
             for _ in range(num_layers)
         ]
         layers[-1] = layers[0]
@@ -42,6 +45,19 @@ class TestDFINECriterion:
             expected = _merge_matches_reference([layer[i] for layer in layers])
             assert src.dtype == tgt.dtype == torch.int64
             assert list(zip(src.tolist(), tgt.tolist())) == expected
+
+    def test__get_go_indices__keeps_most_frequent_target(self) -> None:
+        criterion = DFINECriterion(matcher=None, weight_dict={}, losses=[])  # type: ignore[no-untyped-call]
+        # Query 0 is matched to target 1 once and to target 2 twice.
+        layers = [
+            [(torch.tensor([0, 3]), torch.tensor([1, 0]))],
+            [(torch.tensor([0]), torch.tensor([2]))],
+            [(torch.tensor([0]), torch.tensor([2]))],
+        ]
+
+        ((src, tgt),) = criterion._get_go_indices(layers[0], layers[1:])  # type: ignore[no-untyped-call]
+
+        assert dict(zip(src.tolist(), tgt.tolist())) == {0: 2, 3: 0}
 
     @pytest.mark.parametrize(
         "num_targets",

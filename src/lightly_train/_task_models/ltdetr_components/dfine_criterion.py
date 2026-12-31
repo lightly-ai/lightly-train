@@ -296,28 +296,34 @@ class DFINECriterion(nn.Module):
         return batch_idx, tgt_idx
 
     def _get_go_indices(self, indices, indices_aux_list):
-        """Get a matching union set across all decoder layers."""
-        results = []
-        for indices_aux in indices_aux_list:
-            indices = [
-                (torch.cat([idx1[0], idx2[0]]), torch.cat([idx1[1], idx2[1]]))
-                for idx1, idx2 in zip(indices.copy(), indices_aux.copy())
-            ]
+        """Get a matching union set across all decoder layers.
 
-        for src, tgt in indices:
+        Returns one (query, target) index pair per image. Every query appears at most
+        once, with the target that it is matched to in most layers.
+        """
+        results = []
+        for matches in zip(indices, *indices_aux_list):
+            src = torch.cat([src for src, _ in matches])
+            tgt = torch.cat([tgt for _, tgt in matches])
             # Encode every (query, target) pair as a single integer. torch.unique is much
-            # faster for integers than for rows and returns them in the same order.
+            # faster for integers than for rows. The order is the same because
+            # num_targets is larger than every target index.
             num_targets = int(tgt.max()) + 1 if len(tgt) > 0 else 1
             unique, counts = torch.unique(src * num_targets + tgt, return_counts=True)
+            # Keep the most frequent target of every query. torch.argsort is not stable
+            # and decides ties, so another sort changes the matches.
             unique_sorted = unique[torch.argsort(counts, descending=True)]
-            # Keep the most frequent target of every query.
             src_to_tgt: dict[int, int] = {}
             for pair in unique_sorted.tolist():
                 src_idx, tgt_idx = divmod(pair, num_targets)
                 src_to_tgt.setdefault(src_idx, tgt_idx)
-            final_src = torch.tensor(list(src_to_tgt.keys()), device=src.device)
-            final_tgt = torch.tensor(list(src_to_tgt.values()), device=src.device)
-            results.append((final_src.long(), final_tgt.long()))
+            final_src = torch.tensor(
+                list(src_to_tgt.keys()), dtype=torch.int64, device=src.device
+            )
+            final_tgt = torch.tensor(
+                list(src_to_tgt.values()), dtype=torch.int64, device=src.device
+            )
+            results.append((final_src, final_tgt))
         return results
 
     def _clear_cache(self):
