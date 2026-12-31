@@ -45,11 +45,17 @@ def get_union_indices(
     """
     results = []
     for image_indices in zip(*indices_per_head):
-        pairs = torch.cat([torch.stack(pair, dim=1) for pair in image_indices])
-        unique_pairs, counts = torch.unique(pairs, dim=0, return_counts=True)
+        queries = torch.cat([query_index for query_index, _ in image_indices])
+        targets = torch.cat([target_index for _, target_index in image_indices])
+        # Encode pairs as integers because torch.unique is much slower for rows.
+        num_targets = int(targets.max()) + 1 if len(targets) > 0 else 1
+        unique_pairs, counts = torch.unique(
+            queries * num_targets + targets, return_counts=True
+        )
         order = counts.argsort(descending=True, stable=True)
         query_to_target: dict[int, int] = {}
-        for query_index, target_index in unique_pairs[order].tolist():
+        for pair in unique_pairs[order].tolist():
+            query_index, target_index = divmod(pair, num_targets)
             query_to_target.setdefault(query_index, target_index)
         results.append(
             (
