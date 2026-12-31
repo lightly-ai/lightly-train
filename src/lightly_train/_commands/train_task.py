@@ -1723,6 +1723,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             logger.info(
                 f"Validating every {config.logger_args.val_every_num_steps} steps."
             )
+            if not config.logger_args.log_example_images:
+                logger.info("Example images are not logged (log_example_images=False).")
             logger.info(
                 f"Saving checkpoints every {config.save_checkpoint_args.save_every_num_steps} steps."
             )
