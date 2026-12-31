@@ -539,7 +539,9 @@ class PoseLQE(nn.Module):
 def _self_attention(attention: nn.MultiheadAttention, x: Tensor) -> Tensor:
     # PyTorch uses a fast path if query, key, and value are the same object. It cannot
     # be exported with a dynamic batch size.
-    output: Tensor = attention(query=x, key=x, value=x.view_as(x))[0]
+    output: Tensor = attention(query=x, key=x, value=x.view_as(x), need_weights=False)[
+        0
+    ]
     return output
 
 
