@@ -16,6 +16,7 @@ import torch
 from lightning_fabric import Fabric
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from torch.nn import BatchNorm1d, BatchNorm2d, Conv2d, Sequential, SyncBatchNorm
 from torch.utils.data import (
     DistributedSampler,
     RandomSampler,
@@ -30,6 +31,7 @@ from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
     TrainBatchInfo,
     add_timer_logs,
+    convert_sync_batchnorm,
     disable_persistent_workers_for_step_aware_transforms,
     get_best_metrics,
     get_train_batch_info,
@@ -767,6 +769,44 @@ def test_resume_from_checkpoint__different_version(
         state = _save_and_resume(tmp_path=tmp_path, checkpoint=checkpoint)
     assert state["step"] == 5
     assert f"saved with {expected}" in caplog.text
+
+
+def test_convert_sync_batchnorm__multi_gpu(mocker: MockerFixture) -> None:
+    fabric = mocker.Mock(spec=Fabric, device=torch.device("cuda", 0), world_size=2)
+    frozen = Sequential(Conv2d(4, 4, 1), BatchNorm2d(4)).eval()
+    model = Sequential(Conv2d(3, 4, 1), BatchNorm2d(4), frozen, BatchNorm1d(4))
+    params = dict(model.named_parameters())
+    state_dict_keys = list(model.state_dict())
+
+    converted = convert_sync_batchnorm(model=model, fabric=fabric)
+
+    assert isinstance(converted[1], SyncBatchNorm)
+    assert isinstance(converted[2], Sequential)
+    assert isinstance(converted[2][1], SyncBatchNorm)
+    assert isinstance(converted[3], SyncBatchNorm)
+    assert converted[1].training
+    assert not converted[2][1].training
+    assert list(converted.state_dict()) == state_dict_keys
+    converted_params = dict(converted.named_parameters())
+    assert converted_params.keys() == params.keys()
+    assert all(converted_params[name] is param for name, param in params.items())
+
+
+@pytest.mark.parametrize(
+    ("device", "world_size"), [("cuda", 1), ("cpu", 1), ("cpu", 2), ("mps", 1)]
+)
+def test_convert_sync_batchnorm__not_converted(
+    mocker: MockerFixture, device: str, world_size: int
+) -> None:
+    fabric = mocker.Mock(
+        spec=Fabric, device=torch.device(device), world_size=world_size
+    )
+    model = Sequential(Conv2d(3, 4, 1), BatchNorm2d(4))
+
+    converted = convert_sync_batchnorm(model=model, fabric=fabric)
+
+    assert converted is model
+    assert type(converted[1]) is BatchNorm2d
 
 
 def test_get_best_metrics__no_previous_best() -> None:

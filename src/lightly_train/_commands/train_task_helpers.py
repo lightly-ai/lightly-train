@@ -24,6 +24,7 @@ from typing import (
     Mapping,
     Optional,
     Tuple,
+    TypeVar,
     cast,
 )
 
@@ -34,7 +35,7 @@ from lightning_fabric import utilities as fabric_utilities
 from lightning_fabric.loggers.logger import Logger as FabricLogger
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
-from torch.nn import Module
+from torch.nn import Module, SyncBatchNorm
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
@@ -136,6 +137,8 @@ except ImportError:
     mlflow = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+_ModuleT = TypeVar("_ModuleT", bound=Module)
 
 # Default drop_last of the train dataloader.
 TRAIN_DROP_LAST = True
@@ -1710,6 +1713,25 @@ def finetune_from_checkpoint(
             "Unexpected keys after loading checkpoint: %s",
             incompatible.unexpected_keys,
         )
+
+
+def convert_sync_batchnorm(model: _ModuleT, fabric: Fabric) -> _ModuleT:
+    """Convert all BatchNorm layers to SyncBatchNorm for multi-GPU training.
+
+    Returns the model unchanged on a single device or if the devices are not CUDA.
+    """
+    # SyncBatchNorm raises an error in distributed training on CPU.
+    use_sync_batchnorm = fabric.device.type == "cuda" and fabric.world_size > 1
+    logger.debug(f"Using sync_batchnorm '{use_sync_batchnorm}'.")
+    if not use_sync_batchnorm:
+        return model
+
+    # torch<2.3 resets converted layers to train mode.
+    training = {name: module.training for name, module in model.named_modules()}
+    model = SyncBatchNorm.convert_sync_batchnorm(model)  # type: ignore[no-untyped-call]
+    for name, module in model.named_modules():
+        module.training = training[name]
+    return model
 
 
 def log_param_and_module_info(
