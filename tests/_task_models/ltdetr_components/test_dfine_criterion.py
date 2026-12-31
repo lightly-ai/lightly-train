@@ -344,9 +344,9 @@ def _ddf_loss_reference(
                 weight * temperature**2 * divergence.sum(-1).mean()
             )
     loss = torch.tensor(0.0)
-    for is_matched, weight in zip([True, False], pos_neg_weights):
+    for is_matched, group_weight in zip([True, False], pos_neg_weights):
         if losses[is_matched]:
-            loss = loss + weight * torch.stack(losses[is_matched]).mean()
+            loss = loss + group_weight * torch.stack(losses[is_matched]).mean()
     return 1.5 * loss / (pos_neg_weights[0] + pos_neg_weights[1])
 
 
