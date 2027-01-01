@@ -15,6 +15,7 @@ from pydantic import Field
 from typing_extensions import Annotated
 
 from lightly_train._configs.config import ConfigsNamespace, PydanticConfig
+from lightly_train._export.export_openvino import OpenVINOExportPolicy
 from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
@@ -879,6 +880,24 @@ class LTDETRConfig(PydanticConfig):
     def tensorrt_export_policy(
         self, *, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy: ...
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        if self.backbone_name.startswith("dinov2/"):
+            return OpenVINOExportPolicy(
+                int8_float_modules=("encoder", "decoder"), int8_accurate=False
+            )
+        if self.backbone_name.startswith("dinov3/") and "vit" in self.backbone_name:
+            return OpenVINOExportPolicy(
+                int8_float_modules=(
+                    # The query and key values of the first blocks are too large for
+                    # int8.
+                    "backbone._model_wrapper._model.blocks.0.attn",
+                    "backbone._model_wrapper._model.blocks.1.attn",
+                    # The deformable cross-attention computes sampling locations.
+                    "decoder.decoder.layers.*.cross_attn",
+                )
+            )
+        return OpenVINOExportPolicy()
 
 
 class LTDETRBaseConfig(ConfigsNamespace):

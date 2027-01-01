@@ -699,3 +699,5 @@ model.export_openvino(
 
 See {py:meth}`~.LTDETRInstanceSegmentation.export_openvino` for all available options
 when exporting to OpenVINO. The inputs and outputs are the same as for ONNX.
+
+See [INT8 Quantization](openvino-int8) for exporting with `precision="int8"`.

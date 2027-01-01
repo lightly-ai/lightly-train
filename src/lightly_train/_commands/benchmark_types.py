@@ -334,19 +334,24 @@ class ExportPrecision(str, Enum):
 
     F32_TRUE = "32-true"
     F16_TRUE = "16-true"
+    INT8 = "int8"
 
     def dtype(self) -> torch.dtype:
         """Dtype of the model input."""
         return {
             ExportPrecision.F32_TRUE: torch.float32,
             ExportPrecision.F16_TRUE: torch.float16,
+            ExportPrecision.INT8: torch.float32,
         }[self]
 
-    def export_precision(self) -> Literal["fp32", "fp16"]:
+    def export_precision(self) -> Literal["fp32", "fp16", "int8"]:
         """Precision argument of the model's export methods."""
-        if self == ExportPrecision.F16_TRUE:
-            return "fp16"
-        return "fp32"
+        precisions: dict[ExportPrecision, Literal["fp32", "fp16", "int8"]] = {
+            ExportPrecision.F32_TRUE: "fp32",
+            ExportPrecision.F16_TRUE: "fp16",
+            ExportPrecision.INT8: "int8",
+        }
+        return precisions[self]
 
 
 class ONNXProvider(str, Enum):
@@ -389,12 +394,18 @@ class ONNXBackendArgs(PydanticConfig):
     precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
     export_args: dict[str, Any] | None = None
 
+    @field_validator("precision")
+    @classmethod
+    def _validate_precision(cls, v: ExportPrecision) -> ExportPrecision:
+        return _reject_int8(v)
+
 
 class OpenVINOBackendArgs(PydanticConfig):
     """Backend arguments for OpenVINO inference.
 
     With "32-true" the model runs in fp32. With "16-true" the weights are stored in fp16
-    and OpenVINO selects the inference precision.
+    and OpenVINO selects the inference precision. "int8" requires ``calibration_data`` in
+    ``export_args``.
     """
 
     format: Literal["openvino"] = "openvino"
@@ -408,6 +419,11 @@ class TensorRTBackendArgs(PydanticConfig):
     format: Literal["tensorrt"] = "tensorrt"
     precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
     export_args: dict[str, Any] | None = None
+
+    @field_validator("precision")
+    @classmethod
+    def _validate_precision(cls, v: ExportPrecision) -> ExportPrecision:
+        return _reject_int8(v)
 
 
 BenchmarkBackendArgs = Union[
@@ -448,6 +464,12 @@ class BenchmarkObjectDetectionConfig(PydanticConfig):
         v = data_helpers.load_data_yaml_if_path(v, cls.model_fields["data"].annotation)
         v = data_helpers.set_default_data_format(v, default="yolo")
         return v
+
+
+def _reject_int8(precision: ExportPrecision) -> ExportPrecision:
+    if precision == ExportPrecision.INT8:
+        raise ValueError("precision 'int8' is only supported by the OpenVINO backend.")
+    return precision
 
 
 _SIZE_SUFFIXES = {"small", "medium", "large"}
