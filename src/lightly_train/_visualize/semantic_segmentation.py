@@ -129,8 +129,7 @@ def plot_semantic_segmentation_predictions(
     Args:
         batch: Semantic segmentation batch with images.
         pred_masks: List of per-image tensors of shape (H, W) with the predicted internal
-            class index of every pixel. Must have at least max_images entries or one for
-            every image in the batch.
+            class index of every pixel. Images without an entry are not included.
         class_names: A dict mapping internal class IDs to class names.
         max_images: Maximum number of images to include in the grid.
         image_normalize: Optional dict with "mean" and "std" tuples used to
@@ -149,7 +148,7 @@ def plot_semantic_segmentation_predictions(
         if isinstance(images, list)
         else images.float().cpu()
     )
-    n = min(max_images, len(gt_images))
+    n = min(max_images, len(gt_images), len(pred_masks))
 
     pil_images: list[PILImage] = []
     for i in range(n):

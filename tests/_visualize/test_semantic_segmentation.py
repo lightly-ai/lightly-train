@@ -7,6 +7,8 @@
 #
 from __future__ import annotations
 
+from typing import Any
+
 import torch
 from PIL import Image, ImageChops
 from PIL.Image import Image as PILImage
@@ -215,3 +217,31 @@ def test_plot_semantic_segmentation_predictions__overlay_matches_predicted_class
     assert result.getpixel((120, 30)) == _CLASS_0_COLOR
     # The bottom region is class 1, so overlay must paint the class-1 color.
     assert result.getpixel((120, 100)) == _CLASS_1_COLOR
+
+
+def test_plot_semantic_segmentation_predictions__fewer_masks_than_images() -> None:
+    batch = _make_batch(
+        image=torch.full((3, 3, 128, 128), _WHITE_COLOR),
+        mask=torch.zeros(3, 128, 128, dtype=torch.long),
+    )
+    kwargs: dict[str, Any] = {
+        "class_names": {0: "cat", 1: "dog"},
+        "image_normalize": None,
+        "alpha": 1.0,
+    }
+    pred_masks = [
+        torch.zeros(128, 128, dtype=torch.long),
+        torch.ones(128, 128, dtype=torch.long),
+    ]
+
+    result = semantic_segmentation.plot_semantic_segmentation_predictions(
+        batch=batch, pred_masks=pred_masks, max_images=3, **kwargs
+    )
+
+    expected = semantic_segmentation.plot_semantic_segmentation_predictions(
+        batch=batch, pred_masks=pred_masks, max_images=2, **kwargs
+    )
+    assert result.tobytes() == expected.tobytes()
+    # Every image is drawn with its own mask.
+    colors = {color for _, color in result.getcolors(maxcolors=result.width**2) or []}
+    assert {_CLASS_0_COLOR, _CLASS_1_COLOR} <= colors

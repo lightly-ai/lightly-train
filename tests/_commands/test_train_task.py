@@ -56,10 +56,20 @@ from lightly_train._data.mask_semantic_segmentation_dataset import (
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
+from lightly_train._metrics.semantic_segmentation.task_metric import (
+    SemanticSegmentationTaskMetric,
+)
 from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
+from lightly_train._task_models.dinov2_eomt_semantic_segmentation.train_model import (
+    DINOv2EoMTSemanticSegmentationTrain,
+)
+from lightly_train._task_models.dinov3_eomt_semantic_segmentation.train_model import (
+    DINOv3EoMTSemanticSegmentationTrain,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
+from lightly_train._task_models.train_model import TrainModel
 from lightly_train._transforms.albumentations_helpers import ALBUMENTATIONS_GEQ_2_0_0
 from lightly_train.errors import LightlyTrainError
 
@@ -1481,3 +1491,65 @@ class TestRaiseIfTorchmetricsUnsupported:
         )
         with pytest.raises(LightlyTrainError, match="requires torchmetrics>=999"):
             train_task._raise_if_torchmetrics_unsupported()
+
+
+@pytest.mark.skipif(
+    not RequirementCache("transformers"),
+    reason="Transformers is required for the EoMT loss.",
+)
+@pytest.mark.parametrize(
+    "model, train_model_cls",
+    [
+        ("dinov2/_vittest14-eomt", DINOv2EoMTSemanticSegmentationTrain),
+        ("dinov3/vitt16-notpretrained-eomt", DINOv3EoMTSemanticSegmentationTrain),
+    ],
+)
+def test_train_semantic_segmentation__eomt_visualization_pred_masks(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    model: str,
+    train_model_cls: type[TrainModel],
+) -> None:
+    num_images = 5
+    for split in ("train", "val"):
+        helpers.create_images(tmp_path / split / "images", files=num_images)
+        helpers.create_semantic_segmentation_masks(
+            tmp_path / split / "masks", files=num_images
+        )
+    validation_step = mocker.spy(train_model_cls, "validation_step")
+    update_metric = mocker.spy(
+        SemanticSegmentationTaskMetric, "update_with_predictions"
+    )
+
+    lightly_train.train_semantic_segmentation(
+        out=tmp_path / "out",
+        data={
+            "train": {
+                "images": tmp_path / "train" / "images",
+                "masks": tmp_path / "train" / "masks",
+            },
+            "val": {
+                "images": tmp_path / "val" / "images",
+                "masks": tmp_path / "val" / "masks",
+            },
+            "classes": {0: "background", 1: "lesion"},
+        },
+        model=model,
+        model_args={"num_joint_blocks": 1},
+        transform_args={"image_size": (112, 112)},
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        devices=1,
+        batch_size=num_images,
+        num_workers=0,
+        steps=1,
+    )
+
+    assert validation_step.call_count == 1
+    visualization = validation_step.spy_return.visualization
+    # Only the class of every pixel is kept and only for the images that are drawn.
+    assert len(visualization.pred_masks) == visualization.max_images == 4
+    # The last updates of the metric are from the validation step.
+    val_updates = update_metric.call_args_list[-num_images:]
+    for pred_mask, update in zip(visualization.pred_masks, val_updates):
+        logits = update.args[1]
+        assert torch.equal(pred_mask, logits[0].argmax(dim=0))
