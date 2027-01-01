@@ -220,9 +220,12 @@ class TestLTDETRKeypointDetection:
         assert_onnx_outputs_close(_run_onnx(out, images), expected)
 
     @pytest.mark.requires("onnx", "onnxruntime", TORCH_DIM_HINTS_AVAILABLE)
-    def test_export_onnx__matches_predict(
-        self, model: LTDETRKeypointDetection, tmp_path: Path
-    ) -> None:
+    def test_export_onnx__matches_predict(self, tmp_path: Path) -> None:
+        # Rounding differences between PyTorch and ONNX Runtime can swap queries with
+        # almost equal encoder scores, which changes the predictions. The scores are at
+        # least 8e-5 apart with this seed, the rounding differences are about 1e-6.
+        torch.manual_seed(161)
+        model = _create_model()
         image = torch.rand(3, 100, 200)
         prediction = model.predict(image, threshold=0.0)
         out = tmp_path / "model.onnx"
