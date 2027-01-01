@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 from pathlib import Path
-from typing import Any, Literal, Sized
+from typing import Any, Literal, Sized, cast
 
 import torch
 from lightly.transforms.utils import IMAGENET_NORMALIZE
@@ -19,6 +19,7 @@ from pytorch_lightning.accelerators.accelerator import Accelerator
 from pytorch_lightning.accelerators.cpu import CPUAccelerator
 from pytorch_lightning.accelerators.cuda import CUDAAccelerator
 from pytorch_lightning.loggers import Logger
+from pytorch_lightning.plugins.layer_sync import LayerSync, TorchSyncBatchNorm
 from pytorch_lightning.strategies.strategy import Strategy
 from pytorch_lightning.trainer.connectors.accelerator_connector import (  # type: ignore[attr-defined]
     _PRECISION_INPUT,
@@ -26,6 +27,7 @@ from pytorch_lightning.trainer.connectors.accelerator_connector import (  # type
 from torch.nn import Module
 from torch.utils.data import DataLoader, Dataset
 
+from lightly_train import _torch_helpers
 from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._callbacks.callback_args import CallbackArgs
 from lightly_train._checkpoint import Checkpoint
@@ -53,6 +55,38 @@ from lightly_train.errors import UnknownModelError
 from lightly_train.types import DatasetItem, PathLike
 
 logger = logging.getLogger(__name__)
+
+
+class SyncBatchNormPlugin(TorchSyncBatchNorm):
+    """Keeps the activations of timm BatchNorm layers."""
+
+    def apply(self, model: Module) -> Module:
+        return _torch_helpers.convert_sync_batchnorm(model)
+
+    def revert(self, model: Module) -> Module:
+        try:
+            from timm.layers.norm_act import BatchNormAct2d, SyncBatchNormAct
+        except ImportError:
+            return super().revert(model)
+        if not isinstance(model, SyncBatchNormAct):
+            # Calls self.revert for all children.
+            return super().revert(model)
+        reverted = BatchNormAct2d(
+            model.num_features,
+            eps=model.eps,
+            momentum=model.momentum,  # type: ignore[arg-type]
+            affine=model.affine,
+            track_running_stats=model.track_running_stats,
+        )
+        reverted.weight = model.weight
+        reverted.bias = model.bias
+        reverted.running_mean = model.running_mean
+        reverted.running_var = model.running_var
+        reverted.num_batches_tracked = model.num_batches_tracked
+        reverted.drop = cast(Module, model.drop)
+        reverted.act = cast(Module, model.act)
+        reverted.training = model.training
+        return reverted
 
 
 def get_transform_args(
@@ -246,6 +280,13 @@ def get_trainer(
                 "Use `gradient_accumulation_steps` instead."
             )
         trainer_kwargs.update(trainer_args)
+
+    if trainer_kwargs["sync_batchnorm"]:
+        plugins = trainer_kwargs.get("plugins") or []
+        if not isinstance(plugins, (list, tuple)):
+            plugins = [plugins]
+        if not any(isinstance(plugin, LayerSync) for plugin in plugins):
+            trainer_kwargs["plugins"] = [*plugins, SyncBatchNormPlugin()]
 
     return Trainer(**trainer_kwargs)
 

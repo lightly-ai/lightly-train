@@ -11,8 +11,10 @@ import os
 from pathlib import Path
 from typing import cast
 
+import pytest
 import torch
 from lightning_fabric import Fabric
+from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 from torch import Tensor, nn
 
@@ -165,3 +167,44 @@ def test_load_checkpoint_metadata(tmp_path: Path) -> None:
     ckpt = _torch_helpers.load_checkpoint_metadata(ckpt_path)
     assert ckpt["step"] == 1
     assert ckpt["weight"].shape == (2,)
+
+
+@pytest.mark.requires("timm")
+def test_convert_sync_batchnorm__timm_batchnorm_act() -> None:
+    from timm.layers.norm_act import BatchNormAct2d, SyncBatchNormAct
+
+    model = nn.Sequential(
+        nn.Conv2d(3, 4, 1), BatchNormAct2d(4), nn.BatchNorm2d(4)
+    ).eval()
+    x = torch.randn(2, 3, 8, 8)
+    expected = model(x)
+    state_dict_keys = list(model.state_dict())
+
+    converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    assert isinstance(converted[1], SyncBatchNormAct)
+    assert type(converted[2]) is nn.SyncBatchNorm
+    assert list(converted.state_dict()) == state_dict_keys
+    torch.testing.assert_close(converted(x), expected)
+
+
+def test_convert_sync_batchnorm__custom_subclass(caplog: LogCaptureFixture) -> None:
+    class CustomForward(nn.BatchNorm2d):
+        def forward(self, input: Tensor) -> Tensor:
+            return super().forward(input).relu()
+
+    class InheritedForward(nn.BatchNorm2d):
+        pass
+
+    custom = CustomForward(4)
+    model = nn.Sequential(custom, InheritedForward(4), nn.SyncBatchNorm(4))
+    sync = model[2]
+
+    with caplog.at_level("WARNING"):
+        converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    assert converted[0] is custom
+    assert type(converted[1]) is nn.SyncBatchNorm
+    assert converted[2] is sync
+    assert "CustomForward" in caplog.text
+    assert "InheritedForward" not in caplog.text

@@ -16,8 +16,14 @@ import pytest
 import torch
 from lightly.transforms.utils import IMAGENET_NORMALIZE
 from pytest_mock import MockerFixture
+from pytorch_lightning import Trainer
+from pytorch_lightning.plugins.environments import (  # type: ignore[attr-defined]
+    LightningEnvironment,
+)
+from pytorch_lightning.plugins.layer_sync import TorchSyncBatchNorm
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from torch import Tensor
+from torch.nn import BatchNorm2d, Conv2d, Sequential, SyncBatchNorm
 from torch.testing import assert_close
 from torch.utils.data import Dataset
 from torchvision.datasets import FakeData
@@ -185,6 +191,52 @@ def test_get_embedding_model__custom(embed_dim: int | None) -> None:
     assert isinstance(embedding_model.wrapped_model, ModelWrapper)
     embedding = embedding_model.forward(x)
     assert embedding.shape == (1, embedding_model.embed_dim, 1, 1)
+
+
+class TestSyncBatchNormPlugin:
+    @pytest.mark.requires("timm")
+    def test_apply_revert__timm_batchnorm_act(self) -> None:
+        from timm.layers.norm_act import BatchNormAct2d, SyncBatchNormAct
+
+        model = Sequential(Conv2d(3, 4, 1), BatchNormAct2d(4), BatchNorm2d(4)).eval()
+        x = torch.randn(2, 3, 8, 8)
+        expected = model(x)
+        state_dict_keys = list(model.state_dict())
+        plugin = train_helpers.SyncBatchNormPlugin()
+
+        applied = plugin.apply(model)
+        assert isinstance(applied, Sequential)
+        assert isinstance(applied[1], SyncBatchNormAct)
+        assert type(applied[2]) is SyncBatchNorm
+        assert_close(applied(x), expected)
+
+        reverted = plugin.revert(applied)
+        assert isinstance(reverted, Sequential)
+        assert isinstance(reverted[1], BatchNormAct2d)
+        assert not any(isinstance(m, SyncBatchNorm) for m in reverted.modules())
+        assert list(reverted.state_dict()) == state_dict_keys
+        assert_close(reverted.eval()(x), expected)
+
+
+@pytest.mark.parametrize("sync_batchnorm", [True, False])
+@pytest.mark.parametrize("plugins", [None, LightningEnvironment()])
+def test_get_trainer__sync_batchnorm(
+    tmp_path: Path, sync_batchnorm: bool, plugins: LightningEnvironment | None
+) -> None:
+    trainer = _get_trainer(
+        tmp_path, {"sync_batchnorm": sync_batchnorm, "plugins": plugins}
+    )
+
+    layer_sync = trainer._accelerator_connector._layer_sync
+    assert isinstance(layer_sync, train_helpers.SyncBatchNormPlugin) == sync_batchnorm
+
+
+def test_get_trainer__custom_layer_sync(tmp_path: Path) -> None:
+    plugin = TorchSyncBatchNorm()
+
+    trainer = _get_trainer(tmp_path, {"sync_batchnorm": True, "plugins": [plugin]})
+
+    assert trainer._accelerator_connector._layer_sync is plugin
 
 
 def test_get_trainer(tmp_path: Path) -> None:
@@ -746,3 +798,20 @@ def test_get_last_checkpoint_path__dirpath(tmp_path: Path) -> None:
         ),
     )
     assert path == tmp_path / "last-v1.ckpt"
+
+
+def _get_trainer(out: Path, trainer_args: dict[str, Any]) -> Trainer:
+    return train_helpers.get_trainer(
+        out=out,
+        epochs=1,
+        gradient_accumulation_steps=1,
+        accelerator="cpu",
+        strategy="auto",
+        devices=1,
+        num_nodes=1,
+        precision=32,
+        log_every_n_steps=1,
+        loggers=[],
+        callbacks=[],
+        trainer_args=trainer_args,
+    )

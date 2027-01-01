@@ -35,13 +35,14 @@ from lightning_fabric import utilities as fabric_utilities
 from lightning_fabric.loggers.logger import Logger as FabricLogger
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
-from torch.nn import Module, SyncBatchNorm
+from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
 import lightly_train
+from lightly_train import _torch_helpers
 from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
@@ -1716,7 +1717,7 @@ def finetune_from_checkpoint(
 
 
 def convert_sync_batchnorm(model: _ModuleT, fabric: Fabric) -> _ModuleT:
-    """Convert all BatchNorm layers to SyncBatchNorm for multi-GPU training.
+    """Convert BatchNorm layers to SyncBatchNorm for multi-GPU training.
 
     Returns the model unchanged on a single device or if the devices are not CUDA.
     """
@@ -1726,12 +1727,7 @@ def convert_sync_batchnorm(model: _ModuleT, fabric: Fabric) -> _ModuleT:
     if not use_sync_batchnorm:
         return model
 
-    # torch<2.3 resets converted layers to train mode.
-    training = {name: module.training for name, module in model.named_modules()}
-    model = SyncBatchNorm.convert_sync_batchnorm(model)  # type: ignore[no-untyped-call]
-    for name, module in model.named_modules():
-        module.training = training[name]
-    return model
+    return _torch_helpers.convert_sync_batchnorm(model)
 
 
 def log_param_and_module_info(
