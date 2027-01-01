@@ -98,6 +98,7 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
         steps=2,
         batch_size=2,
         num_workers=0,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -183,6 +184,7 @@ def test_train_image_classification__multilabel(tmp_path: Path) -> None:
         steps=2,
         batch_size=2,
         num_workers=0,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -202,6 +204,39 @@ def test_train_image_classification__multilabel(tmp_path: Path) -> None:
     assert (image_examples_dir / "train_labels_0.jpg").exists()
     assert (image_examples_dir / "val_labels_0.jpg").exists()
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+def test_train_image_classification__no_example_images_by_default(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    lightly_train.train_image_classification(
+        out=out,
+        model="dinov3/vitt16-notpretrained",
+        data={
+            "train": data / "train",
+            "val": data / "val",
+            "classes": {
+                0: "class_0",
+                1: "class_1",
+            },
+        },
+        steps=1,
+        batch_size=2,
+        num_workers=0,
+        devices=1,
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+    )
+
+    assert (out / "train.log").exists()
+    assert not (out / "image_examples").exists()
 
 
 def test_train_image_classification_multihead(
@@ -293,6 +328,7 @@ def test_train_object_detection_yolo(tmp_path: Path, num_workers: int) -> None:
         steps=2,
         batch_size=2,
         num_workers=num_workers,
+        logger_args={"log_example_images": True},
         devices=1,
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
     )
@@ -393,6 +429,7 @@ def test_train_instance_segmentation(
         model="edgecrafter/_ecvittest-ltdetr-seg",
         model_args={"scheduler_name": "linear"},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -536,6 +573,7 @@ def test_train_panoptic_segmentation(
         model="dinov3/vitt16-notpretrained-eomt",
         model_args={"num_joint_blocks": 1},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -589,6 +627,7 @@ def test_train_panoptic_segmentation__dinov2(
         model="dinov2/_vittest14-eomt",
         model_args={"num_joint_blocks": 1},
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
@@ -660,6 +699,7 @@ def test_train_semantic_segmentation(
         # The operator 'aten::upsample_bicubic2d.out' raises a NotImplementedError
         # on macOS with MPS backend.
         accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        logger_args={"log_example_images": True},
         devices=1,
         batch_size=2,
         num_workers=0,
