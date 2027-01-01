@@ -2027,6 +2027,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                             train_result.loss / batch_info.gradient_accumulation_steps
                         )
 
+                    if nancapture_monitor is not None:
+                        nancapture_monitor.collect_loss(train_result.loss)
+
                     # Save label grid from the first microbatch of the training step.
                     if acc_step == 0 and step < 3 and fabric.global_rank == 0:
                         helpers.save_train_step_visualizations(
@@ -2042,7 +2045,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 # the monitor saves the capture and raises NaNDetectedError, halting
                 # training.
                 if nancapture_monitor is not None:
-                    nancapture_monitor.check_and_capture(train_model)
+                    nancapture_monitor.check_and_capture(train_model, fabric=fabric)
                 # clip_gradients returns the total gradient norm before clipping. It is
                 # None for models that do not support gradient norm logging.
                 gradient_norm = train_model.clip_gradients(

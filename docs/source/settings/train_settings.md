@@ -1113,8 +1113,14 @@ each gradient-accumulation step and *before* the optimizer step (the point at wh
 bad gradient would corrupt the model weights). On detection it saves a self-contained
 capture to `out/debug/nan_capture/rank{global_rank}/nan_capture.pt` and raises
 `NaNDetectedError` to halt training. The capture holds the model state, the step's
-microbatches, RNG state, and metadata. Reproduce the failure by replaying the saved
-capture:
+microbatches, RNG state, and metadata.
+
+With `precision="16-mixed"`, gradient overflows caused by the loss scaling are ignored:
+the gradient scaler skips the optimizer step and lowers the scale. Training is only
+aborted if the loss is not finite or if the gradients are still not finite after the
+scale was lowered to 1.
+
+Reproduce the failure by replaying the saved capture:
 
 ```python
 from lightly_train._debug.nan_capture import load_nan_capture
