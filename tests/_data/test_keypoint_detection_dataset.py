@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Union
 
+import numpy as np
 import pytest
 import yaml
 from pydantic import Field, ValidationError, field_validator
@@ -21,9 +22,15 @@ from lightly_train._configs.config import PydanticConfig
 from lightly_train._data import data_helpers
 from lightly_train._data.keypoint_detection_dataset import (
     COCOKeypointDetectionDataArgs,
+    COCOKeypointDetectionDatasetArgs,
     COCOSplitArgs,
     KeypointDetectionDataset,
     YOLOKeypointDetectionDataArgs,
+    YOLOKeypointDetectionDatasetArgs,
+)
+from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
+    LTDETRKeypointDetectionValTransform,
+    LTDETRKeypointDetectionValTransformArgs,
 )
 
 from .. import helpers
@@ -199,6 +206,26 @@ class TestYOLOKeypointDetectionDatasetArgs:
 
 
 class TestCOCOKeypointDetectionDataArgs:
+    def test_oks_sigmas(self, tmp_path: Path) -> None:
+        helpers.create_coco_keypoint_detection_dataset(tmp_path, num_keypoints=2)
+        assert _coco_data_args(tmp_path).oks_sigmas == [0.5, 0.5]
+        data_args = _coco_data_args(tmp_path, kpt_oks_sigmas=[0.1, 0.2])
+        assert data_args.oks_sigmas == [0.1, 0.2]
+
+    @pytest.mark.parametrize(
+        "kwargs, match",
+        [
+            ({"flip_idx": [0, 1]}, "'flip_idx'"),
+            ({"kpt_oks_sigmas": [0.1, 0.2]}, "'kpt_oks_sigmas'"),
+        ],
+    )
+    def test_get_train_args__invalid_keypoint_config(
+        self, tmp_path: Path, kwargs: dict[str, Any], match: str
+    ) -> None:
+        helpers.create_coco_keypoint_detection_dataset(tmp_path, num_keypoints=3)
+        with pytest.raises(ValueError, match=match):
+            _coco_data_args(tmp_path, **kwargs).get_train_args()
+
     def test_get_train_args(self, tmp_path: Path) -> None:
         helpers.create_coco_keypoint_detection_dataset(tmp_path)
         dataset_args = _coco_data_args(tmp_path).get_train_args()
@@ -227,6 +254,20 @@ class TestCOCOKeypointDetectionDataArgs:
 
 
 class TestCOCOKeypointDetectionDatasetArgs:
+    def test_list_image_info__areas(self, tmp_path: Path) -> None:
+        annotation = {
+            "category_id": 0,
+            "bbox": [0, 0, 64, 32],
+            "keypoints": [10, 10, 2] * 3,
+        }
+        helpers.create_coco_keypoint_detection_dataset(
+            tmp_path,
+            annotations_per_image=[[annotation, {**annotation, "area": 1024}], []],
+        )
+        row = next(iter(_coco_data_args(tmp_path).get_train_args().list_image_info()))
+        # The area of the first annotation is estimated from the bbox.
+        assert json.loads(row["areas"]) == pytest.approx([0.53 / 8, 1 / 16])
+
     def test_list_image_info(self, tmp_path: Path) -> None:
         helpers.create_coco_keypoint_detection_dataset(tmp_path)
         rows = [
@@ -388,12 +429,38 @@ class TestKeypointDetectionDataConfig:
 
 
 class TestKeypointDetectionDataset:
-    def test___getitem____not_implemented(self, tmp_path: Path) -> None:
-        helpers.create_yolo_keypoint_detection_dataset(tmp_path, split_first=False)
-        dataset_args = _yolo_data_args(tmp_path).get_train_args()
-        image_info = list(dataset_args.list_image_info())
-        dataset = KeypointDetectionDataset(
-            dataset_args=dataset_args, image_info=image_info
+    @pytest.mark.parametrize("data_format", ["yolo", "coco"])
+    def test___getitem__(self, tmp_path: Path, data_format: str) -> None:
+        dataset_args: (
+            YOLOKeypointDetectionDatasetArgs | COCOKeypointDetectionDatasetArgs
         )
-        with pytest.raises(NotImplementedError, match="cannot be iterated yet"):
-            dataset[0]
+        if data_format == "yolo":
+            helpers.create_yolo_keypoint_detection_dataset(tmp_path, split_first=False)
+            dataset_args = _yolo_data_args(tmp_path).get_train_args()
+        else:
+            helpers.create_coco_keypoint_detection_dataset(tmp_path)
+            dataset_args = _coco_data_args(tmp_path).get_train_args()
+        image_info = list(dataset_args.list_image_info())
+        transform_args = LTDETRKeypointDetectionValTransformArgs()
+        transform_args.resolve_auto(model_init_args={"image_size": (64, 64)})
+        dataset = KeypointDetectionDataset(
+            dataset_args=dataset_args,
+            image_info=image_info,
+            transform=LTDETRKeypointDetectionValTransform(transform_args),
+        )
+
+        item = dataset[0]
+
+        assert item["image"].shape == (64, 64, 3)
+        assert item["original_size"] == (128, 128)
+        assert item["classes"].tolist() == [0]
+        np.testing.assert_allclose(
+            item["bboxes"], json.loads(image_info[0]["bboxes"]), atol=1e-6
+        )
+        np.testing.assert_allclose(
+            item["keypoints"], json.loads(image_info[0]["keypoints"]), atol=1e-6
+        )
+        assert item["keypoint_visibility"].tolist() == [[2, 1, 0]]
+        np.testing.assert_allclose(
+            item["areas"], json.loads(image_info[0]["areas"]), rtol=1e-5
+        )

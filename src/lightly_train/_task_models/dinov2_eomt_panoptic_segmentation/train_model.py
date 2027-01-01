@@ -61,7 +61,7 @@ from lightly_train.types import (
 
 
 class DINOv2EoMTPanopticSegmentationTrainArgs(TrainModelArgs):
-    default_batch_size: ClassVar[int] = 16
+    reference_effective_global_batch_size: ClassVar[int] = 16
     # Default comes from COCO dataset:
     # 118287 images / batch size 16 * 12 epochs ~= 90k steps.
     default_steps: ClassVar[int] = 90_000
@@ -119,7 +119,7 @@ class DINOv2EoMTPanopticSegmentationTrainArgs(TrainModelArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -518,7 +518,7 @@ class DINOv2EoMTPanopticSegmentationTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         # TODO(Guarin, 07/25): It seems like EoMT doesn't exclude norm/bias params
         # from weight decay. We might want to change this.
@@ -533,7 +533,8 @@ class DINOv2EoMTPanopticSegmentationTrain(TrainModel):
         num_joint_blocks = no_auto(self.model_args.num_joint_blocks)
         block_i = backbone_blocks
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
 
         for name, param in reversed(list(self.named_parameters())):

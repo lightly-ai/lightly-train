@@ -12,10 +12,11 @@
 # limitations under the License.#
 from __future__ import annotations
 
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
+
+from lightly_train._task_models.box_ops import generalized_box_iou_aligned
 
 
 class VarifocalLoss(nn.Module):
@@ -128,118 +129,6 @@ class DistributionFocalLoss(nn.Module):
         return loss.mean()
 
 
-def box_iou(boxes1: Tensor, boxes2: Tensor) -> Tensor:
-    """Compute IoU between two sets of boxes.
-
-    Args:
-        boxes1: Boxes of shape (N, 4) in xyxy format.
-        boxes2: Boxes of shape (M, 4) in xyxy format.
-
-    Returns:
-        IoU matrix of shape (N, M).
-    """
-    area1 = (boxes1[:, 2] - boxes1[:, 0]) * (boxes1[:, 3] - boxes1[:, 1])
-    area2 = (boxes2[:, 2] - boxes2[:, 0]) * (boxes2[:, 3] - boxes2[:, 1])
-
-    lt = torch.max(boxes1[:, None, :2], boxes2[:, :2])  # (N, M, 2)
-    rb = torch.min(boxes1[:, None, 2:], boxes2[:, 2:])  # (N, M, 2)
-
-    wh = (rb - lt).clamp(min=0)  # (N, M, 2)
-    inter = wh[:, :, 0] * wh[:, :, 1]  # (N, M)
-
-    union = area1[:, None] + area2 - inter
-
-    return inter / union.clamp(min=1e-6)
-
-
-def box_iou_aligned(boxes1: Tensor, boxes2: Tensor) -> Tensor:
-    """Compute IoU between aligned pairs of boxes.
-
-    Args:
-        boxes1: Boxes of shape (N, 4) in xyxy format.
-        boxes2: Boxes of shape (N, 4) in xyxy format.
-
-    Returns:
-        IoU values of shape (N,).
-    """
-    area1 = (boxes1[:, 2] - boxes1[:, 0]) * (boxes1[:, 3] - boxes1[:, 1])
-    area2 = (boxes2[:, 2] - boxes2[:, 0]) * (boxes2[:, 3] - boxes2[:, 1])
-
-    lt = torch.max(boxes1[:, :2], boxes2[:, :2])
-    rb = torch.min(boxes1[:, 2:], boxes2[:, 2:])
-
-    wh = (rb - lt).clamp(min=0)
-    inter = wh[:, 0] * wh[:, 1]
-
-    union = area1 + area2 - inter
-
-    return inter / union.clamp(min=1e-6)
-
-
-def generalized_box_iou(boxes1: Tensor, boxes2: Tensor) -> Tensor:
-    """Compute Generalized IoU between two sets of boxes.
-
-    Args:
-        boxes1: Boxes of shape (N, 4) in xyxy format.
-        boxes2: Boxes of shape (M, 4) in xyxy format.
-
-    Returns:
-        GIoU matrix of shape (N, M).
-    """
-    # Regular IoU
-    area1 = (boxes1[:, 2] - boxes1[:, 0]) * (boxes1[:, 3] - boxes1[:, 1])
-    area2 = (boxes2[:, 2] - boxes2[:, 0]) * (boxes2[:, 3] - boxes2[:, 1])
-
-    lt = torch.max(boxes1[:, None, :2], boxes2[:, :2])
-    rb = torch.min(boxes1[:, None, 2:], boxes2[:, 2:])
-
-    wh = (rb - lt).clamp(min=0)
-    inter = wh[:, :, 0] * wh[:, :, 1]
-
-    union = area1[:, None] + area2 - inter
-    iou = inter / union.clamp(min=1e-6)
-
-    # Enclosing box
-    lt_enc = torch.min(boxes1[:, None, :2], boxes2[:, :2])
-    rb_enc = torch.max(boxes1[:, None, 2:], boxes2[:, 2:])
-    wh_enc = (rb_enc - lt_enc).clamp(min=0)
-    area_enc = wh_enc[:, :, 0] * wh_enc[:, :, 1]
-
-    return iou - (area_enc - union) / area_enc.clamp(min=1e-6)
-
-
-def generalized_box_iou_aligned(boxes1: Tensor, boxes2: Tensor) -> Tensor:
-    """Compute Generalized IoU between aligned pairs of boxes.
-
-    Args:
-        boxes1: Boxes of shape (N, 4) in xyxy format.
-        boxes2: Boxes of shape (N, 4) in xyxy format.
-
-    Returns:
-        GIoU values of shape (N,).
-    """
-    # Regular IoU
-    area1 = (boxes1[:, 2] - boxes1[:, 0]) * (boxes1[:, 3] - boxes1[:, 1])
-    area2 = (boxes2[:, 2] - boxes2[:, 0]) * (boxes2[:, 3] - boxes2[:, 1])
-
-    lt = torch.max(boxes1[:, :2], boxes2[:, :2])
-    rb = torch.min(boxes1[:, 2:], boxes2[:, 2:])
-
-    wh = (rb - lt).clamp(min=0)
-    inter = wh[:, 0] * wh[:, 1]
-
-    union = area1 + area2 - inter
-    iou = inter / union.clamp(min=1e-6)
-
-    # Enclosing box
-    lt_enc = torch.min(boxes1[:, :2], boxes2[:, :2])
-    rb_enc = torch.max(boxes1[:, 2:], boxes2[:, 2:])
-    wh_enc = (rb_enc - lt_enc).clamp(min=0)
-    area_enc = wh_enc[:, 0] * wh_enc[:, 1]
-
-    return iou - (area_enc - union) / area_enc.clamp(min=1e-6)
-
-
 class GIoULoss(nn.Module):
     """Generalized IoU Loss for bounding box regression.
 
@@ -265,7 +154,7 @@ class GIoULoss(nn.Module):
         Returns:
             Scalar loss value.
         """
-        giou = generalized_box_iou_aligned(pred_boxes, target_boxes)
+        giou = generalized_box_iou_aligned(pred_boxes, target_boxes, eps=1e-6)
         loss = 1 - giou
 
         if weight is not None:

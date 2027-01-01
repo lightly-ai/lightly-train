@@ -165,6 +165,23 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
         act: str = "silu"
         upsample: bool = True
 
+    # Same size as the encoder of RiO-DETR-X:
+    # https://github.com/RicePasteM/RiO-DETR/blob/main/configs/rtdetrv2_obb/rtdetrv2_obb_hgnetv2_x_dota_1_ss.yml
+    class ViTSmallPlusOBB(HybridEncoderConfig):
+        in_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 384
+        use_encoder_idx: list[int] = [2]
+        num_encoder_layers: int = 1
+        nhead: int = 8
+        dim_feedforward: int = 2048
+        dropout: float = 0.0
+        enc_act: str = "gelu"
+        expansion: float = 1.0
+        depth_mult: float = 0.67
+        act: str = "silu"
+        upsample: bool = True
+
     class DINOv2ViTSmallNoRegistersLegacy(HybridEncoderConfig):
         in_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [14, 14, 14]
@@ -368,6 +385,68 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
         dim_feedforward: int = 12288
 
 
+class RTDETRTransformerv2OBBConfig(PydanticConfig):
+    decoder_name: Literal["rtdetrv2_obb"] = "rtdetrv2_obb"
+    feat_channels: list[int]
+    feat_strides: list[int] | Literal["auto"]
+    hidden_dim: int
+    num_levels: int = 3
+    num_layers: int
+    num_queries: int
+    num_denoising: int = 100
+    label_noise_ratio: float = 0.5
+    box_noise_scale: float = 1.0
+    eval_idx: int = -1
+    num_points: list[int]
+    dim_feedforward: int
+
+    def resolve_auto(self, patch_size: int | None) -> None:
+        patch_size = patch_size or 16
+        if self.feat_strides == "auto":
+            self.feat_strides = [
+                int(patch_size * (2 ** (i - 1))) for i in range(self.num_levels)
+            ]
+
+
+class LTDETRRTDETRTransformerv2OBBConfig(ConfigsNamespace):
+    class ViTTest(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [8, 8, 8]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 8
+        num_layers: int = 2
+        num_queries: int = 20
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 32
+
+    class ViTTiny(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [192, 192, 192]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 192
+        num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 512
+
+    # Same size as the decoder of RiO-DETR-X.
+    class ViTSmallPlus(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 384
+        num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 2048
+
+    class ViTLarge(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [1024, 1024, 1024]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 1024
+        num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 8192
+
+
 class DFINETransformerConfig(PydanticConfig):
     decoder_name: Literal["dfine"] = "dfine"
     feat_channels: list[int]
@@ -497,6 +576,54 @@ class LTDETRDFINETransformerConfig(ConfigsNamespace):
         reg_scale: float = 4.0
 
 
+class PoseTransformerConfig(PydanticConfig):
+    decoder_name: Literal["pose"] = "pose"
+    feat_strides: list[int] | Literal["auto"] = "auto"
+    hidden_dim: int
+    num_levels: int = 3
+    num_layers: int
+    num_queries: int = 60
+    num_points: int = 4
+    nhead: int = 8
+    dim_feedforward: int
+    reg_max: int = 32
+    reg_scale: float = 4.0
+
+    def resolve_auto(self, patch_size: int | None) -> None:
+        patch_size = patch_size or 16
+        if self.feat_strides == "auto":
+            self.feat_strides = [
+                int(patch_size * (2 ** (i - 1))) for i in range(self.num_levels)
+            ]
+
+
+class LTDETRPoseTransformerConfig(ConfigsNamespace):
+    class ViTTest(PoseTransformerConfig):
+        hidden_dim: int = 8
+        num_layers: int = 2
+        dim_feedforward: int = 32
+
+    class ViTTiny(PoseTransformerConfig):
+        hidden_dim: int = 192
+        num_layers: int = 3
+        dim_feedforward: int = 512
+
+    class ViTTinyPlus(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 512
+
+    class ViTSmall(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 1024
+
+    class ViTSmallPlus(PoseTransformerConfig):
+        hidden_dim: int = 256
+        num_layers: int = 4
+        dim_feedforward: int = 2048
+
+
 class CNNBackboneWrapperConfig(PydanticConfig):
     finetune: bool = True
 
@@ -562,6 +689,15 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         use_sta: bool = True
         conv_inplane_factor: int = 2
         hidden_dim: int = 224
+        project_features: bool = True
+        resize_features: bool = True
+
+    class ViTSmallPlusOBB(RTDETRBackboneWrapperConfig):
+        interaction_indexes: list[int] = [5, 8, 11]
+        finetune: bool = True
+        use_sta: bool = True
+        conv_inplane_factor: int = 2
+        hidden_dim: int = 384
         project_features: bool = True
         resize_features: bool = True
 
@@ -678,13 +814,19 @@ class LTDETRPostProcessorConfig(ConfigsNamespace):
     class ViTTest(RTDETRPostProcessorConfig):
         num_top_queries: int = 20
 
+    class Pose(RTDETRPostProcessorConfig):
+        num_top_queries: int = 60
+
 
 class LTDETRConfig(PydanticConfig):
     version: Literal["v1", "v2"]
     backbone_name: str  # full "package/backbone" string, e.g. "dinov3/vits16"
     hybrid_encoder: HybridEncoderConfig
     transformer: Annotated[
-        RTDETRTransformerv2Config | DFINETransformerConfig,
+        RTDETRTransformerv2Config
+        | RTDETRTransformerv2OBBConfig
+        | DFINETransformerConfig
+        | PoseTransformerConfig,
         Field(discriminator="decoder_name"),
     ]
     rtdetr_postprocessor: RTDETRPostProcessorConfig
@@ -864,6 +1006,23 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.Generic
         )
+
+    class ViTSmallPlusOBB(LTDETRConfig):
+        hybrid_encoder: HybridEncoderConfig = Field(
+            default_factory=LTDETRHybridEncoderConfig.ViTSmallPlusOBB
+        )
+        rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
+            default_factory=LTDETRPostProcessorConfig.Generic
+        )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            # DINOv3 ViT-S overflows in FP16 attention. A strongly-typed network
+            # keeps the FP32 attention scores from the ONNX export.
+            return TensorRTExportPolicy(
+                strongly_typed=precision == "fp16", fp32_attention_scores=False
+            )
 
     class DINOv2ViTSmallNoRegistersLegacy(LTDETRConfig):
         hybrid_encoder: HybridEncoderConfig = Field(

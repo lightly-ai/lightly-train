@@ -220,7 +220,7 @@ class OrientedObjectDetectionCollateFunction(TaskCollateFunction):
         self.scale_jitter: TorchVisionScaleJitter | None = None
         if transform_args.scale_jitter is not None:
             self.scale_jitter = TorchVisionScaleJitter(
-                sizes=transform_args.scale_jitter.sizes,
+                sizes=no_auto(transform_args.scale_jitter.sizes),
                 target_size=no_auto(transform_args.image_size)
                 if transform_args.scale_jitter.sizes is None
                 else None,

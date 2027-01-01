@@ -20,6 +20,7 @@ from pydantic import ConfigDict, Field, field_validator
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from typing_extensions import Annotated, override
 
+import lightly_train
 from lightly_train import (
     _float32_matmul_precision,
     _logging,
@@ -45,6 +46,10 @@ from lightly_train._data.infinite_cycle_iterator import InfiniteCycleIterator
 from lightly_train._data.instance_segmentation_dataset import (
     COCOInstanceSegmentationDataArgs,
     YOLOInstanceSegmentationDataArgs,
+)
+from lightly_train._data.keypoint_detection_dataset import (
+    COCOKeypointDetectionDataArgs,
+    YOLOKeypointDetectionDataArgs,
 )
 from lightly_train._data.mask_panoptic_segmentation_dataset import (
     MaskPanopticSegmentationDataArgs,
@@ -99,7 +104,7 @@ def train_image_classification(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -147,7 +152,8 @@ def train_image_classification(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -186,8 +192,10 @@ def train_image_classification(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -232,7 +240,9 @@ def train_image_classification(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -284,7 +294,7 @@ def train_image_classification_multihead(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -327,7 +337,8 @@ def train_image_classification_multihead(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -353,8 +364,10 @@ def train_image_classification_multihead(
         strategy:
             Training strategy. For example 'ddp' or 'auto'.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication.
         seed:
@@ -387,7 +400,9 @@ def train_image_classification_multihead(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -438,7 +453,7 @@ def train_instance_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -481,7 +496,8 @@ def train_instance_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -523,8 +539,10 @@ def train_instance_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -569,7 +587,9 @@ def train_instance_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -591,6 +611,180 @@ def train_instance_segmentation(
     return _train_task(config_cls=InstanceSegmentationTrainTaskConfig, **locals())
 
 
+def train_keypoint_detection(
+    *,
+    out: PathLike,
+    data: dict[str, Any] | PathLike,
+    model: str,
+    steps: int | Literal["auto"] = "auto",
+    batch_size: int | Literal["auto"] = "auto",
+    num_workers: int | Literal["auto"] = "auto",
+    devices: int | str | list[int] = "auto",
+    num_nodes: int = 1,
+    resume_interrupted: bool = False,
+    checkpoint: PathLike | None = None,
+    overwrite: bool = False,
+    accelerator: str = "auto",
+    strategy: str = "auto",
+    precision: _PRECISION_INPUT = "bf16-mixed",
+    float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
+    seed: int = 0,
+    logger_args: dict[str, Any] | None = None,
+    model_args: dict[str, Any] | None = None,
+    transform_args: dict[str, Any] | None = None,
+    metric_args: dict[str, Any] | None = None,
+    loader_args: dict[str, Any] | None = None,
+    save_checkpoint_args: dict[str, Any] | None = None,
+    torch_compile_args: dict[str, Any] | None = None,
+    gradient_accumulation_steps: int | Literal["auto"] = "auto",
+    debug_args: dict[str, Any] | None = None,
+) -> None:
+    """Train a keypoint detection model.
+
+    The training process can be monitored with TensorBoard:
+
+    .. code-block:: bash
+
+        tensorboard --logdir out
+
+    After training, the last model checkpoint is saved in the out directory to:
+    ``out/checkpoints/last.ckpt`` and also exported to ``out/exported_models/exported_last.pt``.
+
+    Args:
+        out:
+            The output directory where the model checkpoints and logs are saved.
+        data:
+            The dataset configuration or path to a YAML file with the configuration.
+            Supports the YOLO pose format (default) and the COCO keypoint format
+            (``"format": "coco"``). For example:
+
+            .. code-block:: python
+
+                data = {
+                    "path": "my_data_dir",
+                    "train": "images/train",
+                    "val": "images/val",
+                    "names": {0: "person"},
+                    "kpt_shape": (3, 3),
+                    "flip_idx": [0, 2, 1],
+                }
+
+            Horizontal flips are disabled if ``flip_idx`` is not set.
+        model:
+            The model to train. For example, "ltdetrv2-pose-s", "ltdetrv2-pose-m",
+            "ltdetrv2-pose-l", "ltdetrv2-pose-x", or a path to a local model checkpoint.
+
+            If you want to resume training from an interrupted or crashed run, use the
+            ``resume_interrupted`` parameter.
+        steps:
+            The number of training steps.
+        batch_size:
+            Global batch size. The batch size per device/GPU is inferred from this value
+            and the number of devices and nodes.
+        num_workers:
+            Number of workers for the dataloader per device/GPU. 'auto' automatically
+            sets the number of workers based on the available CPU cores.
+        devices:
+            Number of devices/GPUs for training. 'auto' automatically selects all
+            available devices. The device type is determined by the ``accelerator``
+            parameter.
+        num_nodes:
+            Number of nodes for distributed training.
+        checkpoint:
+            Use this parameter to further fine-tune a model from a previous fine-tuned
+            checkpoint. The checkpoint must be a path to a checkpoint file, for example
+            "checkpoints/model.ckpt". This will only load the model weights from the
+            previous run. All other training state (e.g. optimizer state, epochs) from
+            the previous run are not loaded.
+
+            This option is equivalent to setting ``model="<path_to_checkpoint>"``.
+
+            If you want to resume training from an interrupted or crashed run, use the
+            ``resume_interrupted`` parameter instead.
+        resume_interrupted:
+            Set this to True if you want to resume training from an **interrupted or
+            crashed** training run. This will pick up exactly where the training left
+            off, including the optimizer state and the current step.
+
+            - You must use the same ``out`` directory as the interrupted run.
+            - You must **NOT** change any training parameters (e.g., learning rate, batch size, data, etc.).
+            - This is intended for continuing the same run without modification.
+        overwrite:
+            Overwrite the output directory if it already exists. Warning, this might
+            overwrite existing files in the directory!
+        accelerator:
+            Hardware accelerator. Can be one of ['cpu', 'gpu', 'mps', 'auto'].
+            'auto' will automatically select the best accelerator available.
+        strategy:
+            Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
+            selects the best strategy available.
+        precision:
+            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
+            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+        float32_matmul_precision:
+            Precision for float32 matrix multiplication. Can be one of ['auto',
+            'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
+            for more information.
+        seed:
+            Random seed for reproducibility.
+        logger_args:
+            Logger arguments. Either None or a dictionary of logger names to either
+            None or a dictionary of logger arguments. None uses the default loggers.
+            To disable a logger, set it to None: ``logger_args={"tensorboard": None}``.
+            To configure a logger, pass the respective arguments:
+            ``logger_args={"mlflow": {"experiment_name": "my_experiment", ...}}``.
+        model_args:
+            Model training arguments. Either None or a dictionary of model arguments.
+        transform_args:
+            Transform arguments. Either None or a dictionary of transform arguments.
+            The image size and normalization parameters can be set with
+            ``transform_args={"image_size": (height, width), "normalize": {"mean": (r, g, b), "std": (r, g, b)}}``
+        metric_args:
+            Metric arguments. Either None or a dictionary of metric arguments.
+            Set ``metric_args={"train": True}`` to also log metrics on training data.
+            Set ``metric_args={"classwise": True}`` to log per-class metrics.
+            Set ``metric_args={"watch_metric": "val_metric/map"}`` to configure the
+            metric used to select the best checkpoint.
+        loader_args:
+            Arguments for the PyTorch DataLoader. Should only be used in special cases
+            as default values are automatically set. Prefer to use the `batch_size` and
+            `num_workers` arguments instead. For details, see:
+            https://pytorch.org/docs/stable/data.html#torch.utils.data.DataLoader
+        save_checkpoint_args:
+            Arguments to configure the saving of checkpoints. The checkpoint frequency
+            can be set with ``save_checkpoint_args={"save_every_num_steps": 100}``.
+        torch_compile_args:
+            Arguments to configure model compilation with torch.compile. The arguments
+            are directly passed to torch.compile. Model compilation is disabled for most
+            models by default. Set ``torch_compile_args={"disable": True}`` to disable
+            it if you encounter any issues.
+        gradient_accumulation_steps:
+            Number of gradient accumulation steps. 'auto' automatically enables
+            gradient accumulation when batch_size is smaller than the model's default
+            batch size, using ``max(1, default_batch_size // batch_size)`` steps to
+            keep the effective batch size and learning rate close to the model defaults.
+            Set to 1 to explicitly disable gradient accumulation.
+        debug_args:
+            Debug configuration dict. `None` disables debugging; keys
+            configure individual debug tools. Supported keys are
+            ``underflow_overflow`` (detect inf/nan activations and weights via
+            forward hooks on all model modules) and ``nancapture`` (capture a
+            replayable bad-batch snapshot when parameter gradients become
+            non-finite). Reports/captures are written under ``out/debug/``.
+            ``underflow_overflow`` cannot be combined with
+            ``torch_compile_args={"disable": False}``.
+    """
+    tracker.track_training_started(
+        task_type="keypoint_detection",
+        model=model,
+        method="ltdetr",
+        batch_size=batch_size,
+        devices=devices,
+        steps=steps,
+    )
+    return _train_task(config_cls=KeypointDetectionTrainTaskConfig, **locals())
+
+
 def train_object_detection(
     *,
     out: PathLike,
@@ -607,7 +801,7 @@ def train_object_detection(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -650,7 +844,8 @@ def train_object_detection(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -692,8 +887,10 @@ def train_object_detection(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -738,7 +935,9 @@ def train_object_detection(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -776,7 +975,7 @@ def train_panoptic_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -819,7 +1018,8 @@ def train_panoptic_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -862,8 +1062,10 @@ def train_panoptic_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -908,7 +1110,9 @@ def train_panoptic_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -946,7 +1150,7 @@ def train_semantic_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -989,7 +1193,8 @@ def train_semantic_segmentation(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -1031,8 +1236,10 @@ def train_semantic_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -1077,7 +1284,9 @@ def train_semantic_segmentation(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -1114,7 +1323,7 @@ def train_semantic_segmentation_multihead(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1154,7 +1363,8 @@ def train_semantic_segmentation_multihead(
             The number of training steps.
         batch_size:
             Global batch size. The batch size per device/GPU is inferred from this value
-            and the number of devices and nodes.
+            and the number of devices and nodes. 'auto' uses the model's default batch
+            size divided by ``gradient_accumulation_steps``.
         num_workers:
             Number of workers for the dataloader per device/GPU. 'auto' automatically
             sets the number of workers based on the available CPU cores.
@@ -1177,8 +1387,10 @@ def train_semantic_segmentation_multihead(
         strategy:
             Training strategy. For example 'ddp' or 'auto'.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication.
         seed:
@@ -1211,7 +1423,9 @@ def train_semantic_segmentation_multihead(
             gradient accumulation when batch_size is smaller than the model's default
             batch size, using ``max(1, default_batch_size // batch_size)`` steps to
             keep the effective batch size and learning rate close to the model defaults.
-            Set to 1 to explicitly disable gradient accumulation.
+            Set to 1 to explicitly disable gradient accumulation. To reduce memory
+            usage, either increase this value or decrease ``batch_size`` and leave the
+            other one on 'auto'.
         debug_args:
             Debug configuration dict. `None` disables debugging; keys
             configure individual debug tools. Supported keys are
@@ -1252,7 +1466,7 @@ def _train_task(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1299,6 +1513,12 @@ def _raise_if_torchmetrics_unsupported() -> None:
 def _train_task_from_config(config: TrainTaskConfig) -> None:
     _raise_if_torchmetrics_unsupported()
     initial_config = config.model_dump()
+    is_auto_precision = config.precision == "auto"
+    precision = helpers.get_precision(
+        precision=config.precision,
+        accelerator=config.accelerator,
+        devices=config.devices,
+    )
     # NOTE(Guarin, 07/25): We add callbacks and loggers later to fabric because we first
     # have to initialize the output directory and some other things. Fabric doesn't
     # expose a method to add callbacks and loggers later but it should be safe to do
@@ -1309,9 +1529,11 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         strategy=config.strategy,
         devices=config.devices,
         num_nodes=config.num_nodes,
-        precision=config.precision,
+        precision=precision,
     )
     fabric.launch()
+    if is_auto_precision:
+        helpers.raise_if_auto_precision_differs(fabric=fabric, precision=precision)
     config.accelerator = fabric.accelerator
     config.strategy = fabric.strategy
     # TODO(Guarin, 07/25): Figure out how to retrieve devices from fabric.
@@ -1332,6 +1554,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     _logging.set_up_file_logging(out_dir / "train.log")
     _logging.set_up_filters()
     logger.info(f"Args: {helpers.pretty_format_args(args=initial_config)}")
+    if is_auto_precision:
+        logger.info(f"Selected precision '{precision}' based on the hardware.")
     if config.reuse_class_head:
         logger.warning(
             "You've set `reuse_class_head=True`. It has been deprecated and will be \
@@ -1346,7 +1570,16 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     system_information = _system.get_system_information()
     _system.log_system_information(system_information=system_information)
 
-    fabric.seed_everything(seed=config.seed, workers=True)
+    trained_steps = 0
+    if config.resume_interrupted:
+        ckpt_path = helpers.get_checkpoint_path(out_dir, best_or_last="last")
+        if ckpt_path.exists():
+            # The checkpoint contains the index of the last step.
+            trained_steps = (
+                _torch_helpers.load_checkpoint_metadata(ckpt_path)["step"] + 1
+            )
+    seed = common_helpers.get_global_seed(seed=config.seed, trained_steps=trained_steps)
+    fabric.seed_everything(seed=seed, workers=True)
     _torch_helpers.set_warn_on_accumulate_grad_stream_mismatch(False)
 
     config.float32_matmul_precision = (
@@ -1388,9 +1621,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         fabric=fabric, data_hash=config.data.val_data_mmap_hash(), out=config.out
     ) as val_mmap_filepath:
         # Build datasets without a transform first. We need to know
-        # `len(train_dataloader)` (which depends only on the dataset + batch
-        # size + drop_last) before we can fully resolve transform args. The
-        # transform is installed explicitly on the dataset further below.
+        # `num_batches_per_epoch_per_device` before we can fully resolve transform
+        # args. The transform is installed explicitly on the dataset further below.
         train_dataset: TaskDataset = helpers.get_dataset(
             fabric=fabric,
             dataset_args=config.data.get_train_args(),
@@ -1416,49 +1648,35 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         config.steps = helpers.get_steps(
             steps=config.steps, default_steps=train_model_args_cls.default_steps
         )
-        config.batch_size = common_helpers.get_global_batch_size(
-            global_batch_size=(
-                train_model_args_cls.default_batch_size
-                if config.batch_size == "auto"
-                else config.batch_size
+        batch_info = helpers.get_train_batch_info(
+            batch_size=config.batch_size,
+            gradient_accumulation_steps=config.gradient_accumulation_steps,
+            reference_effective_global_batch_size=(
+                train_model_args_cls.reference_effective_global_batch_size
             ),
             dataset=train_dataset,
-            total_num_devices=fabric.world_size,
+            num_devices=fabric.world_size,
             loader_args=config.loader_args,
         )
+        config.batch_size = batch_info.global_batch_size
+        config.gradient_accumulation_steps = batch_info.gradient_accumulation_steps
         config.num_workers = common_helpers.get_num_workers(
             num_workers=config.num_workers,
             num_devices_per_node=fabric.world_size // config.num_nodes,
         )
 
-        config.gradient_accumulation_steps = helpers.get_gradient_accumulation_steps(
-            gradient_accumulation_steps=config.gradient_accumulation_steps,
-            global_batch_size=config.batch_size,
-            default_batch_size=train_model_args_cls.default_batch_size,
-        )
-        effective_global_batch_size = (
-            config.batch_size * config.gradient_accumulation_steps
-        )
-
         # TODO(Guarin, 07/25): Handle auto batch_size/num_workers.
-        # Build dataloaders without a collate function; we install the
-        # fully-resolved collate on the dataloader further below.
-        train_dataloader = helpers.get_train_dataloader(
-            fabric=fabric,
-            dataset=train_dataset,
-            batch_size=config.batch_size,
-            num_workers=config.num_workers,
-            loader_args=config.loader_args,
-        )
+        # Build the val dataloader without a collate function; we install the
+        # fully-resolved collate on the dataloader further below. The train dataloader
+        # is built further below because its arguments depend on the transforms.
         # TODO(Guarin, 07/25): Different batch_size/num_workers for validation?
         val_dataloader = helpers.get_val_dataloader(
             dataset=val_dataset,
-            batch_size=config.batch_size // fabric.world_size,
+            batch_size_per_device=batch_info.batch_size_per_device,
             num_workers=config.num_workers,
             loader_args=config.loader_args,
         )
-        train_num_batches = len(train_dataloader)
-        if train_num_batches == 0:
+        if batch_info.num_batches_per_epoch_per_device == 0:
             raise RuntimeError(
                 "Training dataloader is empty. This can happen because training "
                 "uses drop_last=True and the dataset is smaller than the "
@@ -1470,8 +1688,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             model_args=config.model_args,
             model_args_cls=train_model_args_cls,
             total_steps=no_auto(config.steps),
-            gradient_accumulation_steps=no_auto(config.gradient_accumulation_steps),
-            train_num_batches=train_num_batches,
+            gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
+            num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
             model_name=config.model,
             model_init_args=model_init_args,
             data_args=config.data,
@@ -1513,10 +1731,12 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             transform_args=config.transform_args,
             # TODO (Lionel, 10/25): Handle ignore_index properly for object detection.
             ignore_index=getattr(config.data, "ignore_index", None),
+            # Only defined for keypoint detection.
+            flip_idx=getattr(config.data, "flip_idx", None),
             model_init_args=resolved_model_init_args,
             total_steps=no_auto(config.steps),
-            train_num_batches=train_num_batches,
-            gradient_accumulation_steps=no_auto(config.gradient_accumulation_steps),
+            num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
+            gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
         )
 
         # Build transforms and collate functions from the fully-resolved args
@@ -1539,11 +1759,16 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         val_collate_fn = val_dataset.get_batch_collate_fn_cls()(
             split="val", transform_args=val_transform_args
         )
+        train_dataloader = helpers.get_train_dataloader(
+            dataset=train_dataset,
+            batch_size_per_device=batch_info.batch_size_per_device,
+            num_workers=config.num_workers,
+            loader_args=helpers.disable_persistent_workers_for_step_aware_transforms(
+                config.loader_args, train_transform, train_collate_fn
+            ),
+        )
         train_dataloader.collate_fn = train_collate_fn  # type: ignore[assignment]
         val_dataloader.collate_fn = val_collate_fn  # type: ignore[assignment]
-        helpers.disable_persistent_workers_for_step_aware_transforms(
-            train_dataloader, train_transform, train_collate_fn
-        )
         # Wrap dataloaders with fabric *after* installing the collate function.
         # fabric's _FabricDataLoader snapshots the underlying dataloader; assigning
         # collate_fn on the wrapper would not reach the iterator.
@@ -1571,7 +1796,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             "val_transform_args": val_transform_args,
             "load_weights": (checkpoint is None) and (checkpoint_path is None),
             "metric_args": config.metric_args,
-            "gradient_accumulation_steps": config.gradient_accumulation_steps,
+            "gradient_accumulation_steps": batch_info.gradient_accumulation_steps,
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
@@ -1581,7 +1806,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         train_model.set_train_mode()
         optimizer, scheduler = train_model.get_optimizer(
             total_steps=config.steps,
-            global_batch_size=effective_global_batch_size,
+            effective_global_batch_size=batch_info.effective_global_batch_size,
         )
 
         # Only compile model.forward since compiling the whole model will also compile
@@ -1628,7 +1853,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 debug_args=config.debug_args.nancapture,
                 out_dir=out_dir,
                 global_rank=fabric.global_rank,
-                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
             )
         else:
             nancapture_ctx = contextlib.nullcontext(None)
@@ -1680,8 +1905,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     checkpoint_path=checkpoint_path,
                 )
 
-            # Add license info after loading as it might be missing from the checkpoint.
+            # Add license info and version after loading as they might be missing from
+            # the checkpoint.
             state["license_info"] = LICENSE_INFO
+            state["lightly_train_version"] = lightly_train.__version__
 
             # TODO(Guarin, 07/25): Replace with infinite batch sampler instead to avoid
             # reloading dataloader after every epoch? Is this preferred over persistent workers?
@@ -1700,8 +1927,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             else:
                 logger.info(f"Training for {config.steps} steps...")
             logger.info(
-                f"Gradient accumulation steps: {config.gradient_accumulation_steps} "
-                f"(effective global batch size: {effective_global_batch_size})."
+                f"Gradient accumulation steps: {batch_info.gradient_accumulation_steps} "
+                f"(effective global batch size: {batch_info.effective_global_batch_size})."
             )
             logger.info(
                 f"Logging every {config.logger_args.log_every_num_steps} steps."
@@ -1722,7 +1949,6 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
             val_log_every_num_steps = no_auto(
                 config.logger_args.val_log_every_num_steps
             )
-            train_num_batches = len(train_dataloader)
             # Always log the first few steps and then log at a regular interval.
             log_steps = {
                 step for step in [1, 2, 5, 10, 50, 100] if step < log_every_num_steps
@@ -1736,8 +1962,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                 state["step"] = step
                 current_epoch = helpers.get_training_epoch(
                     step=step,
-                    train_num_batches=train_num_batches,
-                    gradient_accumulation_steps=config.gradient_accumulation_steps,
+                    num_batches_per_epoch_per_device=batch_info.num_batches_per_epoch_per_device,
+                    gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                 )
                 is_last_step = step + 1 == config.steps
                 is_log_step = (
@@ -1776,8 +2002,10 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                     train_collate_fn.mark_dataloader_as_reinitialized()
 
                 # Training data loading, forward passes, and gradient accumulation.
-                for acc_step in range(config.gradient_accumulation_steps):
-                    is_accumulating = acc_step < config.gradient_accumulation_steps - 1
+                for acc_step in range(batch_info.gradient_accumulation_steps):
+                    is_accumulating = (
+                        acc_step < batch_info.gradient_accumulation_steps - 1
+                    )
 
                     timer.start_step("train_dataload")
                     batch = next(infinite_train_dataloader)
@@ -1796,7 +2024,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 fabric=fabric, batch=batch, step=step
                             )
                         fabric.backward(
-                            train_result.loss / config.gradient_accumulation_steps
+                            train_result.loss / batch_info.gradient_accumulation_steps
                         )
 
                     # Save label grid from the first microbatch of the training step.
@@ -1858,8 +2086,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         agg_metric_values=train_agg_metric_values,
                         task=config.task,
                         timer_agg=timer_agg,
-                        global_batch_size=effective_global_batch_size,
-                        gradient_accumulation_steps=config.gradient_accumulation_steps,
+                        num_samples_per_step_global=batch_info.effective_global_batch_size,
                         learning_rate=current_lr,
                         gradient_norm=grad_norm_value,
                     )
@@ -1867,8 +2094,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                         timer_agg=timer_agg,
                         log_dict=train_log_dict,
                         split="train",
-                        global_batch_size=effective_global_batch_size,
-                        gradient_accumulation_steps=config.gradient_accumulation_steps,
+                        num_samples_per_step_global=batch_info.effective_global_batch_size,
                     )
                     helpers.log_fabric(
                         fabric=fabric,
@@ -1964,14 +2190,13 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=val_agg_metric_values,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=config.batch_size,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                             helpers.add_timer_logs(
                                 timer_agg=timer_agg,
                                 log_dict=val_result.log_dict,
                                 split="val",
-                                global_batch_size=config.batch_size,
-                                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                             helpers.log_fabric(
                                 fabric=fabric,
@@ -2011,8 +2236,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 last_val_agg_metric_values=val_agg_metric_values,
                                 best_val_agg_metric_values=best_agg_metric_values,
                                 step=step,
-                                global_batch_size=config.batch_size,
-                                gradient_accumulation_steps=config.gradient_accumulation_steps,
+                                global_batch_size=batch_info.global_batch_size,
+                                gradient_accumulation_steps=batch_info.gradient_accumulation_steps,
                             )
 
                         elif is_val_log_step:
@@ -2027,7 +2252,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
                                 agg_metric_values=None,
                                 task=config.task,
                                 timer_agg=timer_agg,
-                                global_batch_size=config.batch_size,
+                                num_samples_per_step_global=batch_info.global_batch_size,
                             )
                     train_model.set_train_mode()
                     fabric.barrier()
@@ -2043,6 +2268,7 @@ class TrainTaskConfig(PydanticConfig):
         "image_classification",
         "image_classification_multihead",
         "instance_segmentation",
+        "keypoint_detection",
         "panoptic_segmentation",
         "semantic_segmentation",
         "semantic_segmentation_multihead",
@@ -2059,7 +2285,7 @@ class TrainTaskConfig(PydanticConfig):
     overwrite: bool = False
     accelerator: str | Accelerator = "auto"
     strategy: str | Strategy = "auto"
-    precision: _PRECISION_INPUT = "bf16-mixed"
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto"
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto"
     seed: int = 0
     logger_args: dict[str, Any] | TaskLoggerArgs | None = None
@@ -2099,6 +2325,23 @@ class InstanceSegmentationTrainTaskConfig(TrainTaskConfig):
         Field(discriminator="format"),
     ]
     task: Literal["instance_segmentation"] = "instance_segmentation"
+
+    @override
+    @field_validator("data", mode="before")
+    @classmethod
+    def _load_yaml_if_path(cls, v: Any) -> Any:
+        data_dict = data_helpers.load_data_yaml_if_path(
+            v, cls.model_fields["data"].annotation
+        )
+        return data_helpers.set_default_data_format(data_dict, default="yolo")
+
+
+class KeypointDetectionTrainTaskConfig(TrainTaskConfig):
+    data: Annotated[
+        Union[YOLOKeypointDetectionDataArgs, COCOKeypointDetectionDataArgs],
+        Field(discriminator="format"),
+    ]
+    task: Literal["keypoint_detection"] = "keypoint_detection"
 
     @override
     @field_validator("data", mode="before")

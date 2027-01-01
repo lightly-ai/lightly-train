@@ -16,14 +16,14 @@ _REFERENCE_NO_AUG_EPOCHS = 2
 def resolve_no_aug_steps(
     *,
     total_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
 ) -> int:
     """Resolve the no-augmentation tail for the ECSeg schedule."""
-    steps_per_epoch = train_num_batches / gradient_accumulation_steps
-    total_epochs = total_steps / steps_per_epoch
+    num_steps_per_epoch = num_batches_per_epoch_per_device / gradient_accumulation_steps
+    total_epochs = total_steps / num_steps_per_epoch
     no_aug_epochs = min(
         _REFERENCE_NO_AUG_EPOCHS,
         round(total_epochs * _REFERENCE_NO_AUG_EPOCHS / _NO_AUG_SCALE_EPOCHS),
     )
-    return math.floor(no_aug_epochs * steps_per_epoch)
+    return math.floor(no_aug_epochs * num_steps_per_epoch)

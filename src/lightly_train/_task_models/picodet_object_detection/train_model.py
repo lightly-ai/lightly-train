@@ -37,12 +37,12 @@ from lightly_train._pre_post_processing.object_detection import (
     targets_to_torchmetrics,
     yolo_to_xyxy,
 )
+from lightly_train._task_models.box_ops import box_iou_aligned
 from lightly_train._task_models.ema import ModelEMA
 from lightly_train._task_models.picodet_object_detection.losses import (
     DistributionFocalLoss,
     GIoULoss,
     VarifocalLoss,
-    box_iou_aligned,
 )
 from lightly_train._task_models.picodet_object_detection.pico_head import (
     Integral,
@@ -96,7 +96,7 @@ class PicoDetObjectDetectionTrainArgs(TrainModelArgs):
         ema_warmup_steps: Warmup steps before applying EMA momentum.
     """
 
-    default_batch_size: ClassVar[int] = 80
+    reference_effective_global_batch_size: ClassVar[int] = 80
     default_steps: ClassVar[int] = 90_000
 
     backbone_weights: PathLike | None = None
@@ -581,7 +581,9 @@ class PicoDetObjectDetectionTrain(TrainModel):
                 pos_gt_bboxes_feature = pos_gt_bboxes / pos_strides
 
                 pos_ious = box_iou_aligned(
-                    pos_decode_bbox_pred.detach(), pos_gt_bboxes_feature.detach()
+                    pos_decode_bbox_pred.detach(),
+                    pos_gt_bboxes_feature.detach(),
+                    eps=1e-6,
                 ).clamp(min=1e-6)
 
                 vfl_target[pos_inds, pos_gt_labels] = pos_ious.detach().to(
@@ -860,13 +862,17 @@ class PicoDetObjectDetectionTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         """Create optimizer and learning rate scheduler.
 
         Uses cosine schedule with warmup steps.
         """
-        lr = self.model_args.lr * global_batch_size / self.model_args.default_batch_size
+        lr = (
+            self.model_args.lr
+            * effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
+        )
         params_wd, params_no_wd = optimizer_helpers.get_weight_decay_parameters(
             [self.model]
         )

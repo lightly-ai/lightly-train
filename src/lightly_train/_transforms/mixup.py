@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from lightly_train._transforms.keypoint_labels import KeypointLabels
 from lightly_train.types import NDArrayBinaryMasksInt
 
 
@@ -57,5 +58,9 @@ class MixUp:
                     (item["masks"], shifted_item["masks"]), axis=0
                 )
                 mixed_item["masks"] = masks
+            if "keypoint_labels" in item:
+                mixed_item["keypoint_labels"] = KeypointLabels.concatenate(
+                    [item["keypoint_labels"], shifted_item["keypoint_labels"]]
+                )
             mixed_batch.append(mixed_item)
         return mixed_batch

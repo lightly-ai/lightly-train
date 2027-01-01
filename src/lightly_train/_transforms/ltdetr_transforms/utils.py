@@ -41,7 +41,7 @@ from lightly_train._transforms.random_photometric_distort import (
     RandomPhotometricDistort,
 )
 from lightly_train._transforms.random_zoom_out import RandomZoomOut
-from lightly_train._transforms.transform import ActivationPolicyArgs
+from lightly_train._transforms.transform import ActivationPolicyArgs, ResizeArgs
 from lightly_train.types import NDArrayBBoxes, NDArrayClasses
 
 logger = logging.getLogger(__name__)
@@ -77,13 +77,27 @@ def resolve_image_size_for_patch_size(
     )
 
 
+def resolve_image_size_from_resize(
+    resize: ResizeArgs | None, *, default_image_size: tuple[int, int]
+) -> tuple[int, int]:
+    """Return the resize size. Uses the default for sides that are not set."""
+    if resize is None:
+        return default_image_size
+    height, width = default_image_size
+    return (
+        height if resize.height == "auto" else resize.height,
+        width if resize.width == "auto" else resize.width,
+    )
+
+
 def resolve_ltdetr_step_schedule_for_augmentation(
     args: LTDETRTransformArgs,
     total_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
     *,
-    mosaic_mixup_step_stop: int | None = None,
+    mosaic_step_stop: int | None = None,
+    mixup_step_stop: int | None = None,
     strong_aug_step_stop: int | None = None,
 ) -> None:
     """Resolve LT-DETR augmentation step windows from ``"auto"``.
@@ -93,11 +107,12 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     - ``mixup`` and ``mosaic`` use [``step_start_resolved``, ``step_flat_resolved``)
     - ``scale_jitter`` only resolves ``step_stop_resolved``
 
-    ``mosaic_mixup_step_stop`` and ``strong_aug_step_stop`` optionally override the
-    resolved ``step_stop`` for the mixup/mosaic and the photometric/zoom/crop/copyblend
-    groups respectively. When ``None`` (the default) the values derived from
-    ``resolve_ltdetr_step_schedule`` (``step_flat`` and ``step_stop``) are used, which
-    preserves the original behavior for callers that do not pass overrides.
+    The ``*_step_stop`` arguments override the resolved ``step_stop``:
+
+    - ``mosaic_step_stop`` for ``mosaic``
+    - ``mixup_step_stop`` for ``mixup``
+    - ``strong_aug_step_stop`` for ``photometric_distort``, ``random_zoom_out``,
+      ``random_iou_crop``, and ``copyblend``
 
     If an augmentation's final integer window is empty, it is disabled instead
     of clamped to a minimum length. In practice this means:
@@ -106,7 +121,7 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     """
     step_schedule = resolve_ltdetr_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
 
@@ -127,12 +142,20 @@ def resolve_ltdetr_step_schedule_for_augmentation(
     )
     _resolve_aug_fields(
         args=args,
-        field_names=("mixup", "mosaic"),
+        field_names=("mosaic",),
         step_start_resolved=step_schedule.step_start,
         step_stop_resolved=(
-            mosaic_mixup_step_stop
-            if mosaic_mixup_step_stop is not None
+            mosaic_step_stop
+            if mosaic_step_stop is not None
             else step_schedule.step_flat
+        ),
+    )
+    _resolve_aug_fields(
+        args=args,
+        field_names=("mixup",),
+        step_start_resolved=step_schedule.step_start,
+        step_stop_resolved=(
+            mixup_step_stop if mixup_step_stop is not None else step_schedule.step_flat
         ),
     )
 

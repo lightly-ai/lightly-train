@@ -93,7 +93,7 @@ def _create_train_model(
     train_model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={} if model_init_args is None else model_init_args,
         data_args=data_args,
@@ -181,7 +181,7 @@ def test_resolve_auto__uses_vit_model_name(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -208,7 +208,7 @@ def test_resolve_auto__uses_ltdetrv2_alias(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -231,7 +231,7 @@ def test_resolve_auto__uses_model_init_args_patch_size(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={"patch_size": expected_patch_size},
         data_args=dummy_yolo_detection_data_args,
@@ -254,7 +254,7 @@ def test_resolve_auto__uses_model_explicit_patch_size_arg(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -517,7 +517,7 @@ def test_resolve_auto__uses_architecture_decoder(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -534,7 +534,7 @@ def test_resolve_auto__checkpoint_decoder_overrides_architecture(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name="dinov3/vitt16-notpretrained-ltdetr",
         model_init_args={"decoder_name": "dfine"},
         data_args=dummy_yolo_detection_data_args,
@@ -556,7 +556,7 @@ def test_resolve_auto__warns_on_explicit_checkpoint_decoder_conflict(
         model_args.resolve_auto(
             total_steps=1000,
             gradient_accumulation_steps=1,
-            train_num_batches=100,
+            num_batches_per_epoch_per_device=100,
             model_name="dinov3/vitt16-ltdetr-coco",
             model_init_args={"decoder_name": "rtdetrv2"},
             data_args=dummy_yolo_detection_data_args,
@@ -576,7 +576,7 @@ def test_resolve_auto__auto_lr_warmup_steps_short_run(
     model_args.resolve_auto(
         total_steps=100,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name="ltdetrv2-s",
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -803,7 +803,7 @@ def test_get_optimizer__scheduler_modes(
     )
     optimizer, scheduler = train_model.get_optimizer(
         total_steps=1000,
-        global_batch_size=16,
+        effective_global_batch_size=16,
     )
 
     assert isinstance(scheduler, scheduler_cls)
@@ -822,7 +822,7 @@ def test_get_optimizer__flat_cosine_raises_when_cosine_phase_collapses() -> None
     )
 
     with pytest.raises(ValueError, match="non-empty cosine phase"):
-        train_model.get_optimizer(total_steps=1000, global_batch_size=16)
+        train_model.get_optimizer(total_steps=1000, effective_global_batch_size=16)
 
 
 def test_get_optimizer__linear_warns_when_warmup_exceeds_training(
@@ -839,7 +839,7 @@ def test_get_optimizer__linear_warns_when_warmup_exceeds_training(
         logging.WARNING,
         logger="lightly_train._task_models.dinov3_ltdetr_object_detection.train_model",
     ):
-        train_model.get_optimizer(total_steps=1000, global_batch_size=16)
+        train_model.get_optimizer(total_steps=1000, effective_global_batch_size=16)
 
     assert "the schedule will not complete as intended" in caplog.text
 
@@ -1390,7 +1390,7 @@ def test_create_train_model__ecvit(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name=model_name,
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -1405,8 +1405,7 @@ def test_create_train_model__ecvit(
     task_model = train_model.model
     # The backbone must be an ECViTBackboneWrapper, not a DINOv3 wrapper.
     assert isinstance(task_model.backbone, ECViTBackboneWrapper)
-    # ECViT has no mask_token; the constructor must not have tried to freeze
-    # one (which would AttributeError).
+    # ECViT has no mask_token.
     assert not hasattr(task_model.backbone, "mask_token")
     # The wrapped ECViTModelWrapper itself must not have a mask_token either.
     assert not hasattr(task_model.backbone.backbone_model, "mask_token")
@@ -1465,12 +1464,29 @@ def test_list_model_names__includes_ltdetrv2_aliases() -> None:
         assert alias in names, f"Expected alias {alias!r} in list_model_names()"
 
 
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "edgecrafter/ecvitt-ltdetr",
+        "edgecrafter/ecvittplus-ltdetr",
+        "edgecrafter/ecvits-ltdetr",
+        "edgecrafter/ecvitsplus-ltdetr",
+        "edgecrafter/ecvitt-ltdetr-coco",
+        "edgecrafter/ecvittplus-ltdetr-coco",
+        "edgecrafter/ecvits-ltdetr-coco",
+    ],
+)
+def test_list_model_names__excludes_legacy_names(model_name: str) -> None:
+    assert model_name not in LTDETRObjectDetection.list_model_names()
+    # Existing checkpoints store the legacy names.
+    assert LTDETRObjectDetection.is_supported_model(model_name)
+    assert LTDETRObjectDetection.parse_model_name(model_name)["package_name"] == (
+        "edgecrafter"
+    )
+
+
 @pytest.mark.parametrize("should_freeze", [True, False])
 def test_freeze_backbone_on_set_train_mode__ecvit(should_freeze: bool) -> None:
-    # ECViT's backbone has no mask_token, so the constructor's DINOv3-ViT
-    # branch (which would call ``backbone.mask_token.requires_grad = False``)
-    # must be skipped. This test exercises the full construction + set_train_mode
-    # path to confirm there is no AttributeError on ``mask_token``.
     model_args = LTDETRObjectDetectionTrainArgs(
         use_ema_model=True,
         backbone_freeze=should_freeze,
@@ -1498,7 +1514,7 @@ def test_resolve_auto__ecvit_patch_size_is_16(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name="edgecrafter/ecvitsplus-ltdetr",
         model_init_args={},
         data_args=dummy_yolo_detection_data_args,
@@ -1515,7 +1531,7 @@ def test_resolve_auto__ecvit_model_init_args_patch_size_wins(
     model_args.resolve_auto(
         total_steps=1000,
         gradient_accumulation_steps=1,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         model_name="edgecrafter/ecvitt-ltdetr",
         model_init_args={"patch_size": 32},
         data_args=dummy_yolo_detection_data_args,
@@ -1597,7 +1613,7 @@ def test_get_optimizer__ecvit_splits_pretrained_backbone_from_projector(
 
     optimizer, _ = train_model.get_optimizer(
         total_steps=1000,
-        global_batch_size=train_model.model_args.default_batch_size,
+        effective_global_batch_size=train_model.model_args.reference_effective_global_batch_size,
     )
     by_name = {g["name"]: g for g in optimizer.param_groups}
 

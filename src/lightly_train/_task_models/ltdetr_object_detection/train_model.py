@@ -118,9 +118,9 @@ class BaseLTDETRObjectDetectionTrainArgs(TrainModelArgs):
 
     Only holds fields whose defaults are identical across both subclasses.
     Fields that differ (lr, backbone_lr_factor, scheduler_name, lr_warmup_steps,
-    patch_size) as well as default_batch_size/default_steps, resolve_auto, and the
-    effective_loss_weight_dict/effective_losses computed fields are defined
-    individually on each subclass.
+    patch_size) as well as reference_effective_global_batch_size/default_steps,
+    resolve_auto, and the effective_loss_weight_dict/effective_losses computed fields
+    are defined individually on each subclass.
     """
 
     backbone_weights: PathLike | None = None
@@ -191,11 +191,12 @@ class BaseLTDETRObjectDetectionTrainArgs(TrainModelArgs):
             return
 
         config = LTDETR_MODEL_REGISTRY.get(alias=model_name)()
+        assert config.transformer.decoder_name in ("rtdetrv2", "dfine")
         self.decoder_name = config.transformer.decoder_name
 
 
 class LTDETRObjectDetectionTrainArgs(BaseLTDETRObjectDetectionTrainArgs):
-    default_batch_size: ClassVar[int] = 32
+    reference_effective_global_batch_size: ClassVar[int] = 32
     default_steps: ClassVar[int] = (
         266_112  # 6x ECDet-S schedule (72 epochs at batch 32)
     )
@@ -222,7 +223,7 @@ class LTDETRObjectDetectionTrainArgs(BaseLTDETRObjectDetectionTrainArgs):
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -272,7 +273,7 @@ class LTDETRObjectDetectionTrainArgs(BaseLTDETRObjectDetectionTrainArgs):
         ):
             scheduler_step_schedule = resolve_ltdetr_step_schedule(
                 total_steps=total_steps,
-                train_num_batches=train_num_batches,
+                num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
                 gradient_accumulation_steps=gradient_accumulation_steps,
             )
             if self.lr_warmup_steps == "auto":
@@ -316,7 +317,7 @@ _LARGE_LTDETRV2_BACKBONES = {
 
 
 class DINOv2LTDETRObjectDetectionTrainArgsV2(BaseLTDETRObjectDetectionTrainArgs):
-    default_batch_size: ClassVar[int] = 16
+    reference_effective_global_batch_size: ClassVar[int] = 16
     default_steps: ClassVar[int] = (
         100_000 // 16 * 72
     )  # TODO (Lionel, 10/25): Adjust default steps.
@@ -345,7 +346,7 @@ class DINOv2LTDETRObjectDetectionTrainArgsV2(BaseLTDETRObjectDetectionTrainArgs)
         self,
         total_steps: int,
         gradient_accumulation_steps: int,
-        train_num_batches: int,
+        num_batches_per_epoch_per_device: int,
         model_name: str,
         model_init_args: dict[str, Any],
         data_args: TaskDataArgs,
@@ -356,7 +357,7 @@ class DINOv2LTDETRObjectDetectionTrainArgsV2(BaseLTDETRObjectDetectionTrainArgs)
         if self.scheduler_flat_steps == "auto" or self.scheduler_no_aug_steps == "auto":
             scheduler_step_schedule = resolve_ltdetr_step_schedule(
                 total_steps=total_steps,
-                train_num_batches=train_num_batches,
+                num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
                 gradient_accumulation_steps=gradient_accumulation_steps,
             )
             if self.scheduler_flat_steps == "auto":
@@ -763,7 +764,7 @@ class LTDETRObjectDetectionTrain(TrainModel):
     def get_optimizer(
         self,
         total_steps: int,
-        global_batch_size: int,
+        effective_global_batch_size: int,
     ) -> tuple[Optimizer, LRScheduler]:
         _, params_no_wd_list = optimizer_helpers.get_weight_decay_parameters(
             modules=[self.model]
@@ -772,7 +773,8 @@ class LTDETRObjectDetectionTrain(TrainModel):
 
         param_groups = []
         lr = self.model_args.lr * math.sqrt(
-            global_batch_size / self.model_args.default_batch_size
+            effective_global_batch_size
+            / self.model_args.reference_effective_global_batch_size
         )
         backbone_lr = lr * self.model_args.backbone_lr_factor
 

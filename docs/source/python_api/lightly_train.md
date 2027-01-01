@@ -9,7 +9,7 @@ Documentation of the public API of the `lightly_train` package.
 ```{eval-rst}
 
 .. automodule:: lightly_train
-    :members: benchmark_object_detection, embed, export, export_onnx, list_methods, list_models, load_model, pretrain, train, train_image_classification, train_instance_segmentation, train_object_detection, train_panoptic_segmentation, train_semantic_segmentation
+    :members: benchmark_object_detection, embed, export, export_onnx, list_methods, list_models, load_model, pretrain, train, train_image_classification, train_instance_segmentation, train_keypoint_detection, train_object_detection, train_panoptic_segmentation, train_semantic_segmentation
 
 ```
 
@@ -35,6 +35,10 @@ Documentation of the public API of the `lightly_train` package.
 
 .. autoclass:: lightly_train._task_models.ltdetr_instance_segmentation.task_model.LTDETRInstanceSegmentation
     :members: export_migraphx, export_onnx, export_openvino, export_tensorrt, predict, predict_batch, predict_sahi, predict_sahi_batch
+    :exclude-members: __init__, __new__
+
+.. autoclass:: lightly_train._task_models.ltdetr_keypoint_detection.task_model.LTDETRKeypointDetection
+    :members: export_migraphx, export_onnx, export_openvino, export_tensorrt, predict, predict_batch
     :exclude-members: __init__, __new__
 
 .. autoclass:: lightly_train._task_models.ltdetr_object_detection.task_model.LTDETRObjectDetection

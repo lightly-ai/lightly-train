@@ -93,6 +93,18 @@ def test_validate_kpt_oks_sigmas__invalid() -> None:
         keypoint_helpers.validate_kpt_oks_sigmas([0.1, 0.0, 0.3], 3)
 
 
+def test_resolve_oks_sigmas__configured() -> None:
+    sigmas = [0.1] * 17
+    assert keypoint_helpers.resolve_oks_sigmas(sigmas, num_keypoints=17) == sigmas
+
+
+def test_resolve_oks_sigmas__default() -> None:
+    assert keypoint_helpers.resolve_oks_sigmas(None, num_keypoints=4) == [0.25] * 4
+    coco_sigmas = keypoint_helpers.resolve_oks_sigmas(None, num_keypoints=17)
+    assert len(coco_sigmas) == 17
+    assert coco_sigmas[0] == 0.026
+
+
 def test_get_coco_num_keypoints__ignored_category_with_different_keypoints() -> None:
     categories: List[Dict[str, Any]] = [
         {"id": 1, "keypoints": ["a", "b"]},
@@ -170,3 +182,11 @@ def test_resolve_bbox__no_area() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "area, expected", [(0.03, 0.03), (0.0, 0.0424), (None, 0.0424)]
+)
+def test_resolve_area(area: Optional[float], expected: float) -> None:
+    resolved = keypoint_helpers.resolve_area(area=area, bbox=[0.5, 0.5, 0.2, 0.4])
+    assert resolved == pytest.approx(expected)

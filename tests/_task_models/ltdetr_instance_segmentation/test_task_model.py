@@ -325,6 +325,29 @@ def test_list_model_names__includes_ltdetrv2_aliases() -> None:
         assert alias in names, f"Expected alias {alias!r} in list_model_names()"
 
 
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "edgecrafter/ecvitt-ltdetr-seg",
+        "edgecrafter/ecvittplus-ltdetr-seg",
+        "edgecrafter/ecvits-ltdetr-seg",
+        "edgecrafter/ecvitsplus-ltdetr-seg",
+        "edgecrafter/ecvitt-ltdetr-seg-coco",
+        "edgecrafter/ecvittplus-ltdetr-seg-coco",
+        "edgecrafter/ecvits-ltdetr-seg-coco",
+        "edgecrafter/ecvitsplus-ltdetr-seg-coco",
+        "edgecrafter/_ecvittest-ltdetr-seg",
+    ],
+)
+def test_list_model_names__excludes_legacy_names(model_name: str) -> None:
+    assert model_name not in LTDETRInstanceSegmentation.list_model_names()
+    # Existing checkpoints store the legacy names.
+    assert LTDETRInstanceSegmentation.is_supported_model(model_name)
+    assert LTDETRInstanceSegmentation.parse_model_name(model_name)["package_name"] == (
+        "edgecrafter"
+    )
+
+
 def test_freeze_backbone_on_init() -> None:
     model = LTDETRInstanceSegmentation(
         model_name="ltdetrv2-seg-s",

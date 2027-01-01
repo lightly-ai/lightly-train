@@ -155,7 +155,7 @@ class LTDETRInstanceSegmentationTransform(TaskTransform):
                     "LT-DETR instance segmentation mosaic only supports RGB images "
                     "with shape (H, W, 3). Disable mosaic for non-RGB inputs."
                 )
-            image, bboxes, class_labels, binary_masks_opt = (
+            image, bboxes, class_labels, binary_masks_opt, _ = (
                 self._transform_compose.mosaic(  # type: ignore[misc]
                     image, bboxes, class_labels, binary_masks
                 )

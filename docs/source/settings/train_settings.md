@@ -6,29 +6,30 @@ This page covers the settings available for training tasks like object detection
 segmentation in LightlyTrain. For settings related to pretraining and distillation,
 please refer to the [](pretrain-settings) page.
 
-| Name                                            | Type                          | Default        | Description                                                                                                                                                         |
-| ----------------------------------------------- | ----------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`out`](#out)                                   | `str`<br>`Path`               | —              | Output directory where checkpoints, logs, and exported models are written.                                                                                          |
-| [`data`](#data)                                 | `dict`<br>`str`               | —              | Dataset configuration dict, or path to a YAML file containing the dataset configuration.                                                                            |
-| [`model`](#model)                               | `str`<br>`Path`               | —              | Model identifier (e.g. `"ltdetrv2-s-coco"`) or path to a local checkpoint to fine-tune from.                                                                        |
-| [`model_args`](#model_args)                     | `dict`                        | `None`         | Task/model-specific training hyperparameters.                                                                                                                       |
-| [`steps`](#steps)                               | `int`                         | `"auto"`       | Number of training steps. `"auto"` selects a model-dependent default.                                                                                               |
-| [`precision`](#precision)                       | `str`                         | `"bf16-mixed"` | Numeric precision mode (e.g. `"16-true"`, `"32-true"`, `"bf16-mixed"`).                                                                                             |
-| [`batch_size`](#batch_size)                     | `int`                         | `"auto"`       | Global batch size across all devices.                                                                                                                               |
-| [`num_workers`](#num_workers)                   | `int`                         | `"auto"`       | DataLoader worker processes per device. `"auto"` chooses a value based on available CPU cores.                                                                      |
-| [`devices`](#devices)                           | `int`<br>`str`<br>`list[int]` | `"auto"`       | Devices to use for training. `"auto"` selects all available devices for the chosen `accelerator`.                                                                   |
-| [`num_nodes`](#num_nodes)                       | `int`                         | `1`            | Number of nodes for distributed training.                                                                                                                           |
-| [`resume_interrupted`](#resume_interrupted)     | `bool`                        | `False`        | Resume an interrupted/crashed run from the same `out` directory, including optimizer state and current step. Do not change any training parameters when using this. |
-| [`overwrite`](#overwrite)                       | `bool`                        | `False`        | If `True`, overwrite the `out` directory if it already exists.                                                                                                      |
-| [`accelerator`](#accelerator)                   | `str`                         | `"auto"`       | Hardware backend: `"cpu"`, `"gpu"`, `"mps"`, or `"auto"` to pick the best available.                                                                                |
-| [`strategy`](#strategy)                         | `str`                         | `"auto"`       | Distributed training strategy (e.g. `"ddp"`). `"auto"` selects a suitable default.                                                                                  |
-| [`seed`](#seed)                                 | `int`                         | `0`            | Random seed for reproducibility.                                                                                                                                    |
-| [`logger_args`](#logger_args)                   | `dict`                        | `None`         | Logger configuration dict. `None` uses defaults; keys configure or disable individual loggers.                                                                      |
-| [`transform_args`](#transform_args)             | `dict`                        | `None`         | Data transform configuration (e.g. image size, normalization).                                                                                                      |
-| [`metric_args`](#metric_args)                   | `dict`                        | `None`         | Metric configuration dict. `None` uses defaults; keys configure or disable individual metrics.                                                                      |
-| [`save_checkpoint_args`](#save_checkpoint_args) | `dict`                        | `None`         | Checkpoint saving configuration (e.g. save frequency).                                                                                                              |
-| [`torch_compile_args`](#torch_compile_args)     | `dict`                        | `None`         | Torch compile configuration dict. `None` uses defaults; keys configure or disable torch.compile options.                                                            |
-| [`debug_args`](#debug_args)                     | `dict`                        | `None`         | Debug configuration. See [Debug](#train-settings-debug) for the supported keys (`underflow_overflow`, `nancapture`).                                                |
+| Name                                                          | Type                          | Default  | Description                                                                                                                                                         |
+| ------------------------------------------------------------- | ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`out`](#out)                                                 | `str`<br>`Path`               | —        | Output directory where checkpoints, logs, and exported models are written.                                                                                          |
+| [`data`](#data)                                               | `dict`<br>`str`               | —        | Dataset configuration dict, or path to a YAML file containing the dataset configuration.                                                                            |
+| [`model`](#model)                                             | `str`<br>`Path`               | —        | Model identifier (e.g. `"ltdetrv2-s-coco"`) or path to a local checkpoint to fine-tune from.                                                                        |
+| [`model_args`](#model_args)                                   | `dict`                        | `None`   | Task/model-specific training hyperparameters.                                                                                                                       |
+| [`steps`](#steps)                                             | `int`                         | `"auto"` | Number of training steps. `"auto"` selects a model-dependent default.                                                                                               |
+| [`precision`](#precision)                                     | `str`                         | `"auto"` | Numeric precision mode (e.g. `"32-true"`, `"bf16-mixed"`). `"auto"` selects it based on the hardware.                                                               |
+| [`batch_size`](#batch_size)                                   | `int`                         | `"auto"` | Global batch size across all devices.                                                                                                                               |
+| [`gradient_accumulation_steps`](#gradient_accumulation_steps) | `int`                         | `"auto"` | Number of batches that are accumulated before each optimizer step.                                                                                                  |
+| [`num_workers`](#num_workers)                                 | `int`                         | `"auto"` | DataLoader worker processes per device. `"auto"` chooses a value based on available CPU cores.                                                                      |
+| [`devices`](#devices)                                         | `int`<br>`str`<br>`list[int]` | `"auto"` | Devices to use for training. `"auto"` selects all available devices for the chosen `accelerator`.                                                                   |
+| [`num_nodes`](#num_nodes)                                     | `int`                         | `1`      | Number of nodes for distributed training.                                                                                                                           |
+| [`resume_interrupted`](#resume_interrupted)                   | `bool`                        | `False`  | Resume an interrupted/crashed run from the same `out` directory, including optimizer state and current step. Do not change any training parameters when using this. |
+| [`overwrite`](#overwrite)                                     | `bool`                        | `False`  | If `True`, overwrite the `out` directory if it already exists.                                                                                                      |
+| [`accelerator`](#accelerator)                                 | `str`                         | `"auto"` | Hardware backend: `"cpu"`, `"gpu"`, `"mps"`, or `"auto"` to pick the best available.                                                                                |
+| [`strategy`](#strategy)                                       | `str`                         | `"auto"` | Distributed training strategy (e.g. `"ddp"`). `"auto"` selects a suitable default.                                                                                  |
+| [`seed`](#seed)                                               | `int`                         | `0`      | Random seed for reproducibility.                                                                                                                                    |
+| [`logger_args`](#logger_args)                                 | `dict`                        | `None`   | Logger configuration dict. `None` uses defaults; keys configure or disable individual loggers.                                                                      |
+| [`transform_args`](#transform_args)                           | `dict`                        | `None`   | Data transform configuration (e.g. image size, normalization).                                                                                                      |
+| [`metric_args`](#metric_args)                                 | `dict`                        | `None`   | Metric configuration dict. `None` uses defaults; keys configure or disable individual metrics.                                                                      |
+| [`save_checkpoint_args`](#save_checkpoint_args)               | `dict`                        | `None`   | Checkpoint saving configuration (e.g. save frequency).                                                                                                              |
+| [`torch_compile_args`](#torch_compile_args)                   | `dict`                        | `None`   | Torch compile configuration dict. `None` uses defaults; keys configure or disable torch.compile options.                                                            |
+| [`debug_args`](#debug_args)                                   | `dict`                        | `None`   | Debug configuration. See [Debug](#train-settings-debug) for the supported keys (`underflow_overflow`, `nancapture`).                                                |
 
 ```{tip}
 LightlyTrain automatically selects suitable default values based on the chosen model,
@@ -78,6 +79,24 @@ for details on the expected dataset structure and configuration options.
 Global batch size across all devices. The batch size per device/GPU is computed as
 `batch_size / (num_devices * num_nodes)`. By default, `batch_size` is set to `"auto"`,
 which selects a model-dependent default value.
+
+To reduce memory usage, either decrease `batch_size` or increase
+[`gradient_accumulation_steps`](#gradient_accumulation_steps) and leave the other one on
+`"auto"`.
+
+### `gradient_accumulation_steps`
+
+Number of batches that are accumulated before each optimizer step. The effective global
+batch size is `batch_size * gradient_accumulation_steps`. The learning rate is scaled
+based on this value.
+
+By default, this is set to `"auto"`, which enables gradient accumulation if `batch_size`
+is smaller than the default batch size of the model. Set it to `1` to disable gradient
+accumulation.
+
+If `gradient_accumulation_steps` is set and `batch_size` is `"auto"`, the batch size is
+reduced to keep the effective global batch size close to the default batch size of the
+model.
 
 ### `num_workers`
 
@@ -225,8 +244,14 @@ Epoch based training is currently not supported.
 
 Training precision setting. Must be one of the following strings:
 
-- `"bf16-mixed"`: Default. Operations run in bfloat16 where supported, weights are saved
-  in float32. Not supported on all hardware.
+- `"auto"`: Default. Uses `"bf16-mixed"` if all selected GPUs support bfloat16 in
+  hardware (NVIDIA Ampere or newer; AMD GPUs are assumed to support it). Uses
+  `"32-true"` on all other hardware, for example CPUs, Apple GPUs, and older NVIDIA GPUs
+  such as T4 or V100. The selected precision is shown in `train.log`. Set the precision
+  explicitly if the nodes of a multi-node training have different GPUs, or if you resume
+  a training on other hardware.
+- `"bf16-mixed"`: Operations run in bfloat16 where supported, weights are saved in
+  float32. Not supported on all hardware.
 - `"16-true"`: All operations and weights are in float16. Fastest but may be unstable
   depending on model, hardware, and dataset.
 - `"16-mixed"`: Most operations run in float16 precision. Not supported on all hardware.
@@ -623,6 +648,7 @@ customized parameters are listed in the table below:
 | [`random_rotate_90`](#random_rotate_90) | `dict`            | 90-degree rotation probability.                            |
 | [`color_jitter`](#color_jitter)         | `dict`            | Strength of color jitter augmentation.                     |
 | [`channel_drop`](#channel_drop)         | `dict`            | Channel dropping configuration for multi-channel datasets. |
+| [`mosaic`](#mosaic)                     | `dict`            | Mosaic augmentation configuration.                         |
 | [`val`](#val)                           | `dict`            | Validation transform configuration.                        |
 
 Check the respective task pages for the default transforms applied:
@@ -637,7 +663,8 @@ Check the respective task pages for the default transforms applied:
 
 Tuple specifying the height and width of input images after cropping and resizing. The
 default size depends on the selected model. Increase for higher-resolution inputs or
-decrease to speed up training. Not all image sizes are supported by all models.
+decrease to speed up training. Not all image sizes are supported by all models. Larger
+sizes also need more CPU memory if [`mosaic`](#mosaic) is enabled.
 
 ```python
 import lightly_train
@@ -771,6 +798,32 @@ lightly_train.train_object_detection(
     },
 )
 ```
+
+#### `mosaic`
+
+Dictionary to configure mosaic augmentation, which combines four images into one. Only
+supported by LTDETR models. `output_size` is the size of the shorter side of each image
+before combining. By default, it is half of the longer side of
+[`image_size`](#image_size), or of the largest scale jitter size if images are randomly
+resized during training. The scale jitter size is not used if `resize` is set.
+
+```python
+import lightly_train
+
+lightly_train.train_object_detection(
+    ...,
+    transform_args={
+        "mosaic": {
+            "prob": 0.5,
+            "max_cached_images": 20,  # Default is 50
+        },
+    },
+)
+```
+
+Every dataloader worker caches up to `max_cached_images` images. The CPU memory needed
+for the cache increases with `image_size`. Reduce `max_cached_images` or
+[`num_workers`](#num_workers) if the training runs out of CPU memory.
 
 #### `val`
 

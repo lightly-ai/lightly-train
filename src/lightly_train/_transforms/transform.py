@@ -218,7 +218,8 @@ class NormalizeArgs(PydanticConfig):
 
 
 class ScaleJitterArgs(PydanticConfig):
-    sizes: Sequence[tuple[int, int]] | None
+    # Subclasses that allow "auto" must implement resolve_auto.
+    sizes: Sequence[tuple[int, int]] | Literal["auto"] | None
     min_scale: float | None
     max_scale: float | None
     num_scales: int | None
@@ -261,7 +262,9 @@ class CopyBlendArgs(ActivationPolicyArgs):
 class MosaicArgs(ActivationPolicyArgs):
     prob: float = Field(ge=0.0, le=1.0)
 
-    output_size: int = Field(gt=0)
+    # Size of one mosaic tile. "auto" resolves to half of the longer side of the image
+    # size, or of the largest scale jitter size if resize is "auto".
+    output_size: int | Literal["auto"]
     max_size: int | None = Field(gt=0)
     rotation_range: float
     translation_range: tuple[float, float] = Field(strict=False)
@@ -269,6 +272,13 @@ class MosaicArgs(ActivationPolicyArgs):
     fill_value: int | float
     max_cached_images: int = Field(gt=0)
     random_pop: bool
+
+    @field_validator("output_size")
+    @classmethod
+    def validate_output_size(cls, v: int | str) -> int | str:
+        if isinstance(v, int) and v <= 0:
+            raise ValueError("output_size must be > 0.")
+        return v
 
     @model_validator(mode="after")
     def validate_ranges(self) -> MosaicArgs:
@@ -282,6 +292,15 @@ class MosaicArgs(ActivationPolicyArgs):
         if any(v < 0.0 for v in self.translation_range):
             raise ValueError("mosaic translation_range values must be non-negative.")
         return self
+
+    def resolve_auto(self, height: int, width: int) -> None:
+        if self.output_size == "auto":
+            self.output_size = max(height, width) // 2
+        if self.max_size is not None and self.max_size <= self.output_size:
+            raise ValueError(
+                f"mosaic max_size ({self.max_size}) must be larger than output_size "
+                f"({self.output_size})."
+            )
 
 
 class SmallestMaxSizeArgs(PydanticConfig):

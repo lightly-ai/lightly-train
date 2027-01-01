@@ -176,11 +176,6 @@ class DINOv3EoMTSemanticSegmentation(TaskModel):
         embed_dim = self.backbone.embed_dim
         self.patch_size = self.backbone.patch_size
 
-        # TODO(Guarin, 07/25): Improve how mask tokens are handled for fine-tuning.
-        # Should we drop them from the model? We disable grads here for DDP to work
-        # without find_unused_parameters=True.
-        self.backbone.mask_token.requires_grad = False
-
         if len(self.backbone.blocks) < num_joint_blocks:
             raise ValueError(
                 f"num_joint_blocks ({num_joint_blocks}) cannot be larger than the "

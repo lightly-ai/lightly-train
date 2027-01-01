@@ -14,8 +14,9 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
+import numpy as np
 import pydantic
 from pydantic import Field, model_validator
 from typing_extensions import Self
@@ -30,27 +31,64 @@ from lightly_train._data import (
 )
 from lightly_train._data.task_data_args import TaskDataArgs
 from lightly_train._data.task_dataset import TaskDataset, TaskDatasetArgs
+from lightly_train._transforms.ltdetr_transforms.keypoint_detection import (
+    LTDETRKeypointDetectionCollateFunction,
+    LTDETRKeypointDetectionTransformInput,
+    LTDETRKeypointDetectionTransformOutput,
+)
+from lightly_train._transforms.task_transform import TaskCollateFunction
 from lightly_train.types import KeypointDetectionDatasetItem, PathLike
 
 logger = logging.getLogger(__name__)
 
 
 class KeypointDetectionDataset(TaskDataset):
-    """Dataset for keypoint detection.
-
-    Reading labels works. Turning them into training samples does not: there is no
-    keypoint detection model and no keypoint transform yet.
-    """
+    batch_collate_fn_cls: ClassVar[type[TaskCollateFunction]] = (
+        LTDETRKeypointDetectionCollateFunction
+    )
 
     dataset_args: (  # type: ignore[assignment]
         COCOKeypointDetectionDatasetArgs | YOLOKeypointDetectionDatasetArgs
     )
 
     def __getitem__(self, index: int) -> KeypointDetectionDatasetItem:
-        raise NotImplementedError(
-            "Keypoint detection datasets cannot be iterated yet. The keypoint "
-            "transforms and task model are not implemented."
+        image_info = self.image_info[index]
+        image_path = Path(image_info["image_path"])
+        if not image_path.exists():
+            raise FileNotFoundError(f"Image file '{image_path}' does not exist.")
+        image = file_helpers.open_image_numpy(image_path)
+        height, width = image.shape[:2]
+
+        bboxes = json.loads(image_info["bboxes"])
+        num_instances = len(bboxes)
+        num_keypoints = self.dataset_args.num_keypoints
+        transform_input: LTDETRKeypointDetectionTransformInput = {
+            "image": image,
+            "bboxes": np.array(bboxes, dtype=np.float64).reshape(num_instances, 4),
+            "class_labels": np.array(
+                json.loads(image_info["class_labels"]), dtype=np.int64
+            ),
+            "keypoints": np.array(
+                json.loads(image_info["keypoints"]), dtype=np.float64
+            ).reshape(num_instances, num_keypoints, 2),
+            "keypoint_visibility": np.array(
+                json.loads(image_info["keypoint_visibility"]), dtype=np.int64
+            ).reshape(num_instances, num_keypoints),
+            "areas": np.array(json.loads(image_info["areas"]), dtype=np.float64),
+        }
+        transformed: LTDETRKeypointDetectionTransformOutput = self.transform(
+            transform_input
         )
+        return {
+            "image_path": str(image_path),
+            "image": transformed["image"],
+            "bboxes": transformed["bboxes"],
+            "classes": transformed["class_labels"],
+            "keypoints": transformed["keypoints"],
+            "keypoint_visibility": transformed["keypoint_visibility"],
+            "areas": transformed["areas"],
+            "original_size": (width, height),
+        }
 
 
 class YOLOKeypointDetectionDataArgs(TaskDataArgs):
@@ -84,9 +122,10 @@ class YOLOKeypointDetectionDataArgs(TaskDataArgs):
     kpt_names: dict[int, list[str]] | None = None
     """Optional keypoint names per class ID."""
     kpt_oks_sigmas: list[float] | None = Field(default=None, strict=False)
-    """Optional per-keypoint tolerance for the OKS metric.
+    """Optional per-keypoint tolerance for the OKS metric and loss.
 
-    Larger is more forgiving. One positive value per keypoint.
+    Larger is more forgiving. One positive value per keypoint. Defaults to the COCO
+    values for 17 keypoints and to ``1 / num_keypoints`` otherwise.
     """
     ignore_classes: set[int] | None = Field(default=None, strict=False)
     skip_if_label_file_missing: bool = False
@@ -105,6 +144,18 @@ class YOLOKeypointDetectionDataArgs(TaskDataArgs):
         keypoint_helpers.validate_kpt_names(self.kpt_names, num_keypoints)
         keypoint_helpers.validate_kpt_oks_sigmas(self.kpt_oks_sigmas, num_keypoints)
         return self
+
+    @property
+    def num_keypoints(self) -> int:
+        """Returns the number of keypoints per instance."""
+        return self.kpt_shape[0]
+
+    @property
+    def oks_sigmas(self) -> list[float]:
+        """Returns the OKS tolerance per keypoint."""
+        return keypoint_helpers.resolve_oks_sigmas(
+            self.kpt_oks_sigmas, num_keypoints=self.num_keypoints
+        )
 
     def resolve_data_paths(self, base_dir: Path) -> None:
         self.path = data_helpers.resolve_path(self.path, base_dir=base_dir)
@@ -204,6 +255,8 @@ class YOLOKeypointDetectionDatasetArgs(TaskDatasetArgs):
           ``kpt_shape`` [K, 2] a negative coordinate marks an unlabeled keypoint, as
           in Ultralytics.
         - Keypoints with visibility 0 sit at (0, 0) and must not be read.
+        - Areas are relative to the image area. Missing areas are estimated from the
+          bbox.
         - Instances with a degenerate bbox get one derived from their labeled
           keypoints. Instances with neither are dropped.
         """
@@ -265,6 +318,10 @@ class YOLOKeypointDetectionDatasetArgs(TaskDatasetArgs):
                 class_labels=class_labels,
                 keypoints=keypoints,
                 visibility=visibility,
+                areas=[
+                    keypoint_helpers.resolve_area(area=None, bbox=bbox)
+                    for bbox in bboxes
+                ],
                 num_keypoints=self.num_keypoints,
             )
         _warn_dropped_instances(num_dropped=num_dropped, location=self.label_dir)
@@ -294,6 +351,25 @@ class COCOKeypointDetectionDataArgs(TaskDataArgs):
     ignore_classes: set[int] | None = Field(default=None, strict=False)
     skip_if_annotations_missing: bool = False
     include_crowd: bool = False
+    flip_idx: list[int] | None = None
+    """Optional keypoint mapping for horizontal flips.
+
+    ``flip_idx[i]`` is the index keypoint ``i`` takes after a flip. Horizontal flips are
+    disabled when this is omitted.
+    """
+    kpt_oks_sigmas: list[float] | None = Field(default=None, strict=False)
+    """Optional per-keypoint tolerance for the OKS metric and loss.
+
+    Larger is more forgiving. One positive value per keypoint. Defaults to the COCO
+    values for 17 keypoints and to ``1 / num_keypoints`` otherwise.
+    """
+
+    @property
+    def oks_sigmas(self) -> list[float]:
+        """Returns the OKS tolerance per keypoint."""
+        return keypoint_helpers.resolve_oks_sigmas(
+            self.kpt_oks_sigmas, num_keypoints=self.num_keypoints
+        )
 
     def resolve_data_paths(self, base_dir: Path) -> None:
         self.train.annotations = data_helpers.resolve_path(
@@ -331,10 +407,14 @@ class COCOKeypointDetectionDataArgs(TaskDataArgs):
     @functools.cached_property
     def num_keypoints(self) -> int:
         """Returns the number of keypoints in the included categories."""
-        return keypoint_helpers.get_coco_num_keypoints(
+        num_keypoints = keypoint_helpers.get_coco_num_keypoints(
             categories=self._categories,
             included_class_ids=self.included_classes.keys(),
         )
+        # Not validated earlier because the annotation path can be unresolved.
+        keypoint_helpers.validate_flip_idx(self.flip_idx, num_keypoints)
+        keypoint_helpers.validate_kpt_oks_sigmas(self.kpt_oks_sigmas, num_keypoints)
+        return num_keypoints
 
     def train_data_mmap_hash(self) -> str:
         return self._data_mmap_hash(split=self.train)
@@ -412,6 +492,8 @@ class COCOKeypointDetectionDatasetArgs(TaskDatasetArgs):
         - Keypoints are not clipped: one annotated outside the frame keeps its
           position, so transforms can decide what to do with it.
         - Keypoints with visibility 0 sit at (0, 0) and must not be read.
+        - Areas are relative to the image area. Missing areas are estimated from the
+          bbox.
         - Instances with a missing or degenerate bbox get one derived from their
           labeled keypoints. Instances with neither are dropped.
         - Images without annotations are kept unless ``skip_if_annotations_missing``.
@@ -444,6 +526,7 @@ class COCOKeypointDetectionDatasetArgs(TaskDatasetArgs):
             class_labels: list[int] = []
             keypoints: list[list[list[float]]] = []
             visibility: list[list[int]] = []
+            areas: list[float] = []
 
             if image_id in annotations_by_image_id:
                 for annotation in annotations_by_image_id[image_id]:
@@ -470,6 +553,13 @@ class COCOKeypointDetectionDatasetArgs(TaskDatasetArgs):
                     class_labels.append(class_id_to_internal_class_id[category_id])
                     keypoints.append(instance_keypoints)
                     visibility.append(instance_visibility)
+                    area_pixel = annotation.get("area") or 0.0
+                    areas.append(
+                        keypoint_helpers.resolve_area(
+                            area=area_pixel / (image_width_pixel * image_height_pixel),
+                            bbox=bbox,
+                        )
+                    )
             else:
                 # TODO (Simon, 04/26): Log warning if annotations do not exist for an
                 #   image. And keep track of how many images are missing annotations.
@@ -482,6 +572,7 @@ class COCOKeypointDetectionDatasetArgs(TaskDatasetArgs):
                 class_labels=class_labels,
                 keypoints=keypoints,
                 visibility=visibility,
+                areas=areas,
                 num_keypoints=self.num_keypoints,
             )
         _warn_dropped_instances(num_dropped=num_dropped, location=self.labels)
@@ -553,10 +644,12 @@ def _image_info(
     class_labels: list[int],
     keypoints: list[list[list[float]]],
     visibility: list[list[int]],
+    areas: list[float],
     num_keypoints: int,
 ) -> dict[str, str]:
     """Serializes one image's labels into the flat string columns of the mmap."""
     assert len(bboxes) == len(class_labels) == len(keypoints) == len(visibility)
+    assert len(areas) == len(bboxes)
     assert all(len(instance) == num_keypoints for instance in keypoints)
     assert all(len(instance) == num_keypoints for instance in visibility)
     return {
@@ -565,4 +658,5 @@ def _image_info(
         "class_labels": json.dumps(class_labels),
         "keypoints": json.dumps(keypoints),
         "keypoint_visibility": json.dumps(visibility),
+        "areas": json.dumps(areas),
     }

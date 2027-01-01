@@ -56,7 +56,12 @@ _LTDETRV2_SEG_X_COCO_SHA256 = (
 
 
 class LTDETRv2ConfigRegistry(ConfigsNamespace):
-    @LTDETR_SEG_MODEL_REGISTRY.register("edgecrafter/_ecvittest-ltdetr-seg")
+    # Legacy edgecrafter/ names are not listed but must stay registered because existing
+    # checkpoints store them as model_name.
+
+    @LTDETR_SEG_MODEL_REGISTRY.register(
+        "edgecrafter/_ecvittest-ltdetr-seg", include_in_model_list=False
+    )
     class EdgeCrafterECViTTest(LTDETRBaseConfig.ViTTest):
         version: Literal["v2"] = "v2"
         backbone_name: str = "edgecrafter/_ecvittest-notpretrained"
@@ -71,14 +76,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitt-ltdetr-seg",
-        ModelAlias(
-            name="edgecrafter/ecvitt-ltdetr-seg-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_LTDETRV2_SEG_S_COCO_URL,
-                sha256=_LTDETRV2_SEG_S_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-seg-s",
         ModelAlias(
             name="ltdetrv2-seg-s-coco",
@@ -87,6 +84,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_LTDETRV2_SEG_S_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_SEG_MODEL_REGISTRY.register(
+        "edgecrafter/ecvitt-ltdetr-seg",
+        ModelAlias(
+            name="edgecrafter/ecvitt-ltdetr-seg-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_LTDETRV2_SEG_S_COCO_URL,
+                sha256=_LTDETRV2_SEG_S_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTTiny(LTDETRBaseConfig.ViTTiny):
         version: Literal["v2"] = "v2"
@@ -118,14 +126,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
-        "edgecrafter/ecvittplus-ltdetr-seg",
-        ModelAlias(
-            name="edgecrafter/ecvittplus-ltdetr-seg-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_LTDETRV2_SEG_M_COCO_URL,
-                sha256=_LTDETRV2_SEG_M_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-seg-m",
         ModelAlias(
             name="ltdetrv2-seg-m-coco",
@@ -134,6 +134,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_LTDETRV2_SEG_M_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_SEG_MODEL_REGISTRY.register(
+        "edgecrafter/ecvittplus-ltdetr-seg",
+        ModelAlias(
+            name="edgecrafter/ecvittplus-ltdetr-seg-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_LTDETRV2_SEG_M_COCO_URL,
+                sha256=_LTDETRV2_SEG_M_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTTinyPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
@@ -149,14 +160,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
-        "edgecrafter/ecvits-ltdetr-seg",
-        ModelAlias(
-            name="edgecrafter/ecvits-ltdetr-seg-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_LTDETRV2_SEG_L_COCO_URL,
-                sha256=_LTDETRV2_SEG_L_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-seg-l",
         ModelAlias(
             name="ltdetrv2-seg-l-coco",
@@ -165,6 +168,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_LTDETRV2_SEG_L_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_SEG_MODEL_REGISTRY.register(
+        "edgecrafter/ecvits-ltdetr-seg",
+        ModelAlias(
+            name="edgecrafter/ecvits-ltdetr-seg-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_LTDETRV2_SEG_L_COCO_URL,
+                sha256=_LTDETRV2_SEG_L_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTSmall(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"
@@ -180,14 +194,6 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
 
     @LTDETR_SEG_MODEL_REGISTRY.register(
-        "edgecrafter/ecvitsplus-ltdetr-seg",
-        ModelAlias(
-            name="edgecrafter/ecvitsplus-ltdetr-seg-coco",
-            downloadable_checkpoint=DownloadableCheckpoint(
-                url=_LTDETRV2_SEG_X_COCO_URL,
-                sha256=_LTDETRV2_SEG_X_COCO_SHA256,
-            ),
-        ),
         "ltdetrv2-seg-x",
         ModelAlias(
             name="ltdetrv2-seg-x-coco",
@@ -196,6 +202,17 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
                 sha256=_LTDETRV2_SEG_X_COCO_SHA256,
             ),
         ),
+    )
+    @LTDETR_SEG_MODEL_REGISTRY.register(
+        "edgecrafter/ecvitsplus-ltdetr-seg",
+        ModelAlias(
+            name="edgecrafter/ecvitsplus-ltdetr-seg-coco",
+            downloadable_checkpoint=DownloadableCheckpoint(
+                url=_LTDETRV2_SEG_X_COCO_URL,
+                sha256=_LTDETRV2_SEG_X_COCO_SHA256,
+            ),
+        ),
+        include_in_model_list=False,
     )
     class EdgeCrafterECViTSmallPlus(LTDETRBaseConfig.ViTTinyPlus):
         version: Literal["v2"] = "v2"

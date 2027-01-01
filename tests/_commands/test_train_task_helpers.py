@@ -8,26 +8,60 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, Literal, cast
 
+import numpy as np
 import pytest
 import torch
+from lightning_fabric import Fabric
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cpu import CPUAccelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
+from torch.utils.data import (
+    DistributedSampler,
+    RandomSampler,
+    Sampler,
+    SequentialSampler,
+    TensorDataset,
+    WeightedRandomSampler,
+)
 
+import lightly_train
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
+    TrainBatchInfo,
+    add_timer_logs,
+    disable_persistent_workers_for_step_aware_transforms,
     get_best_metrics,
+    get_precision,
+    get_train_batch_info,
+    get_train_dataloader,
     get_train_model_args,
     get_train_model_cls,
     get_transform_args,
     load_checkpoint,
     log_step,
+    raise_if_auto_precision_differs,
+    resume_from_checkpoint,
 )
+from lightly_train._data.task_dataset import TaskDataset
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
 from lightly_train._metrics.task_metric import AggregatedMetricValues, TaskMetricArgs
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
+from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
+    LTDETRKeypointDetectionTrainTransformArgs,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     DINOv2LTDETRObjectDetectionTrainArgsV2,
     LTDETRObjectDetectionTrain,
@@ -41,7 +75,125 @@ from lightly_train._task_models.ltdetr_object_detection.transforms import (
     LTDETRObjectDetectionTrainTransformArgs,
     LTDETRObjectDetectionValTransform,
 )
+from lightly_train._task_models.picodet_object_detection.transforms import (
+    PicoDetObjectDetectionTrainTransformArgs,
+)
+from lightly_train._train_task_state import TrainTaskState
 from lightly_train._training_step_timer import TimerAggregateMetrics
+from lightly_train._transforms.ltdetr_transforms.object_detection import (
+    LTDETRObjectDetectionCollateFunction,
+    LTDETRObjectDetectionTransform,
+)
+from lightly_train.errors import LightlyTrainError
+
+
+def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> None:
+    """Mocks one GPU for every major compute capability in majors."""
+    mocker.patch(
+        "lightning_fabric.accelerators.cuda.num_cuda_devices",
+        return_value=len(majors),
+    )
+    mocker.patch(
+        "torch.cuda.get_device_properties",
+        side_effect=lambda device: SimpleNamespace(major=majors[device]),
+    )
+    mocker.patch("torch.version.hip", hip)
+
+
+@pytest.mark.parametrize(
+    ("majors", "accelerator", "devices", "expected"),
+    [
+        # No GPU.
+        ([], "auto", "auto", "32-true"),
+        ([], "cpu", 2, "32-true"),
+        ([], "mps", 1, "32-true"),
+        # One GPU with bfloat16.
+        ([8], "auto", "auto", "bf16-mixed"),
+        ([8], "gpu", 1, "bf16-mixed"),
+        ([9], "cuda", "1", "bf16-mixed"),
+        ([8], "cuda", -1, "bf16-mixed"),
+        ([8], CUDAAccelerator(), [0], "bf16-mixed"),
+        # One GPU that emulates bfloat16.
+        ([7], "auto", "auto", "32-true"),
+        # The GPU is not used.
+        ([8], "cpu", 1, "32-true"),
+        ([8], CPUAccelerator(), 1, "32-true"),
+        # Only the selected GPUs count.
+        ([8, 7], "auto", "auto", "32-true"),
+        ([8, 7], "auto", 2, "32-true"),
+        ([8, 7], "auto", 1, "bf16-mixed"),
+        ([8, 7], "auto", [1], "32-true"),
+        ([8, 7], "auto", "0,", "bf16-mixed"),
+        ([8, 7], "auto", "0,1", "32-true"),
+        ([7, 8], "auto", [1], "bf16-mixed"),
+        ([8, 8], PytorchLightningCUDAAccelerator(), [0, 1], "bf16-mixed"),
+    ],
+)
+def test_get_precision__auto(
+    mocker: MockerFixture,
+    majors: list[int],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+    expected: str,
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision="auto", accelerator=accelerator, devices=devices)
+        == expected
+    )
+
+
+def test_get_precision__auto_notebook(mocker: MockerFixture) -> None:
+    # Fabric uses only the first GPU for devices="auto" in notebooks.
+    _mock_gpus(mocker, majors=[8, 7], hip=None)
+    mocker.patch("lightly_train._commands.train_task_helpers._IS_INTERACTIVE", True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+    assert get_precision(precision="auto", accelerator="auto", devices=2) == "32-true"
+
+
+def test_get_precision__auto_torchrun_one_visible_gpu(mocker: MockerFixture) -> None:
+    # Every process sees one GPU but the training uses more.
+    _mock_gpus(mocker, majors=[8], hip=None)
+    mocker.patch("torch.distributed.is_torchelastic_launched", return_value=True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices=4) == "bf16-mixed"
+    )
+
+
+def test_get_precision__auto_amd_gpu(mocker: MockerFixture) -> None:
+    # The compute capability of AMD GPUs has another meaning.
+    _mock_gpus(mocker, majors=[0], hip="6.1")
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+
+
+def test_raise_if_auto_precision_differs(mocker: MockerFixture) -> None:
+    fabric = Fabric(accelerator="cpu", devices=1)
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 1]))
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 0]))
+    with pytest.raises(LightlyTrainError, match="on all nodes"):
+        raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+
+@pytest.mark.parametrize("precision", ["bf16-mixed", "16-mixed", "32-true", 32])
+@pytest.mark.parametrize("majors", [[7], [8]])
+def test_get_precision__set(
+    mocker: MockerFixture, majors: list[int], precision: _PRECISION_INPUT
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision=precision, accelerator="auto", devices="auto")
+        == precision
+    )
 
 
 @pytest.mark.parametrize(
@@ -290,7 +442,7 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
             model_args_cls=LTDETRObjectDetectionTrainArgs,
             total_steps=1000,
             gradient_accumulation_steps=1,
-            train_num_batches=100,
+            num_batches_per_epoch_per_device=100,
             model_name="dinov3/vitt16-notpretrained-ltdetr",
             model_init_args={},
             data_args=data_args,
@@ -308,7 +460,7 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
         ignore_index=None,
         model_init_args=resolved_model_init_args,
         total_steps=1000,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -319,6 +471,26 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
     assert train_model_args.patch_size == 14
     assert train_transform_args.scale_jitter is not None
     assert train_transform_args.scale_jitter.divisible_by == 28
+
+
+@pytest.mark.parametrize("flip_idx", [None, [0, 2, 1]])
+def test_get_transform_args__flip_idx(flip_idx: list[int] | None) -> None:
+    train_transform_args, _ = get_transform_args(
+        train_model_cls=LTDETRKeypointDetectionTrain,
+        model_name="ltdetrv2-pose-s",
+        transform_args=None,
+        ignore_index=None,
+        model_init_args={},
+        total_steps=1000,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+        flip_idx=flip_idx,
+    )
+
+    assert isinstance(train_transform_args, LTDETRKeypointDetectionTrainTransformArgs)
+    assert train_transform_args.flip_idx == flip_idx
+    # Flips would swap left and right without a mapping.
+    assert (train_transform_args.random_flip is None) == (flip_idx is None)
 
 
 def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to_scale_jitter() -> (
@@ -338,7 +510,7 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
             model_args_cls=DINOv2LTDETRObjectDetectionTrainArgsV2,
             total_steps=1000,
             gradient_accumulation_steps=1,
-            train_num_batches=100,
+            num_batches_per_epoch_per_device=100,
             model_name="dinov2/vits14-ltdetr",
             model_init_args={},
             data_args=data_args,
@@ -356,7 +528,7 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
         ignore_index=None,
         model_init_args=resolved_model_init_args,
         total_steps=1000,
-        train_num_batches=100,
+        num_batches_per_epoch_per_device=100,
         gradient_accumulation_steps=1,
     )
 
@@ -387,6 +559,77 @@ def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to
         (784, 784),
         (812, 812),
     ]
+
+
+def test_get_transform_args__user_image_size() -> None:
+    train_transform_args, _ = get_transform_args(
+        train_model_cls=LTDETRObjectDetectionTrain,
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        transform_args={"image_size": (1280, 1280)},
+        ignore_index=None,
+        model_init_args={"patch_size": 16},
+        total_steps=1000,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+    )
+
+    train_transform_args = cast(
+        LTDETRObjectDetectionTrainTransformArgs, train_transform_args
+    )
+    assert train_transform_args.scale_jitter is not None
+    assert train_transform_args.scale_jitter.sizes is not None
+    assert train_transform_args.scale_jitter.sizes[0] == (960, 960)
+    assert train_transform_args.scale_jitter.sizes[-1] == (1600, 1600)
+    assert train_transform_args.mosaic is not None
+    # Half of the largest scale jitter size.
+    assert train_transform_args.mosaic.output_size == 800
+    assert train_transform_args.scale_jitter_max_size == (1600, 1600)
+
+
+def test_get_transform_args__scale_jitter_disabled_by_schedule() -> None:
+    train_transform_args, val_transform_args = get_transform_args(
+        train_model_cls=LTDETRObjectDetectionTrain,
+        model_name="dinov3/vitt16-notpretrained-ltdetr",
+        transform_args=None,
+        ignore_index=None,
+        model_init_args={"patch_size": 16},
+        total_steps=1,
+        num_batches_per_epoch_per_device=1,
+        gradient_accumulation_steps=100,
+    )
+
+    train_transform_args = cast(
+        LTDETRObjectDetectionTrainTransformArgs, train_transform_args
+    )
+    assert train_transform_args.scale_jitter is None
+    assert train_transform_args.mosaic is None
+    assert not train_transform_args.has_auto()
+    assert not val_transform_args.has_auto()
+
+    # Images must have the image size and not the largest scale jitter size.
+    transform = LTDETRObjectDetectionTransform(train_transform_args)
+    collate_fn = LTDETRObjectDetectionCollateFunction(
+        split="train", transform_args=train_transform_args
+    )
+    sample = transform(
+        {
+            "image": np.zeros((900, 1600, 3), dtype=np.uint8),
+            "bboxes": np.array([[0.5, 0.5, 0.5, 0.5]]),
+            "class_labels": np.array([0]),
+        }
+    )
+    batch = collate_fn(
+        [
+            {
+                "image_path": "img.png",
+                "image": sample["image"],  # type: ignore[typeddict-item]
+                "bboxes": sample["bboxes"],  # type: ignore[typeddict-item]
+                "classes": sample["class_labels"],  # type: ignore[typeddict-item]
+                "original_size": (1600, 900),
+            }
+        ]
+    )
+    assert batch["image"].shape == (1, 3, 640, 640)
 
 
 def test_get_train_model_cls__dinov2_ltdetr_routes_to_generic_pipeline() -> None:
@@ -436,6 +679,214 @@ def test_get_train_model_cls__dinov2_ltdetr_dsp_is_unsupported() -> None:
         get_train_model_cls(
             model_name="dinov2/vits14-ltdetr-dsp", task="object_detection"
         )
+
+
+def _make_dataset(num_samples: int) -> TaskDataset:
+    return cast(TaskDataset, TensorDataset(torch.zeros(num_samples)))
+
+
+@pytest.mark.parametrize(
+    "batch_size, gradient_accumulation_steps, num_devices, expected",
+    [
+        ("auto", "auto", 1, TrainBatchInfo(16, 16, 1, 16, 6)),
+        ("auto", "auto", 2, TrainBatchInfo(8, 16, 1, 16, 6)),
+        (4, "auto", 2, TrainBatchInfo(2, 4, 4, 16, 24)),
+        (6, "auto", 2, TrainBatchInfo(3, 6, 2, 12, 16)),
+        (32, "auto", 2, TrainBatchInfo(16, 32, 1, 32, 3)),
+        (8, 2, 2, TrainBatchInfo(4, 8, 2, 16, 12)),
+        (8, 1, 2, TrainBatchInfo(4, 8, 1, 8, 12)),
+        ("auto", 1, 2, TrainBatchInfo(8, 16, 1, 16, 6)),
+        ("auto", 4, 1, TrainBatchInfo(4, 4, 4, 16, 24)),
+        ("auto", 4, 2, TrainBatchInfo(2, 4, 4, 16, 24)),
+        # Rounded down to a multiple of the number of devices.
+        ("auto", 3, 2, TrainBatchInfo(2, 4, 3, 12, 24)),
+        ("auto", 1, 3, TrainBatchInfo(5, 15, 1, 15, 6)),
+    ],
+)
+def test_get_train_batch_info(
+    batch_size: int | Literal["auto"],
+    gradient_accumulation_steps: int | Literal["auto"],
+    num_devices: int,
+    expected: TrainBatchInfo,
+) -> None:
+    info = get_train_batch_info(
+        batch_size=batch_size,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        reference_effective_global_batch_size=16,
+        dataset=_make_dataset(num_samples=96),
+        num_devices=num_devices,
+        loader_args=None,
+    )
+    assert info == expected
+
+
+@pytest.mark.parametrize("num_samples", [3, 31, 32, 100])
+@pytest.mark.parametrize("num_devices", [1, 2, 4])
+@pytest.mark.parametrize("drop_last", [None, True, False])
+def test_get_train_batch_info__num_batches_matches_distributed_dataloader(
+    num_samples: int, num_devices: int, drop_last: bool | None
+) -> None:
+    dataset = _make_dataset(num_samples=num_samples)
+    loader_args: dict[str, Any] = {"batch_size": 8}
+    if drop_last is not None:
+        loader_args["drop_last"] = drop_last
+    info = get_train_batch_info(
+        batch_size="auto",
+        gradient_accumulation_steps="auto",
+        reference_effective_global_batch_size=16,
+        dataset=dataset,
+        num_devices=num_devices,
+        loader_args=loader_args,
+    )
+    dataloader = get_train_dataloader(
+        dataset=dataset,
+        batch_size_per_device=info.batch_size_per_device,
+        num_workers=0,
+        loader_args={
+            **loader_args,
+            "sampler": DistributedSampler(dataset, num_replicas=num_devices, rank=0),
+            "shuffle": False,
+        },
+    )
+    assert info.batch_size_per_device == 8
+    assert info.num_batches_per_epoch_per_device == len(dataloader)
+
+
+@pytest.mark.parametrize("scale_jitter, expected", [({}, False), (None, True)])
+def test_disable_persistent_workers_for_step_aware_transforms(
+    scale_jitter: dict[str, Any] | None, expected: bool
+) -> None:
+    transform_args = PicoDetObjectDetectionTrainTransformArgs.model_validate(
+        {"image_size": (64, 64), "scale_jitter": scale_jitter}
+    )
+    transform_args.resolve_auto(model_init_args={})
+    loader_args = {"persistent_workers": True, "prefetch_factor": 3}
+
+    dataloader = get_train_dataloader(
+        dataset=_make_dataset(num_samples=4),
+        batch_size_per_device=2,
+        num_workers=2,
+        loader_args=disable_persistent_workers_for_step_aware_transforms(
+            loader_args,
+            LTDETRObjectDetectionTransform(transform_args),
+            LTDETRObjectDetectionCollateFunction(
+                split="train", transform_args=transform_args
+            ),
+        ),
+    )
+
+    assert dataloader.persistent_workers is expected
+    assert dataloader.prefetch_factor == 3
+    assert loader_args["persistent_workers"] is True
+
+
+@pytest.mark.parametrize(
+    "sampler, num_devices, expected",
+    [
+        (RandomSampler(range(96), replacement=True, num_samples=40), 1, 5),
+        # Fabric replaces the sampler and ignores its length.
+        (RandomSampler(range(96), replacement=True, num_samples=40), 2, 12),
+        (SequentialSampler(range(40)), 2, 12),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 1, 5),
+        (WeightedRandomSampler([1.0] * 96, num_samples=40), 2, 5),
+    ],
+)
+def test_get_train_batch_info__sampler(
+    sampler: Sampler[int], num_devices: int, expected: int
+) -> None:
+    info = get_train_batch_info(
+        batch_size=8,
+        gradient_accumulation_steps=1,
+        reference_effective_global_batch_size=16,
+        dataset=_make_dataset(num_samples=96),
+        num_devices=num_devices,
+        loader_args={"sampler": sampler},
+    )
+    assert info.num_batches_per_epoch_per_device == expected
+
+
+def test_get_train_batch_info__auto_batch_size_exceeds_reference(
+    caplog: LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        info = get_train_batch_info(
+            batch_size="auto",
+            gradient_accumulation_steps=32,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=2,
+            loader_args=None,
+        )
+    assert info == TrainBatchInfo(1, 2, 32, 64, 48)
+    assert "effective global batch size of 64" in caplog.text
+
+
+def test_get_train_batch_info__loader_args_batch_size_takes_precedence(
+    caplog: LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        info = get_train_batch_info(
+            batch_size="auto",
+            gradient_accumulation_steps=32,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=2,
+            loader_args={"batch_size": 4},
+        )
+    assert info == TrainBatchInfo(4, 8, 32, 256, 12)
+    assert "effective global batch size" not in caplog.text
+
+
+@pytest.mark.parametrize("batch_size", [8, "auto"])
+def test_get_train_batch_info__invalid_gradient_accumulation_steps(
+    batch_size: int | Literal["auto"],
+) -> None:
+    with pytest.raises(ValueError, match="gradient_accumulation_steps must be >= 1"):
+        get_train_batch_info(
+            batch_size=batch_size,
+            gradient_accumulation_steps=0,
+            reference_effective_global_batch_size=16,
+            dataset=_make_dataset(num_samples=96),
+            num_devices=1,
+            loader_args=None,
+        )
+
+
+def _save_and_resume(tmp_path: Path, checkpoint: dict[str, Any]) -> TrainTaskState:
+    fabric = Fabric(accelerator="cpu", devices=1)
+    checkpoint_path = tmp_path / "last.ckpt"
+    fabric.save(path=checkpoint_path, state=checkpoint)
+    state = cast(TrainTaskState, {"step": -1})
+    resume_from_checkpoint(fabric=fabric, state=state, checkpoint_path=checkpoint_path)
+    return state
+
+
+def test_resume_from_checkpoint__same_version(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        state = _save_and_resume(
+            tmp_path=tmp_path,
+            checkpoint={"step": 5, "lightly_train_version": lightly_train.__version__},
+        )
+    assert state["step"] == 5
+    assert "installed version" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "checkpoint, expected",
+    [
+        ({"step": 5, "lightly_train_version": "0.0.1"}, "LightlyTrain 0.0.1"),
+        ({"step": 5}, "an older LightlyTrain version"),
+    ],
+)
+def test_resume_from_checkpoint__different_version(
+    checkpoint: dict[str, Any], expected: str, tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        state = _save_and_resume(tmp_path=tmp_path, checkpoint=checkpoint)
+    assert state["step"] == 5
+    assert f"saved with {expected}" in caplog.text
 
 
 def test_get_best_metrics__no_previous_best() -> None:
@@ -649,8 +1100,7 @@ def test_log_step__includes_gradient_norm(caplog: LogCaptureFixture) -> None:
             agg_metric_values=None,
             task="image_classification",
             timer_agg=_make_timer_agg(),
-            global_batch_size=4,
-            gradient_accumulation_steps=1,
+            num_samples_per_step_global=4,
             learning_rate=1e-3,
             gradient_norm=12.3456,
         )
@@ -667,9 +1117,60 @@ def test_log_step__omits_gradient_norm_when_none(caplog: LogCaptureFixture) -> N
             agg_metric_values=None,
             task="image_classification",
             timer_agg=_make_timer_agg(),
-            global_batch_size=4,
-            gradient_accumulation_steps=1,
+            num_samples_per_step_global=4,
             learning_rate=1e-3,
             gradient_norm=None,
         )
     assert "grad_norm" not in caplog.text
+
+
+def _make_accumulation_timer_agg() -> TimerAggregateMetrics:
+    # 2 train steps with 4 gradient accumulation steps and 5 val steps.
+    return TimerAggregateMetrics(
+        step_total_times={
+            "train_step": 4.0,
+            "train_dataload": 1.0,
+            "val_step": 5.0,
+            "val_dataload": 0.5,
+        },
+        step_counts={
+            "train_step": 2,
+            "train_dataload": 8,
+            "val_step": 5,
+            "val_dataload": 5,
+        },
+        phase_gpu_utils={},
+        phase_gpu_max_mem={},
+    )
+
+
+@pytest.mark.parametrize("split, expected", [("train", "0.50s"), ("val", "0.10s")])
+def test_log_step__data_time(
+    split: Literal["train", "val"], expected: str, caplog: LogCaptureFixture
+) -> None:
+    with caplog.at_level("INFO"):
+        log_step(
+            split=split,
+            step=0,
+            max_steps=10,
+            epoch=0,
+            agg_metric_values=None,
+            task="image_classification",
+            timer_agg=_make_accumulation_timer_agg(),
+            num_samples_per_step_global=4,
+        )
+    assert f"Data Time {expected}" in caplog.text
+
+
+@pytest.mark.parametrize("split, expected", [("train", 0.5), ("val", 0.1)])
+def test_add_timer_logs__data_time(
+    split: Literal["train", "val"], expected: float
+) -> None:
+    log_dict: dict[str, float] = {}
+    add_timer_logs(
+        timer_agg=_make_accumulation_timer_agg(),
+        log_dict=log_dict,
+        split=split,
+        num_samples_per_step_global=4,
+    )
+    assert log_dict[f"profiling/{split}_data_time_sec"] == pytest.approx(expected)

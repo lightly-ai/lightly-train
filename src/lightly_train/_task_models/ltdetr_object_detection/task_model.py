@@ -98,6 +98,7 @@ def _resolve_transformer_config(
     config: LTDETRConfig, decoder_name: _LTDETRDecoderName | None
 ) -> _TransformerConfig:
     """Make backwards-compatible transformer config resolution for LTDETR task models."""
+    assert config.transformer.decoder_name in ("rtdetrv2", "dfine")
     resolved_decoder_name = decoder_name or config.transformer.decoder_name
     if resolved_decoder_name == config.transformer.decoder_name:
         return config.transformer
@@ -265,8 +266,6 @@ class LTDETRObjectDetection(
         if isinstance(backbone, ECViTModelWrapper):
             self.backbone = ECViTBackboneWrapper(model_wrapper=backbone)
         elif isinstance(backbone, (DINOv3VisionTransformer, DINOv2VisionTransformer)):
-            # TODO(Guarin, 02/26): Improve how mask tokens are handled for fine-tuning.
-            backbone.mask_token.requires_grad = False  # type: ignore
             vit_model_wrapper: DINOv2ViTModelWrapper | DINOv3ViTModelWrapper = (
                 DINOv2ViTModelWrapper(backbone)
                 if isinstance(backbone, DINOv2VisionTransformer)

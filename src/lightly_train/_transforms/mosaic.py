@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 from typing import Any, TypedDict
@@ -19,11 +20,13 @@ from torchvision.transforms import InterpolationMode
 from torchvision.transforms.v2 import functional as transforms_functional
 from typing_extensions import TypeAlias
 
+from lightly_train._transforms.keypoint_labels import KeypointLabels
 from lightly_train.types import (
     NDArrayBBoxes,
     NDArrayBinaryMasksInt,
     NDArrayClasses,
     NDArrayImage,
+    NDArrayKeypoints,
 )
 
 NDArrayXYXYBBoxes: TypeAlias = NDArray[np.float64]
@@ -34,6 +37,7 @@ class _MosaicCacheItem(TypedDict):
     boxes: NDArrayXYXYBBoxes
     labels: NDArrayClasses
     masks: NDArrayBinaryMasksInt
+    keypoint_labels: KeypointLabels | None
 
 
 class MosaicTransform:
@@ -46,6 +50,7 @@ class MosaicTransform:
         - image: supported numpy image array (H, W, 3) with dtype uint8 or float32
         - bboxes: numpy array (N, 4) in YOLO normalized format (cx, cy, w, h)
         - class_labels: numpy array (N,) of int class labels
+        - keypoint_labels: optional labels of the N instances
     """
 
     def __init__(
@@ -77,8 +82,13 @@ class MosaicTransform:
         bboxes: NDArrayBBoxes,
         class_labels: NDArrayClasses,
         binary_masks: NDArrayBinaryMasksInt | None = None,
+        keypoint_labels: KeypointLabels | None = None,
     ) -> tuple[
-        NDArrayImage, NDArrayBBoxes, NDArrayClasses, NDArrayBinaryMasksInt | None
+        NDArrayImage,
+        NDArrayBBoxes,
+        NDArrayClasses,
+        NDArrayBinaryMasksInt | None,
+        KeypointLabels | None,
     ]:
         # When no masks are supplied (e.g. object detection) the mask steps are
         # skipped entirely and the returned masks are None, preserving the
@@ -104,6 +114,9 @@ class MosaicTransform:
             if binary_masks is not None
             else _empty_masks(new_height, new_width)
         )
+        if keypoint_labels is not None:
+            # Keypoints outside of their image would land on a neighboring image.
+            keypoint_labels = keypoint_labels.unlabel_outside()
 
         # Cache management (matching LT-DETR load_samples_from_cache).
         self._mosaic_cache.append(
@@ -112,6 +125,7 @@ class MosaicTransform:
                 "boxes": resized_boxes,
                 "labels": resized_labels,
                 "masks": resized_masks,
+                "keypoint_labels": keypoint_labels,
             }
         )
         if len(self._mosaic_cache) > self.max_cached_images:
@@ -133,6 +147,7 @@ class MosaicTransform:
                 "boxes": resized_boxes,
                 "labels": resized_labels,
                 "masks": resized_masks,
+                "keypoint_labels": keypoint_labels,
             }
         ]
         for idx in sampled_indices:
@@ -218,7 +233,19 @@ class MosaicTransform:
                 scale=scale,
             )
 
-        return out_img_np, out_bboxes, out_labels, out_masks
+        out_keypoint_labels: KeypointLabels | None = None
+        if keypoint_labels is not None:
+            out_keypoint_labels = _mosaic_keypoint_labels(
+                samples=samples,
+                offsets=offsets,
+                boxes=mosaic_boxes,
+                canvas_size=(2 * max_h, 2 * max_w),
+                angle=angle,
+                translate=translate,
+                scale=scale,
+            )
+
+        return out_img_np, out_bboxes, out_labels, out_masks, out_keypoint_labels
 
 
 def _sample_affine_params(
@@ -391,6 +418,39 @@ def _apply_affine_to_boxes(
         return boxes.astype(np.float64, copy=True)
 
     canvas_height, canvas_width = canvas_size
+    corners = boxes[:, [[0, 1], [2, 1], [2, 3], [0, 3]]].reshape(-1, 2)
+    transformed_points = _apply_affine_to_points(
+        points=corners,
+        canvas_size=canvas_size,
+        angle=angle,
+        translate=translate,
+        scale=scale,
+    ).reshape(-1, 4, 2)
+
+    out_bbox_mins = np.min(transformed_points, axis=1)
+    out_bbox_maxs = np.max(transformed_points, axis=1)
+    transformed_boxes = np.concatenate([out_bbox_mins, out_bbox_maxs], axis=1)
+    transformed_boxes[:, [0, 2]] = np.clip(
+        transformed_boxes[:, [0, 2]], a_min=0.0, a_max=canvas_width
+    )
+    transformed_boxes[:, [1, 3]] = np.clip(
+        transformed_boxes[:, [1, 3]], a_min=0.0, a_max=canvas_height
+    )
+    transformed_boxes_float64: NDArrayXYXYBBoxes = transformed_boxes.astype(
+        np.float64, copy=False
+    )
+    return transformed_boxes_float64
+
+
+def _apply_affine_to_points(
+    points: NDArray[np.float64],
+    canvas_size: tuple[int, int],
+    angle: float,
+    translate: tuple[int, int],
+    scale: float,
+) -> NDArray[np.float64]:
+    """Transforms absolute (x, y) points with shape (N, 2)."""
+    canvas_height, canvas_width = canvas_size
     affine_matrix = (
         np.array(
             _get_affine_matrix(
@@ -406,26 +466,48 @@ def _apply_affine_to_boxes(
         .T
     )
 
-    corners = boxes[:, [[0, 1], [2, 1], [2, 3], [0, 3]]].reshape(-1, 2)
-    points = np.concatenate(
-        [corners, np.ones((corners.shape[0], 1), dtype=np.float64)], axis=1
+    homogeneous_points = np.concatenate(
+        [points, np.ones((points.shape[0], 1), dtype=np.float64)], axis=1
     )
-    transformed_points = points @ affine_matrix
-    transformed_points = transformed_points.reshape(-1, 4, 2)
+    transformed_points: NDArray[np.float64] = homogeneous_points @ affine_matrix
+    return transformed_points
 
-    out_bbox_mins = np.min(transformed_points, axis=1)
-    out_bbox_maxs = np.max(transformed_points, axis=1)
-    transformed_boxes = np.concatenate([out_bbox_mins, out_bbox_maxs], axis=1)
-    transformed_boxes[:, [0, 2]] = np.clip(
-        transformed_boxes[:, [0, 2]], a_min=0.0, a_max=canvas_width
+
+def _mosaic_keypoint_labels(
+    samples: list[_MosaicCacheItem],
+    offsets: list[tuple[int, int]],
+    boxes: NDArrayXYXYBBoxes,
+    canvas_size: tuple[int, int],
+    angle: float,
+    translate: tuple[int, int],
+    scale: float,
+) -> KeypointLabels:
+    """Moves the keypoints of all samples to their position in the mosaic."""
+    canvas_scale = np.array([canvas_size[1], canvas_size[0]], dtype=np.float64)
+    labels = []
+    for sample, offset in zip(samples, offsets):
+        sample_labels = sample["keypoint_labels"]
+        assert sample_labels is not None
+        height, width = sample["img"].shape[:2]
+        keypoints: NDArrayKeypoints = (
+            sample_labels.keypoints * [width, height] + offset
+        ) / canvas_scale
+        labels.append(dataclasses.replace(sample_labels, keypoints=keypoints))
+    mosaic_labels = KeypointLabels.concatenate(labels)
+
+    keypoints = mosaic_labels.keypoints
+    transformed_keypoints = _apply_affine_to_points(
+        points=(keypoints * canvas_scale).reshape(-1, 2),
+        canvas_size=canvas_size,
+        angle=angle,
+        translate=translate,
+        scale=scale,
+    ).reshape(keypoints.shape)
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return mosaic_labels.move(transformed_keypoints / canvas_scale).correct_area_ratios(
+        bbox_sizes=boxes[:, 2:] - boxes[:, :2],
+        matrix=scale * np.array([[cos, -sin], [sin, cos]]),
     )
-    transformed_boxes[:, [1, 3]] = np.clip(
-        transformed_boxes[:, [1, 3]], a_min=0.0, a_max=canvas_height
-    )
-    transformed_boxes_float64: NDArrayXYXYBBoxes = transformed_boxes.astype(
-        np.float64, copy=False
-    )
-    return transformed_boxes_float64
 
 
 def _apply_affine_to_masks(

@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass
 from json import JSONEncoder
 from pathlib import Path
@@ -30,15 +31,24 @@ import torch
 from filelock import FileLock
 from lightning_fabric import Fabric
 from lightning_fabric import utilities as fabric_utilities
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from lightning_fabric.loggers.logger import Logger as FabricLogger
+from lightning_fabric.utilities.imports import _IS_INTERACTIVE
 from PIL.Image import Image as PILImage
 from pydantic import TypeAdapter
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
 from torch.nn import Module
 from torch.optim import Optimizer  # type: ignore[attr-defined]
 from torch.optim.lr_scheduler import LRScheduler
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
+import lightly_train
+from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
 from lightly_train._data._serialize import memory_mapped_sequence
@@ -90,6 +100,9 @@ from lightly_train._task_models.linear_semantic_segmentation.train_model import 
 from lightly_train._task_models.ltdetr_instance_segmentation.train_model import (
     LTDETRInstanceSegmentationTrain,
 )
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
@@ -105,7 +118,10 @@ from lightly_train._task_models.train_model import (
     TrainModelArgs,
 )
 from lightly_train._torch_compile import TorchCompileArgs
-from lightly_train._torch_helpers import _torch_weights_only_false
+from lightly_train._torch_helpers import (
+    _torch_weights_only_false,
+    load_checkpoint_metadata,
+)
 from lightly_train._train_task_state import (
     CheckpointDict,
     TrainTaskState,
@@ -116,6 +132,7 @@ from lightly_train._transforms.task_transform import (
     TaskTransform,
     TaskTransformArgs,
 )
+from lightly_train.errors import LightlyTrainError
 from lightly_train.types import (
     PathLike,
     TaskDatasetItem,
@@ -127,6 +144,9 @@ except ImportError:
     mlflow = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+# Default drop_last of the train dataloader.
+TRAIN_DROP_LAST = True
 
 _CheckpointLoadResult: TypeAlias = Tuple[
     Optional[CheckpointDict],
@@ -149,6 +169,7 @@ TASK_TRAIN_MODEL_CLASSES: list[type[TrainModel]] = [
     SemanticSegmentationMultiheadTrain,
     LTDETRObjectDetectionTrain,
     LTDETRInstanceSegmentationTrain,
+    LTDETRKeypointDetectionTrain,
     PicoDetObjectDetectionTrain,
 ]
 
@@ -160,6 +181,13 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
         "val_metric/map_50": "Val mAP@0.5",
         "val_metric/map_75": "Val mAP@0.75",
         "val_metric/map_small": "Val mAP (small)",
+        "val_metric/map_medium": "Val mAP (medium)",
+        "val_metric/map_large": "Val mAP (large)",
+    },
+    "keypoint_detection": {
+        "val_metric/map": "Val mAP@0.5:0.95",
+        "val_metric/map_50": "Val mAP@0.5",
+        "val_metric/map_75": "Val mAP@0.75",
         "val_metric/map_medium": "Val mAP (medium)",
         "val_metric/map_large": "Val mAP (large)",
     },
@@ -183,6 +211,88 @@ TASK_TO_METRICS: dict[str, dict[str, str]] = {
 }
 
 _IMAGE_EXAMPLES_DIR = "image_examples"
+
+
+def get_precision(
+    precision: _PRECISION_INPUT | Literal["auto"],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+) -> _PRECISION_INPUT:
+    """Returns the training precision and selects it from the hardware for "auto".
+
+    "auto" is "bf16-mixed" if all selected GPUs support bfloat16 in hardware. It is
+    "32-true" otherwise because bfloat16 is a lot slower on most CPUs, not supported on
+    MPS by older PyTorch versions, and emulated on older GPUs. Pretraining has its own
+    "auto" that also accepts GPUs that emulate bfloat16.
+
+    Must be called before Fabric is created because Fabric needs the precision. This
+    means that only the GPUs of the current node are known. Call
+    `raise_if_auto_precision_differs` after the launch to compare the nodes. Devices
+    from strategy instances or from Fabric's environment variables are ignored.
+    """
+    if precision != "auto":
+        return precision
+    if _uses_cuda(accelerator=accelerator):
+        cuda_devices = _get_cuda_devices(devices=devices)
+        if cuda_devices and all(_has_native_bf16(device=d) for d in cuda_devices):
+            return "bf16-mixed"
+    return "32-true"
+
+
+def raise_if_auto_precision_differs(
+    fabric: Fabric, precision: _PRECISION_INPUT
+) -> None:
+    """Raises an error if "auto" selected different precisions on different nodes.
+
+    Must be called on all ranks.
+    """
+    is_mixed = fabric.all_gather(
+        torch.tensor(precision == "bf16-mixed", dtype=torch.int64, device=fabric.device)
+    )
+    assert isinstance(is_mixed, torch.Tensor)
+    if is_mixed.min() != is_mixed.max():
+        raise LightlyTrainError(
+            "precision='auto' selected 'bf16-mixed' on some nodes and '32-true' on "
+            "others because not all GPUs support bfloat16 in hardware. Set "
+            "precision='32-true' or precision='bf16-mixed' to use the same precision "
+            "on all nodes."
+        )
+
+
+def _uses_cuda(accelerator: str | Accelerator) -> bool:
+    # Fabric also accepts accelerators from PyTorch Lightning. The PyTorch Lightning
+    # CUDAAccelerator is not a subclass of the Fabric CUDAAccelerator.
+    is_cuda = accelerator in ("auto", "cuda", "gpu") or isinstance(
+        accelerator, (CUDAAccelerator, PytorchLightningCUDAAccelerator)
+    )
+    return is_cuda and CUDAAccelerator.is_available()
+
+
+def _get_cuda_devices(devices: int | str | list[int]) -> list[int]:
+    """Returns the visible GPUs that Fabric selects for the devices argument."""
+    num_visible = CUDAAccelerator.auto_device_count()
+    if devices == "auto":
+        # Fabric uses only one GPU for "auto" in notebooks.
+        return list(range(min(num_visible, 1) if _IS_INTERACTIVE else num_visible))
+    # Fabric accepts more devices than are visible if torchrun starts every process with
+    # a single visible GPU.
+    return [
+        device
+        for device in CUDAAccelerator.parse_devices(devices) or []
+        if device < num_visible
+    ]
+
+
+def _has_native_bf16(device: int) -> bool:
+    # torch.cuda.is_bf16_supported() is not used because it only checks the current
+    # device and because it returns True for GPUs that emulate bfloat16 in newer PyTorch
+    # versions.
+    if torch.version.hip is not None:
+        # PyTorch assumes that all supported AMD GPUs have bfloat16.
+        return True
+    # Compute capability 8 is Ampere, the first GeForce and data center generation with
+    # bfloat16. For example, T4 has 7.5 and V100 has 7.0.
+    return bool(torch.cuda.get_device_properties(device).major >= 8)
 
 
 def get_out_dir(
@@ -382,8 +492,9 @@ def get_transform_args(
     ignore_index: int | None,
     model_init_args: dict[str, Any],
     total_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int,
+    flip_idx: list[int] | None = None,
 ) -> tuple[TaskTransformArgs, TaskTransformArgs]:
     if (
         train_model_cls.task
@@ -396,6 +507,8 @@ def get_transform_args(
     transform_args = {} if transform_args is None else transform_args.copy()
     if ignore_index is not None:
         transform_args["ignore_index"] = ignore_index
+    if flip_idx is not None:
+        transform_args["flip_idx"] = flip_idx
     # Allows passing validation specific args via transform_args:
     # transform_args={
     #   "image_size": ..., # train only
@@ -420,7 +533,7 @@ def get_transform_args(
     train_transform_args.resolve_auto(model_init_args=model_init_args)
     train_transform_args.resolve_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
     train_transform_args.resolve_incompatible()
@@ -442,7 +555,7 @@ def get_transform_args(
     val_transform_args.resolve_auto(model_init_args=model_init_args)
     val_transform_args.resolve_step_schedule(
         total_steps=total_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         gradient_accumulation_steps=gradient_accumulation_steps,
     )
     val_transform_args.resolve_incompatible()
@@ -667,10 +780,123 @@ def get_dataset(
     )
 
 
-def get_train_dataloader(
-    fabric: Fabric,
+@dataclass(frozen=True)
+class TrainBatchInfo:
+    """Batch sizes and counts of a training run.
+
+    Naming:
+        - batch: One forward/backward pass on one device.
+        - step: One optimizer step. Consists of `gradient_accumulation_steps` batches
+          on every device.
+        - per_device: Value for a single device.
+        - global: Sum over all devices and nodes.
+        - effective: Includes gradient accumulation.
+        - per_step, per_epoch, per_training: Period that a count refers to.
+
+    Attributes:
+        batch_size_per_device: Number of samples per batch.
+        global_batch_size: `batch_size_per_device * num_devices`. Resolved value of
+            the public `batch_size` argument.
+        gradient_accumulation_steps: Number of batches per step and device.
+        effective_global_batch_size:
+            `global_batch_size * gradient_accumulation_steps`.
+        num_batches_per_epoch_per_device: Number of batches in one pass over the
+            dataset. Independent of gradient accumulation.
+    """
+
+    batch_size_per_device: int
+    global_batch_size: int
+    gradient_accumulation_steps: int
+    effective_global_batch_size: int
+    num_batches_per_epoch_per_device: int
+
+
+def get_train_batch_info(
+    batch_size: int | Literal["auto"],
+    gradient_accumulation_steps: int | Literal["auto"],
+    reference_effective_global_batch_size: int,
     dataset: TaskDataset,
-    batch_size: int,
+    num_devices: int,
+    loader_args: dict[str, Any] | None,
+) -> TrainBatchInfo:
+    """Resolves all batch sizes and counts for training.
+
+    'auto' values are chosen to keep the effective global batch size close to
+    `reference_effective_global_batch_size`.
+
+    Args:
+        batch_size: Global batch size or 'auto'.
+        gradient_accumulation_steps: Number of batches per optimizer step or 'auto'.
+        reference_effective_global_batch_size: Effective global batch size for which the
+            model's default hyperparameters are tuned.
+        dataset: Train dataset.
+        num_devices: Total number of devices across all nodes.
+        loader_args: Additional dataloader arguments set by the user.
+
+    Raises:
+        ValueError: If gradient_accumulation_steps < 1 or if the global batch size is
+            not divisible by num_devices.
+    """
+    if gradient_accumulation_steps != "auto" and gradient_accumulation_steps < 1:
+        raise ValueError(
+            f"gradient_accumulation_steps must be >= 1, got {gradient_accumulation_steps}."
+        )
+
+    loader_args = {} if loader_args is None else loader_args
+    if batch_size == "auto":
+        batch_size = reference_effective_global_batch_size
+        if gradient_accumulation_steps != "auto" and "batch_size" not in loader_args:
+            batch_size = _get_auto_global_batch_size(
+                gradient_accumulation_steps=gradient_accumulation_steps,
+                reference_effective_global_batch_size=(
+                    reference_effective_global_batch_size
+                ),
+                num_devices=num_devices,
+            )
+    global_batch_size = common_helpers.get_global_batch_size(
+        global_batch_size=batch_size,
+        dataset=dataset,
+        total_num_devices=num_devices,
+        loader_args=loader_args,
+    )
+    batch_size_per_device = global_batch_size // num_devices
+
+    accumulation_steps = (
+        max(1, reference_effective_global_batch_size // global_batch_size)
+        if gradient_accumulation_steps == "auto"
+        else gradient_accumulation_steps
+    )
+
+    sampler = loader_args.get("sampler")
+    if num_devices > 1 and isinstance(sampler, (RandomSampler, SequentialSampler)):
+        # Fabric replaces these samplers with a DistributedSampler over the dataset.
+        sampler = None
+    num_samples_per_epoch_global = len(dataset if sampler is None else sampler)
+    # Same rounding as torch.utils.data.DistributedSampler.
+    num_samples_per_epoch_per_device = math.ceil(
+        num_samples_per_epoch_global / num_devices
+    )
+    if loader_args.get("drop_last", TRAIN_DROP_LAST):
+        num_batches_per_epoch_per_device = (
+            num_samples_per_epoch_per_device // batch_size_per_device
+        )
+    else:
+        num_batches_per_epoch_per_device = math.ceil(
+            num_samples_per_epoch_per_device / batch_size_per_device
+        )
+
+    return TrainBatchInfo(
+        batch_size_per_device=batch_size_per_device,
+        global_batch_size=global_batch_size,
+        gradient_accumulation_steps=accumulation_steps,
+        effective_global_batch_size=global_batch_size * accumulation_steps,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
+    )
+
+
+def get_train_dataloader(
+    dataset: TaskDataset,
+    batch_size_per_device: int,
     num_workers: int,
     loader_args: dict[str, Any] | None = None,
 ) -> DataLoader[TaskDatasetItem]:
@@ -678,10 +904,10 @@ def get_train_dataloader(
     # TODO(Guarin, 07/25): Persistent workers by default?
     dataloader_kwargs: dict[str, Any] = dict(
         dataset=dataset,
-        batch_size=batch_size // fabric.world_size,
+        batch_size=batch_size_per_device,
         shuffle=True,
         num_workers=num_workers,
-        drop_last=True,
+        drop_last=TRAIN_DROP_LAST,
         timeout=timeout,
     )
     if loader_args is not None:
@@ -696,19 +922,19 @@ def get_train_dataloader(
 
 def get_val_dataloader(
     dataset: TaskDataset,
-    batch_size: int,
+    batch_size_per_device: int,
     num_workers: int,
     loader_args: dict[str, Any] | None = None,
 ) -> DataLoader[TaskDatasetItem]:
     """Create the val dataloader.
 
     Args:
-        batch_size: Batch size per device.
+        batch_size_per_device: Number of samples per batch.
     """
     timeout = Env.LIGHTLY_TRAIN_DATALOADER_TIMEOUT_SEC.value if num_workers > 0 else 0
     dataloader_kwargs: dict[str, Any] = dict(
         dataset=dataset,
-        batch_size=batch_size,
+        batch_size=batch_size_per_device,
         shuffle=False,
         num_workers=num_workers,
         drop_last=False,
@@ -725,57 +951,29 @@ def get_val_dataloader(
 
 
 def disable_persistent_workers_for_step_aware_transforms(
-    dataloader: DataLoader[Any],
+    loader_args: dict[str, Any] | None,
     transform: TaskTransform,
     collate_fn: TaskCollateFunction,
-) -> None:
-    """Force ``persistent_workers=False`` when transform/collate are step-aware."""
+) -> dict[str, Any] | None:
+    """Return loader args with ``persistent_workers=False`` for step-aware
+    transform/collate.
+    """
     needs_refresh = (
         transform.uses_step_dependent_worker_state()
         or collate_fn.uses_step_dependent_worker_state()
     )
-    if needs_refresh and dataloader.num_workers > 0 and dataloader.persistent_workers:
+    if needs_refresh and loader_args and loader_args.get("persistent_workers"):
         logger.warning(
             "Step-aware transform/collate requires persistent_workers=False. "
             "Overriding user-provided persistent_workers=True."
         )
-        dataloader.persistent_workers = False
+        # DataLoader doesn't allow changing persistent_workers after init.
+        return {**loader_args, "persistent_workers": False}
+    return loader_args
 
 
 def get_steps(steps: int | Literal["auto"], default_steps: int) -> int:
     return default_steps if steps == "auto" else steps
-
-
-def get_gradient_accumulation_steps(
-    gradient_accumulation_steps: int | Literal["auto"],
-    global_batch_size: int,
-    default_batch_size: int,
-) -> int:
-    """Returns the number of gradient accumulation steps.
-
-    When 'auto', activates gradient accumulation when global_batch_size is
-    smaller than default_batch_size. The number of steps is set to
-    max(1, default_batch_size // global_batch_size) to keep the effective
-    batch size as close as possible to the model's default batch size.
-
-    Args:
-        gradient_accumulation_steps: Number of steps or 'auto'.
-        global_batch_size: The global batch size across all devices.
-        default_batch_size: The model's default batch size.
-
-    Returns:
-        The number of gradient accumulation steps.
-
-    Raises:
-        ValueError: If gradient_accumulation_steps < 1.
-    """
-    if gradient_accumulation_steps == "auto":
-        return max(1, default_batch_size // global_batch_size)
-    if gradient_accumulation_steps < 1:
-        raise ValueError(
-            f"gradient_accumulation_steps must be >= 1, got {gradient_accumulation_steps}."
-        )
-    return gradient_accumulation_steps
 
 
 def get_train_model_cls(model_name: str, task: str) -> type[TrainModel]:
@@ -793,7 +991,7 @@ def get_train_model_args(
     model_args_cls: type[TrainModelArgs],
     total_steps: int,
     gradient_accumulation_steps: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     model_name: str,
     model_init_args: dict[str, Any],
     data_args: TaskDataArgs,
@@ -805,7 +1003,7 @@ def get_train_model_args(
     args.resolve_auto(
         total_steps=total_steps,
         gradient_accumulation_steps=gradient_accumulation_steps,
-        train_num_batches=train_num_batches,
+        num_batches_per_epoch_per_device=num_batches_per_epoch_per_device,
         model_name=model_name,
         model_init_args=model_init_args,
         data_args=data_args,
@@ -828,16 +1026,16 @@ def get_current_learning_rate(optimizer: Optimizer, scheduler: LRScheduler) -> f
 
 def get_training_epoch(
     step: int,
-    train_num_batches: int,
+    num_batches_per_epoch_per_device: int,
     gradient_accumulation_steps: int = 1,
 ) -> int:
     """Returns the number of completed training epochs for logging."""
-    if train_num_batches < 1:
-        raise ValueError("train_num_batches must be >= 1.")
+    if num_batches_per_epoch_per_device < 1:
+        raise ValueError("num_batches_per_epoch_per_device must be >= 1.")
     if gradient_accumulation_steps < 1:
         raise ValueError("gradient_accumulation_steps must be >= 1.")
     completed_batches = (step + 1) * gradient_accumulation_steps
-    return completed_batches // train_num_batches
+    return completed_batches // num_batches_per_epoch_per_device
 
 
 # For compatibility with older versions of PyTorch where `get_last_lr` returns `list[float]` only.
@@ -855,8 +1053,7 @@ def log_step(
     agg_metric_values: AggregatedMetricValues | None,
     task: str,
     timer_agg: TimerAggregateMetrics,
-    global_batch_size: int,
-    gradient_accumulation_steps: int = 1,
+    num_samples_per_step_global: int,
     learning_rate: float | None = None,
     gradient_norm: float | None = None,
 ) -> None:
@@ -908,20 +1105,14 @@ def log_step(
     step_time = step_time_total / step_count if step_count > 0 else 0.0
     profiling_parts.append(f"Step Time {step_time:4.2f}s")
 
-    # Data time (average dataload time per effective training step).
-    # The timer records one entry per microbatch, so we multiply by
-    # gradient_accumulation_steps to get the per-effective-step total.
-    dataload_count = timer_agg["step_counts"].get(dataload_step_name, 0)
+    # Data time (average dataload time per step). Train steps load one batch per
+    # gradient accumulation step.
     dataload_time_total = timer_agg["step_total_times"].get(dataload_step_name, 0.0)
-    data_time = (
-        dataload_time_total / dataload_count * gradient_accumulation_steps
-        if dataload_count > 0
-        else 0.0
-    )
+    data_time = dataload_time_total / step_count if step_count > 0 else 0.0
     profiling_parts.append(f"Data Time {data_time:4.2f}s")
 
     # Throughput (images per second)
-    throughput = global_batch_size / step_time if step_time > 0 else 0.0
+    throughput = num_samples_per_step_global / step_time if step_time > 0 else 0.0
     profiling_parts.append(f"{throughput:4.0f} img/s")
 
     if profiling_parts:
@@ -1137,8 +1328,7 @@ def add_timer_logs(
     timer_agg: TimerAggregateMetrics,
     log_dict: dict[str, float],
     split: Literal["train", "val"],
-    global_batch_size: int,
-    gradient_accumulation_steps: int,
+    num_samples_per_step_global: int,
 ) -> None:
     """Add profiling metrics to the log dictionary.
 
@@ -1149,10 +1339,8 @@ def add_timer_logs(
         timer_agg: The aggregated metrics dict from timer.get_aggregated_metrics().
         log_dict: The dictionary to add metrics to.
         split: The split ("train" or "val") to get metrics for.
-        global_batch_size: The global batch size across all GPUs.
-        gradient_accumulation_steps: Number of gradient accumulation steps. The timer
-            records one dataload entry per microbatch, so this factor is used to convert
-            to a per-effective-step data time.
+        num_samples_per_step_global: Number of samples per step across all devices.
+            Includes gradient accumulation for train steps.
     """
     step_name = f"{split}_step"
     dataload_step_name = f"{split}_dataload"
@@ -1173,20 +1361,14 @@ def add_timer_logs(
     step_time = step_time_total / step_count if step_count > 0 else 0.0
     log_dict[f"profiling/{split}_step_time_sec"] = step_time
 
-    # Data time (per effective training step).
-    # The timer records one entry per microbatch, so we multiply by
-    # gradient_accumulation_steps to get the per-effective-step total.
-    dataload_count = timer_agg["step_counts"].get(dataload_step_name, 0)
+    # Data time (average dataload time per step). Train steps load one batch per
+    # gradient accumulation step.
     dataload_time_total = timer_agg["step_total_times"].get(dataload_step_name, 0.0)
-    data_time = (
-        dataload_time_total / dataload_count * gradient_accumulation_steps
-        if dataload_count > 0
-        else 0.0
-    )
+    data_time = dataload_time_total / step_count if step_count > 0 else 0.0
     log_dict[f"profiling/{split}_data_time_sec"] = data_time
 
     # Throughput
-    throughput = global_batch_size / step_time if step_time > 0 else 0.0
+    throughput = num_samples_per_step_global / step_time if step_time > 0 else 0.0
     log_dict[f"profiling/{split}_throughput_img_per_sec"] = throughput
 
 
@@ -1323,11 +1505,7 @@ def read_model_init_args_from_ckpt(ckpt_path: PathLike) -> dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Checkpoint file '{p}' does not exist.")
 
-    try:
-        ckpt = torch.load(p, map_location="meta", weights_only=False)
-    except (TypeError, RuntimeError, NotImplementedError, AttributeError):
-        ckpt = torch.load(p, map_location="cpu", weights_only=False)
-
+    ckpt = load_checkpoint_metadata(p)
     model_init_args: dict[str, Any] = ckpt["model_init_args"]
     return model_init_args
 
@@ -1585,7 +1763,12 @@ def resume_from_checkpoint(
     # Need context manager because fabric.load doesn't expose weights_only parameter and
     # the checkpoint contains more than just model weights.
     with _torch_weights_only_false():
-        fabric.load(path=checkpoint_path, state=state)  # type: ignore[arg-type]
+        # Returns the checkpoint items that are not in state.
+        remainder = fabric.load(path=checkpoint_path, state=state)  # type: ignore[arg-type]
+    if fabric.global_rank == 0:
+        _warn_if_version_mismatch(
+            checkpoint_version=remainder.get("lightly_train_version")
+        )
 
 
 def finetune_from_checkpoint(
@@ -1734,4 +1917,44 @@ def _save_images_to_dir_and_loggers(
     image.save(path)
     logger_helpers.log_image_to_loggers(
         loggers=loggers, key=key, image=image, step=step
+    )
+
+
+def _get_auto_global_batch_size(
+    gradient_accumulation_steps: int,
+    reference_effective_global_batch_size: int,
+    num_devices: int,
+) -> int:
+    """Returns the largest global batch size that is divisible by num_devices and
+    doesn't exceed the reference after gradient accumulation.
+    """
+    batch_size_per_device = reference_effective_global_batch_size // (
+        gradient_accumulation_steps * num_devices
+    )
+    if batch_size_per_device < 1:
+        batch_size_per_device = 1
+        logger.warning(
+            f"gradient_accumulation_steps={gradient_accumulation_steps} with "
+            f"{num_devices} device(s) results in an effective global batch size of "
+            f"{gradient_accumulation_steps * num_devices}, which is larger than the "
+            f"model's default of {reference_effective_global_batch_size}. Reduce "
+            "gradient_accumulation_steps to use the default."
+        )
+    return batch_size_per_device * num_devices
+
+
+def _warn_if_version_mismatch(checkpoint_version: str | None) -> None:
+    version = lightly_train.__version__
+    if checkpoint_version == version:
+        return
+    checkpoint_version_str = (
+        "an older LightlyTrain version"
+        if checkpoint_version is None
+        else f"LightlyTrain {checkpoint_version}"
+    )
+    logger.warning(
+        f"Resuming from a checkpoint that was saved with {checkpoint_version_str}, but "
+        f"the installed version is {version}. Defaults and training schedules can differ "
+        "between versions, which can change the results. Resume with the original "
+        "version or start a new run to avoid this."
     )

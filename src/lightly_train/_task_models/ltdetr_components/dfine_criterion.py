@@ -33,10 +33,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
-from lightly_train._task_models.ltdetr_components.box_ops import (
+from lightly_train._task_models.box_ops import (
     box_cxcywh_to_xyxy,
-    box_iou,
-    generalized_box_iou,
+    box_iou_aligned,
+    generalized_box_iou_aligned,
     sanitize_boxes_cxcywh_normalized,
 )
 from lightly_train._task_models.ltdetr_components.dfine_utils import (
@@ -116,10 +116,9 @@ class DFINECriterion(nn.Module):
             target_boxes = torch.cat(
                 [t["boxes"][i] for t, (_, i) in zip(targets, indices)], dim=0
             )
-            ious, _ = box_iou(
+            ious = box_iou_aligned(
                 box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
-            )
-            ious = torch.diag(ious).detach()
+            ).detach()
         else:
             ious = values
 
@@ -165,10 +164,8 @@ class DFINECriterion(nn.Module):
         loss_bbox = F.l1_loss(src_boxes, target_boxes, reduction="none")
         losses["loss_bbox"] = loss_bbox.sum() / num_boxes
 
-        loss_giou = 1 - torch.diag(
-            generalized_box_iou(
-                box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
-            )
+        loss_giou = 1 - generalized_box_iou_aligned(
+            box_cxcywh_to_xyxy(src_boxes), box_cxcywh_to_xyxy(target_boxes)
         )
         loss_giou = loss_giou if boxes_weight is None else loss_giou * boxes_weight
         losses["loss_giou"] = loss_giou.sum() / num_boxes
@@ -210,13 +207,11 @@ class DFINECriterion(nn.Module):
                 self.fgl_targets_dn if "is_dn" in outputs else self.fgl_targets
             )
 
-            ious = torch.diag(
-                box_iou(
-                    box_cxcywh_to_xyxy(
-                        sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"][idx])
-                    ),
-                    box_cxcywh_to_xyxy(target_boxes),
-                )[0]
+            ious = box_iou_aligned(
+                box_cxcywh_to_xyxy(
+                    sanitize_boxes_cxcywh_normalized(outputs["pred_boxes"][idx])
+                ),
+                box_cxcywh_to_xyxy(target_boxes),
             )
             weight_targets = ious.unsqueeze(-1).repeat(1, 1, 4).reshape(-1).detach()
 
@@ -301,28 +296,34 @@ class DFINECriterion(nn.Module):
         return batch_idx, tgt_idx
 
     def _get_go_indices(self, indices, indices_aux_list):
-        """Get a matching union set across all decoder layers."""
-        results = []
-        for indices_aux in indices_aux_list:
-            indices = [
-                (torch.cat([idx1[0], idx2[0]]), torch.cat([idx1[1], idx2[1]]))
-                for idx1, idx2 in zip(indices.copy(), indices_aux.copy())
-            ]
+        """Get a matching union set across all decoder layers.
 
-        for ind in [
-            torch.cat([idx[0][:, None], idx[1][:, None]], 1) for idx in indices
-        ]:
-            unique, counts = torch.unique(ind, return_counts=True, dim=0)
-            count_sort_indices = torch.argsort(counts, descending=True)
-            unique_sorted = unique[count_sort_indices]
-            column_to_row = {}
-            for idx in unique_sorted:
-                row_idx, col_idx = idx[0].item(), idx[1].item()
-                if row_idx not in column_to_row:
-                    column_to_row[row_idx] = col_idx
-            final_rows = torch.tensor(list(column_to_row.keys()), device=ind.device)
-            final_cols = torch.tensor(list(column_to_row.values()), device=ind.device)
-            results.append((final_rows.long(), final_cols.long()))
+        Returns one (query, target) index pair per image. Every query appears at most
+        once, with the target that it is matched to in most layers.
+        """
+        results = []
+        for matches in zip(indices, *indices_aux_list):
+            src = torch.cat([src for src, _ in matches])
+            tgt = torch.cat([tgt for _, tgt in matches])
+            # Encode every (query, target) pair as a single integer. torch.unique is much
+            # faster for integers than for rows. The order is the same because
+            # num_targets is larger than every target index.
+            num_targets = int(tgt.max()) + 1 if len(tgt) > 0 else 1
+            unique, counts = torch.unique(src * num_targets + tgt, return_counts=True)
+            # Keep the most frequent target of every query. torch.argsort is not stable
+            # and decides ties, so another sort changes the matches.
+            unique_sorted = unique[torch.argsort(counts, descending=True)]
+            src_to_tgt: dict[int, int] = {}
+            for pair in unique_sorted.tolist():
+                src_idx, tgt_idx = divmod(pair, num_targets)
+                src_to_tgt.setdefault(src_idx, tgt_idx)
+            final_src = torch.tensor(
+                list(src_to_tgt.keys()), dtype=torch.int64, device=src.device
+            )
+            final_tgt = torch.tensor(
+                list(src_to_tgt.values()), dtype=torch.int64, device=src.device
+            )
+            results.append((final_src, final_tgt))
         return results
 
     def _clear_cache(self):
@@ -551,17 +552,14 @@ class DFINECriterion(nn.Module):
         )
 
         if self.boxes_weight_format == "iou":
-            iou, _ = box_iou(
+            iou = box_iou_aligned(
                 box_cxcywh_to_xyxy(src_boxes.detach()),
                 box_cxcywh_to_xyxy(target_boxes),
             )
-            iou = torch.diag(iou)
         elif self.boxes_weight_format == "giou":
-            iou = torch.diag(
-                generalized_box_iou(
-                    box_cxcywh_to_xyxy(src_boxes.detach()),
-                    box_cxcywh_to_xyxy(target_boxes),
-                )
+            iou = generalized_box_iou_aligned(
+                box_cxcywh_to_xyxy(src_boxes.detach()),
+                box_cxcywh_to_xyxy(target_boxes),
             )
         else:
             raise AttributeError()
