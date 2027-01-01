@@ -404,7 +404,7 @@ class TestOpenVINOExportMixin:
         model = _Model()
         # Must not match the "linear" module.
         model.int8_float_modules = ("lin",)
-        with pytest.raises(ValueError, match="No OpenVINO operations found .* 'lin'"):
+        with pytest.raises(ValueError, match="No operations found .* 'lin'"):
             model.export_openvino(
                 tmp_path / "model.xml",
                 precision="int8",

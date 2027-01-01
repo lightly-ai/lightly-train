@@ -21,6 +21,7 @@ from torchvision.ops import box_convert
 from typing_extensions import Self
 
 from lightly_train import _torch_helpers
+from lightly_train._export.export_coreml import CoreMLExportMixin
 from lightly_train._export.export_openvino import (
     OpenVINOExportMixin,
     OpenVINOExportPolicy,
@@ -54,7 +55,9 @@ from lightly_train.types import PathLike
 logger = logging.getLogger(__name__)
 
 
-class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin):
+class PicoDetObjectDetection(
+    TaskModel, TensorRTExportMixin, OpenVINOExportMixin, CoreMLExportMixin
+):
     """PicoDet-S object detection model.
 
     PicoDet is a lightweight anchor-free object detector designed for
@@ -205,7 +208,7 @@ class PicoDetObjectDetection(TaskModel, TensorRTExportMixin, OpenVINOExportMixin
         threshold = self._o2o_peak_score_thresholds[level_idx]
         kernel = self._o2o_peak_kernels[level_idx]
         pooled = F.max_pool2d(scores, kernel_size=kernel, stride=1, padding=kernel // 2)
-        keep = (scores >= threshold) & (scores == pooled)
+        keep = torch.logical_and(scores >= threshold, scores == pooled)
         suppressed = cls_score.new_full((), self._o2o_suppress_logit)
         return torch.where(keep, cls_score, suppressed)
 

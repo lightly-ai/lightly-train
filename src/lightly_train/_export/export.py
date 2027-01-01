@@ -29,7 +29,7 @@ from lightly_train._task_models.task_model_io import BaseModelOutput, ModelInput
 logger = logging.getLogger(__name__)
 
 # Int8 models with a small mAP loss have errors below 0.2, broken models above 2.
-MAX_INT8_RELATIVE_ERROR = 0.5
+MAX_RELATIVE_ERROR = 0.5
 
 
 class DynamoExportMixin(ABC):
@@ -124,11 +124,12 @@ class DynamoExportMixin(ABC):
         *,
         example_inputs: dict[str, Tensor],
         run_exported: Callable[[dict[str, Tensor]], list[Tensor]],
-        int8: bool = False,
+        warn_only: bool = False,
     ) -> None:
         """Compare the exported model against a float32 CPU reference.
 
-        For ``int8``, large differences only log a warning.
+        If ``warn_only`` is True, large differences only log a warning. Use it for
+        models that run in lower precision.
 
         ``run_exported`` receives the example inputs on CPU and returns the outputs of
         the exported model in the field order of the task model output.
@@ -157,8 +158,8 @@ class DynamoExportMixin(ABC):
                 f"Number of exported outputs should be {len(reference_values)} but is "
                 f"{len(exported_values)}"
             )
-        if int8:
-            _verify_int8_outputs(
+        if warn_only:
+            _verify_low_precision_outputs(
                 output_names=[field.name for field in fields(reference_output)],
                 expected=reference_values,
                 outputs=exported_values,
@@ -217,7 +218,16 @@ def assert_query_outputs_close(
             )
 
 
-def _verify_int8_outputs(
+def get_node_modules(program: ExportedProgram) -> dict[str, list[str]]:
+    """Return the names of the modules that each node of the program belongs to."""
+    return {
+        node.name: [name for name, _ in node.meta["nn_module_stack"].values()]
+        for node in program.graph.nodes
+        if node.meta.get("nn_module_stack")
+    }
+
+
+def _verify_low_precision_outputs(
     *,
     output_names: Sequence[str],
     expected: Sequence[Tensor],
@@ -230,12 +240,13 @@ def _verify_int8_outputs(
                 f"Shape of exported output '{name}' should be "
                 f"{tuple(expected_output.shape)} but is {tuple(output.shape)}."
             )
-        if not output.isfinite().all():
+        # fp16 models can return -inf for suppressed logits.
+        if not output[output != -torch.inf].isfinite().all():
             raise AssertionError(f"Exported output '{name}' is not finite.")
         error = _relative_error(name=name, expected=expected_output, output=output)
-        if error > MAX_INT8_RELATIVE_ERROR:
+        if error > MAX_RELATIVE_ERROR:
             logger.warning(
-                f"Output '{name}' of the int8 model differs a lot from the original "
+                f"Output '{name}' of the exported model differs a lot from the original "
                 f"model on this device (relative error {error:.2f}). The predictions "
                 "are probably wrong. Measure the accuracy on the target device before "
                 "using the model."

@@ -255,7 +255,7 @@ class ONNXExportMixin(DynamoExportMixin):
             return [torch.from_numpy(value) for value in session.run(None, input_feed)]
 
         self._verify_export(
-            example_inputs=example_inputs, run_exported=run_onnx, int8=quantized
+            example_inputs=example_inputs, run_exported=run_onnx, warn_only=quantized
         )
 
 

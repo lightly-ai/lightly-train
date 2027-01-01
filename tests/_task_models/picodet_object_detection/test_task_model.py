@@ -440,6 +440,46 @@ def test_export_openvino(
     assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
 
 
+@pytest.mark.requires("coremltools", TORCH_DIM_HINTS_AVAILABLE)
+@pytest.mark.parametrize(
+    "precision",
+    [
+        "fp32",
+        "fp16",
+        pytest.param(
+            "int8",
+            marks=pytest.mark.skipif(
+                sys.platform != "darwin", reason="Int8 calibration requires macOS."
+            ),
+        ),
+    ],
+)
+def test_export_coreml(
+    tmp_path: Path, precision: Literal["fp32", "fp16", "int8"]
+) -> None:
+    import coremltools as ct
+
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    model = PicoDetObjectDetection(
+        model_name="picodet/s-416",
+        image_size=(256, 256),
+        num_classes=2,
+        classes={0: "car", 1: "person"},
+        load_weights=False,
+    )
+    out = tmp_path / "model.mlpackage"
+    # verify=True compares the outputs to the PyTorch model on macOS.
+    model.export_coreml(
+        out=out,
+        precision=precision,
+        calibration_data=tmp_path / "images" if precision == "int8" else None,
+        verify=True,
+    )
+
+    spec = ct.models.MLModel(str(out), skip_model_load=True).get_spec()
+    assert [output.name for output in spec.description.output] == ["logits", "boxes"]
+
+
 @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
 @pytest.mark.parametrize("model_name", ["picodet/s-416"])
 # run=False because the crash kills the pytest process.

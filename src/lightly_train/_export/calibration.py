@@ -7,8 +7,9 @@
 #
 from __future__ import annotations
 
+import fnmatch
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import torch
@@ -71,3 +72,60 @@ def list_calibration_images(
         raise ValueError(f"No images found in calibration_data: {calibration_data}")
     num_images = min(len(images), MAX_CALIBRATION_IMAGES)
     return [images[i * len(images) // num_images] for i in range(num_images)]
+
+
+def check_int8_args(
+    *,
+    precision: str,
+    calibration_data: PathLike | Sequence[PathLike] | None,
+    float_modules: Sequence[str] | None,
+) -> None:
+    """Raise a ValueError if the int8 arguments do not match the precision."""
+    if precision not in ("fp32", "fp16", "int8"):
+        raise ValueError(
+            f"Invalid precision '{precision}'. Must be one of 'fp32', 'fp16', 'int8'."
+        )
+    if precision == "int8":
+        if calibration_data is None:
+            raise ValueError("precision 'int8' requires calibration_data.")
+        return
+    for name, value in (
+        ("calibration_data", calibration_data),
+        ("float_modules", float_modules),
+    ):
+        if value is not None:
+            raise ValueError(
+                f"{name} is only supported for precision 'int8', got precision "
+                f"'{precision}'."
+            )
+
+
+def match_module_ops(
+    *, op_modules: Mapping[str, Sequence[str]], module_names: Sequence[str]
+) -> list[str]:
+    """Return the names of all operations that belong to the given modules.
+
+    Args:
+        op_modules:
+            Names of the modules that each operation belongs to.
+        module_names:
+            Names of the modules to match. Supports "*".
+
+    Raises:
+        ValueError: If a module has no operations.
+    """
+    matches = []
+    for module_name in module_names:
+        module_matches = [
+            op_name
+            for op_name, names in op_modules.items()
+            if any(
+                fnmatch.fnmatchcase(name, pattern)
+                for name in names
+                for pattern in (module_name, f"{module_name}.*")
+            )
+        ]
+        if not module_matches:
+            raise ValueError(f"No operations found for module '{module_name}'.")
+        matches.extend(module_matches)
+    return matches

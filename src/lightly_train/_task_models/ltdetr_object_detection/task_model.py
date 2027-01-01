@@ -18,6 +18,7 @@ from torch import Tensor
 from typing_extensions import Self, override
 
 from lightly_train._export.export import assert_query_outputs_close
+from lightly_train._export.export_coreml import CoreMLExportMixin
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
 from lightly_train._export.export_openvino import (
@@ -127,7 +128,11 @@ def _resolve_transformer_config(
 
 
 class LTDETRObjectDetection(
-    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+    TaskModel,
+    MIGraphXExportMixin,
+    TensorRTExportMixin,
+    OpenVINOExportMixin,
+    CoreMLExportMixin,
 ):
     model_suffix = "ltdetr"
 
