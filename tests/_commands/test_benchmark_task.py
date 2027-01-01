@@ -877,8 +877,11 @@ class TestBenchmarkObjectDetectionE2E:
                     pytest.mark.requires("nncf"),
                     # run=False because the crash kills the pytest process.
                     pytest.mark.xfail(
-                        sys.platform.startswith("win"),
-                        reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+                        sys.platform.startswith(("win", "linux")),
+                        reason=(
+                            "OpenVINO crashes with an illegal instruction on some "
+                            "Windows CPUs and sometimes segfaults on Linux."
+                        ),
                         run=False,
                     ),
                 ],
