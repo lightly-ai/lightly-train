@@ -47,7 +47,8 @@ class KeypointLabels:
 
     @staticmethod
     def concatenate(labels: Sequence[KeypointLabels]) -> KeypointLabels:
-        return KeypointLabels(
+        return replace(
+            labels[0],
             keypoints=np.concatenate([label.keypoints for label in labels]),
             visibility=np.concatenate([label.visibility for label in labels]),
             area_ratios=np.concatenate([label.area_ratios for label in labels]),
@@ -55,7 +56,8 @@ class KeypointLabels:
 
     def select(self, indices: NDArray[np.int64] | NDArray[np.bool_]) -> KeypointLabels:
         """Returns the instances at the given indices or boolean mask."""
-        return KeypointLabels(
+        return replace(
+            self,
             keypoints=self.keypoints[indices],
             visibility=self.visibility[indices],
             area_ratios=self.area_ratios[indices],
@@ -103,6 +105,22 @@ class KeypointLabels:
             keypoints=np.where(visibility[..., None] > 0, self.keypoints, 0.0),
             visibility=visibility,
         )
+
+
+class BoxCornerLabels(KeypointLabels):
+    """Corners of oriented boxes. Corners stay labeled outside of the image."""
+
+    @staticmethod
+    def from_corners(corners: NDArrayKeypoints) -> BoxCornerLabels:
+        """Creates labels from normalized corners with shape (n_boxes, 4, 2)."""
+        return BoxCornerLabels(
+            keypoints=corners,
+            visibility=np.full(corners.shape[:2], 2, dtype=np.int64),
+            area_ratios=np.ones(len(corners), dtype=np.float64),
+        )
+
+    def _unlabel(self, mask: NDArray[np.bool_]) -> KeypointLabels:
+        return self
 
 
 def _is_inside(keypoints: NDArrayKeypoints) -> NDArray[np.bool_]:

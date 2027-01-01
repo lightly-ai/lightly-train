@@ -5,6 +5,8 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 #
+from typing import Tuple
+
 import numpy as np
 import pytest
 from albumentations import BboxParams, Compose
@@ -272,3 +274,41 @@ class TestRandomIoUCrop:
             w,
             3,
         ), "Shape mismatch (h/w may be swapped)"
+
+    @pytest.mark.parametrize("aspect_ratio", [0.5, 1.0, 2.5])
+    @pytest.mark.parametrize("image_size", [(200, 200), (120, 300), (300, 120)])
+    def test_aspect_ratio(
+        self,
+        bbox_params: BboxParams,
+        image_size: Tuple[int, int],
+        aspect_ratio: float,
+    ) -> None:
+        transform = Compose(
+            [
+                RandomIoUCrop(
+                    min_scale=0.3,
+                    max_scale=0.9,
+                    sampler_options=[0.0],
+                    aspect_ratio=aspect_ratio,
+                )
+            ],
+            bbox_params=bbox_params,
+        )
+        height, width = image_size
+        # Largest crop with the aspect ratio that fits in the image.
+        max_width = min(width, height * aspect_ratio)
+        widths = set()
+        for _ in range(20):
+            transformed = transform(
+                image=np.zeros((height, width, 3), dtype=np.uint8),
+                bboxes=np.array([[0, 0, width, height]], dtype=np.float64),
+                classes=np.array([1]),
+            )
+            crop_height, crop_width = transformed["image"].shape[:2]
+
+            assert abs(crop_width - crop_height * aspect_ratio) <= 0.5 + (
+                0.5 * aspect_ratio
+            )
+            assert 0.3 * max_width - 0.5 <= crop_width <= 0.9 * max_width + 0.5
+            widths.add(crop_width)
+        assert len(widths) > 1

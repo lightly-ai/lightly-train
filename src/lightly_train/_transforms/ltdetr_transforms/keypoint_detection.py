@@ -11,11 +11,7 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
-from albumentations import (
-    BboxParams,
-    Compose,
-    KeypointParams,
-)
+from albumentations import BboxParams
 from numpy.typing import NDArray
 from pydantic import ConfigDict, field_validator
 from torch import Tensor
@@ -24,8 +20,8 @@ from lightly_train._data import keypoint_helpers
 from lightly_train._transforms.copyblend import CopyBlend
 from lightly_train._transforms.keypoint_labels import KeypointLabels
 from lightly_train._transforms.ltdetr_transforms.components import (
+    KeypointAwareStepScheduledCompose,
     StepActivationTracker,
-    StepScheduledCompose,
 )
 from lightly_train._transforms.ltdetr_transforms.utils import (
     filter_degenerate_yolo_boxes,
@@ -136,7 +132,7 @@ class LTDETRKeypointDetectionTransform(TaskTransform):
         self.transform_args: LTDETRKeypointDetectionTransformArgs = transform_args
         if transform_args.random_flip is not None and transform_args.flip_idx is None:
             raise ValueError("Random flips require 'flip_idx' to be set.")
-        self._transform_compose = _KeypointAwareStepScheduledCompose(transform_args)
+        self._transform_compose = KeypointAwareStepScheduledCompose(transform_args)
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)
@@ -338,18 +334,6 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
             args is not None
             and _is_active(args, step=self._activation.step)
             and np.random.random() < args.prob
-        )
-
-
-class _KeypointAwareStepScheduledCompose(StepScheduledCompose):
-    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
-        return Compose(
-            # Flips and rotations move keypoints as pixel indices, like in COCO: 0 is the
-            # first pixel and width - 1 the last one. Boxes use 0 and width.
-            super()._build_transform(key).transforms,
-            bbox_params=self.transform_args.bbox_params,
-            # Keep all keypoints to preserve the alignment with the instances.
-            keypoint_params=KeypointParams(format="xy", remove_invisible=False),
         )
 
 
