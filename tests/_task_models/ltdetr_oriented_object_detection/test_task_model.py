@@ -22,6 +22,7 @@ from lightly_train._pre_post_processing.oriented_object_detection import (
     OrientedObjectDetectionPrediction,
 )
 from lightly_train._task_models.ltdetr_components.config import (
+    HybridEncoderConfig,
     RTDETRBackboneWrapperConfig,
     RTDETRTransformerv2OBBConfig,
 )
@@ -94,6 +95,7 @@ class TestLTDETROrientedObjectDetection:
     def test_config__vits16plus_matches_rio_detr_x(self) -> None:
         config = LTDETR_OBB_MODEL_REGISTRY.get(alias="dinov3/vits16plus-ltdetr-obb")()
 
+        assert isinstance(config.hybrid_encoder, HybridEncoderConfig)
         assert config.hybrid_encoder.hidden_dim == 384
         assert config.hybrid_encoder.dim_feedforward == 2048
         assert config.hybrid_encoder.depth_mult == 0.67

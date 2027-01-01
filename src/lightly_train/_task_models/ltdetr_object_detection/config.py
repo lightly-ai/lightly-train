@@ -21,12 +21,15 @@ from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._task_models.ltdetr_components.config import (
     DFINETransformerConfig,
     ECViTBackboneWrapperConfig,
+    HybridEncoderConfig,
     LTDETRBaseConfig,
     LTDETRConfig,
     LTDETRDFINETransformerConfig,
+    LTDETRProjectionEncoderConfig,
     LTDETRRTDETRBackboneWrapperConfig,
     LTDETRRTDETRNoSTABackboneWrapperConfig,
     LTDETRRTDETRTransformerv2Config,
+    ProjectionEncoderConfig,
     RTDETRBackboneWrapperConfig,
     RTDETRTransformerv2Config,
 )
@@ -796,4 +799,36 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
         )
         backbone_args: dict[str, Any] = Field(
             default_factory=lambda: {"patch_size": 16}
+        )
+
+    @LTDETR_MODEL_REGISTRY.register(
+        "_ltdetrv2-s-noencoder", include_in_model_list=False
+    )
+    class EdgeCrafterECViTTinyNoEncoder(EdgeCrafterECViTTiny):
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
+            default_factory=LTDETRProjectionEncoderConfig.ViTTiny
+        )
+
+    @LTDETR_MODEL_REGISTRY.register(
+        "_ltdetrv2-m-noencoder", include_in_model_list=False
+    )
+    class EdgeCrafterECViTTinyPlusNoEncoder(EdgeCrafterECViTTinyPlus):
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
+            default_factory=LTDETRProjectionEncoderConfig.ViTTinyPlus
+        )
+
+    @LTDETR_MODEL_REGISTRY.register(
+        "_ltdetrv2-l-noencoder", include_in_model_list=False
+    )
+    class EdgeCrafterECViTSmallNoEncoder(EdgeCrafterECViTSmall):
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
+            default_factory=LTDETRProjectionEncoderConfig.ViTTinyPlus
+        )
+
+    @LTDETR_MODEL_REGISTRY.register(
+        "_ltdetrv2-x-noencoder", include_in_model_list=False
+    )
+    class EdgeCrafterECViTSmallPlusNoEncoder(EdgeCrafterECViTSmallPlus):
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
+            default_factory=LTDETRProjectionEncoderConfig.ViTTinyPlus
         )

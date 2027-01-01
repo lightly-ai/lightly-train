@@ -55,6 +55,7 @@ from lightly_train._task_models.ltdetr_components.config import (
     LTDETRConfig,
     LTDETRDFINETransformerConfig,
     LTDETRRTDETRTransformerv2Config,
+    ProjectionEncoderConfig,
     RTDETRTransformerv2Config,
 )
 from lightly_train._task_models.ltdetr_components.denoising import (
@@ -74,6 +75,9 @@ from lightly_train._task_models.ltdetr_components.ecvit_vit_wrapper import (
 )
 from lightly_train._task_models.ltdetr_components.hybrid_encoder import (
     HybridEncoder,
+)
+from lightly_train._task_models.ltdetr_components.projection_encoder import (
+    ProjectionEncoder,
 )
 from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
     RTDETRTransformerv2,
@@ -283,9 +287,11 @@ class LTDETRObjectDetection(
             convnext_model_wrapper = DINOv3VConvNeXtModelWrapper(backbone)
             self.backbone = DINOv3ConvNextWrapper(model_wrapper=convnext_model_wrapper)
 
-        self.encoder: HybridEncoder = HybridEncoder(
-            **config.hybrid_encoder.model_dump()
-        )
+        self.encoder: HybridEncoder | ProjectionEncoder
+        if isinstance(config.hybrid_encoder, ProjectionEncoderConfig):
+            self.encoder = ProjectionEncoder(**config.hybrid_encoder.model_dump())
+        else:
+            self.encoder = HybridEncoder(**config.hybrid_encoder.model_dump())
 
         transformer_cfg = transformer_config.model_dump(exclude={"decoder_name"})
         transformer_cfg["num_classes"] = len(self.classes)
