@@ -33,7 +33,6 @@ def test_get_keypoint_denoising_queries() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=5,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=6,
     )
 
@@ -56,7 +55,6 @@ def test_get_keypoint_denoising_queries__attn_mask() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=2,
     )
 
@@ -80,7 +78,6 @@ def test_get_keypoint_denoising_queries__unlabeled_keypoints_have_no_noise() -> 
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
     )
 
     is_noised = (queries.reference_points[0, :, 1:] != 0.5).any(dim=-1)
@@ -95,7 +92,6 @@ def test_get_keypoint_denoising_queries__label_noise() -> None:
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
         num_denoising=5000,
         label_noise_ratio=0.5,
     )
@@ -105,13 +101,54 @@ def test_get_keypoint_denoising_queries__label_noise() -> None:
     assert queries.labels.max() == 79
 
 
+def test_get_keypoint_denoising_queries__box_center() -> None:
+    target = _create_target(1)
+    target.boxes[0] = torch.tensor([0.3, 0.6, 0.2, 0.4])
+
+    queries = get_keypoint_denoising_queries(
+        targets=[target],
+        sigmas=torch.full((3,), 0.1),
+        num_queries=2,
+        num_classes=80,
+    )
+
+    centers = queries.reference_points[0, :, 0]
+    torch.testing.assert_close(
+        centers, torch.tensor([[0.3, 0.6]]).expand_as(centers), rtol=0, atol=1e-6
+    )
+
+
+def test_get_keypoint_denoising_queries__keypoint_noise() -> None:
+    torch.manual_seed(0)
+    sigmas = torch.tensor([0.025, 0.05, 0.1])
+    target = _create_target(1)
+    queries = get_keypoint_denoising_queries(
+        targets=[target],
+        sigmas=sigmas,
+        num_queries=2,
+        num_classes=80,
+        num_denoising=5000,
+    )
+
+    offsets = queries.reference_points[0, :, 1:] - 0.5
+    similarities = torch.exp(
+        -offsets.square().sum(dim=-1) / (2 * (2 * sigmas).square() * target.areas)
+    )
+    # One target per group: positive and negative queries alternate.
+    positives, negatives = similarities[0::2], similarities[1::2]
+    assert positives.min() > 0.5 - 1e-3
+    assert negatives.min() > 0.1 - 1e-3
+    assert negatives.max() < 0.5 + 1e-3
+    # Offsets point in all directions.
+    assert ((offsets > 0).float().mean(dim=(0, 1)) - 0.5).abs().max() < 0.02
+
+
 def test_get_keypoint_denoising_queries__no_targets() -> None:
     queries = get_keypoint_denoising_queries(
         targets=[_create_target(0), _create_target(0)],
         sigmas=torch.full((3,), 0.1),
         num_queries=2,
         num_classes=80,
-        image_size=(64, 64),
     )
 
     assert queries.labels.shape == (2, 0)
@@ -127,7 +164,6 @@ class TestKeypointDenoisingQueries:
             sigmas=torch.full((3,), 0.1),
             num_queries=2,
             num_classes=80,
-            image_size=(64, 64),
             num_denoising=6,
         )
 

@@ -107,7 +107,6 @@ class TestKeypointDetectionCriterion:
             sigmas=torch.tensor(_SIGMAS),
             num_queries=5,
             num_classes=80,
-            image_size=(64, 64),
         )
         num_denoising = denoising.labels.shape[1]
         outputs = {
