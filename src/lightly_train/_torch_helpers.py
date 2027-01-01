@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, Dict, Generator, TypeVar, cast
 
 import torch
-from pytorch_lightning.plugins.layer_sync import _BatchNormXd
+from pytorch_lightning.plugins.layer_sync import TorchSyncBatchNorm, _BatchNormXd
 from torch import Tensor
 from torch.nn import BatchNorm1d, BatchNorm2d, BatchNorm3d, Module, SyncBatchNorm
 from torch.nn.modules.batchnorm import _BatchNorm
@@ -144,6 +144,29 @@ def total_gradient_norm(parameters: Iterable[Tensor]) -> Tensor:
     return total_sq.sqrt()
 
 
+class ActivationSyncBatchNorm(TorchSyncBatchNorm):
+    """Lightning plugin that keeps the activations of timm BatchNormAct2d layers.
+
+    The default plugin replaces the layers with plain BatchNorm layers, both when
+    converting to SyncBatchNorm before training and when reverting after training.
+    """
+
+    def apply(self, model: Module) -> Module:
+        return convert_sync_batchnorm(model)
+
+    def revert(self, model: Module) -> Module:
+        # Lightning calls this method recursively for all children.
+        if isinstance(model, SyncBatchNorm):
+            try:
+                from timm.layers import norm_act
+            except ImportError:
+                pass
+            else:
+                if isinstance(model, norm_act.SyncBatchNormAct):
+                    return _revert_sync_batchnorm_act(model)
+        return super().revert(model)
+
+
 def convert_sync_batchnorm(model: _ModuleT) -> _ModuleT:
     """Convert BatchNorm layers to SyncBatchNorm.
 
@@ -199,3 +222,22 @@ def _convert_sync_batchnorm(module: Module, converted: dict[Module, Module]) -> 
                     child, converted=converted
                 )
     return new_module
+
+
+def _revert_sync_batchnorm_act(module: SyncBatchNorm) -> Module:
+    """Convert a timm SyncBatchNormAct layer back to BatchNormAct2d."""
+    from timm.layers.norm_act import BatchNormAct2d
+
+    new_module = BatchNormAct2d(
+        module.num_features,
+        eps=module.eps,
+        momentum=module.momentum,
+        affine=module.affine,
+        track_running_stats=module.track_running_stats,
+    )
+    # Reuse the parameters, buffers, activation and dropout of the layer.
+    new_module._parameters.update(module._parameters)
+    new_module._buffers.update(module._buffers)
+    new_module._modules.update(module._modules)
+    new_module.training = module.training
+    return cast(Module, new_module)

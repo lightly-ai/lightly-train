@@ -236,3 +236,44 @@ def test_convert_sync_batchnorm__shared_layer() -> None:
     assert len(layers) == 3
     assert all(layer is layers[0] for layer in layers)
     assert not layers[0].training
+
+
+class TestActivationSyncBatchNorm:
+    @pytest.mark.requires("timm")
+    def test_apply__timm_batchnorm_act(self) -> None:
+        from timm.layers.norm_act import BatchNormAct2d, SyncBatchNormAct
+
+        model = nn.Sequential(nn.Conv2d(3, 4, 1), BatchNormAct2d(4)).eval()
+        x = torch.randn(2, 3, 8, 8)
+        expected = model(x)
+
+        converted = _torch_helpers.ActivationSyncBatchNorm().apply(model)
+
+        assert isinstance(converted, nn.Sequential)
+        assert isinstance(converted[1], SyncBatchNormAct)
+        torch.testing.assert_close(converted(x), expected)
+
+    @pytest.mark.requires("timm")
+    @pytest.mark.parametrize("training", [True, False])
+    def test_revert__timm_batchnorm_act(self, training: bool) -> None:
+        from timm.layers.norm_act import BatchNormAct2d
+
+        plugin = _torch_helpers.ActivationSyncBatchNorm()
+        model = nn.Sequential(
+            nn.Conv2d(3, 4, 1), BatchNormAct2d(4, act_layer=nn.SiLU), nn.BatchNorm2d(4)
+        ).eval()
+        x = torch.randn(2, 3, 8, 8)
+        expected = model(x)
+        state_dict = {k: v.clone() for k, v in model.state_dict().items()}
+
+        reverted = plugin.revert(plugin.apply(model).train(training))
+
+        assert isinstance(reverted, nn.Sequential)
+        assert type(reverted[1]) is BatchNormAct2d
+        assert isinstance(reverted[1].act, nn.SiLU)
+        assert reverted[1].training is training
+        assert not any(isinstance(m, nn.SyncBatchNorm) for m in reverted.modules())
+        assert list(reverted.state_dict()) == list(state_dict)
+        for name, value in reverted.state_dict().items():
+            torch.testing.assert_close(value, state_dict[name])
+        torch.testing.assert_close(reverted.eval()(x), expected)

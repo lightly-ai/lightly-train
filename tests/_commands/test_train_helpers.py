@@ -15,6 +15,7 @@ from typing import Any, Literal
 import pytest
 import torch
 from lightly.transforms.utils import IMAGENET_NORMALIZE
+from lightning_fabric.plugins.environments.lightning import LightningEnvironment
 from pytest_mock import MockerFixture
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from torch import Tensor
@@ -44,6 +45,7 @@ from lightly_train._models.model_wrapper import ModelWrapper
 from lightly_train._optim.adamw_args import AdamWArgs
 from lightly_train._optim.optimizer_type import OptimizerType
 from lightly_train._scaling import IMAGENET_SIZE, ScalingInfo
+from lightly_train._torch_helpers import ActivationSyncBatchNorm
 from lightly_train._transforms.transform import (
     MethodTransformArgs,
     NormalizeArgs,
@@ -206,6 +208,30 @@ def test_get_trainer(tmp_path: Path) -> None:
     assert trainer.loggers[0].__class__.__name__ == "JSONLLogger"
     assert trainer.max_epochs == 1
     assert trainer.accumulate_grad_batches == 1
+
+
+@pytest.mark.parametrize("plugins", [None, [LightningEnvironment()]])
+@pytest.mark.parametrize("sync_batchnorm", [True, False])
+def test_get_trainer__sync_batchnorm(
+    tmp_path: Path, sync_batchnorm: bool, plugins: list[Any] | None
+) -> None:
+    trainer = train_helpers.get_trainer(
+        out=tmp_path,
+        epochs=1,
+        gradient_accumulation_steps=1,
+        accelerator="cpu",
+        strategy="ddp",
+        devices=1,
+        num_nodes=1,
+        precision=32,
+        log_every_n_steps=1,
+        loggers=[],
+        callbacks=[],
+        trainer_args={"sync_batchnorm": sync_batchnorm, "plugins": plugins},
+    )
+    assert isinstance(trainer.strategy, DDPStrategy)
+    layer_sync = trainer.strategy._layer_sync
+    assert isinstance(layer_sync, ActivationSyncBatchNorm) is sync_batchnorm
 
 
 def test_get_trainer_gradient_accumulation(tmp_path: Path) -> None:
