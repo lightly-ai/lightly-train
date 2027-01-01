@@ -15,15 +15,15 @@ from torch import Tensor
 from lightly_train._export import export
 
 
-def test__verify_int8_outputs(mocker: MockerFixture) -> None:
+def test__verify_low_precision_outputs(mocker: MockerFixture) -> None:
     warning = mocker.spy(export.logger, "warning")
     expected = [torch.rand(2, 10, 3)]
     # Small differences and a different query order are accepted.
-    export._verify_int8_outputs(
+    export._verify_low_precision_outputs(
         output_names=["boxes"], expected=expected, outputs=[expected[0].flip(1) + 0.01]
     )
     warning.assert_not_called()
-    export._verify_int8_outputs(
+    export._verify_low_precision_outputs(
         output_names=["boxes"], expected=expected, outputs=[expected[0] * 3]
     )
     warning.assert_called_once()
@@ -37,9 +37,9 @@ def test__verify_int8_outputs(mocker: MockerFixture) -> None:
         (torch.full((2, 3), float("nan")), "'scores' is not finite"),
     ],
 )
-def test__verify_int8_outputs__invalid(output: Tensor, match: str) -> None:
+def test__verify_low_precision_outputs__invalid(output: Tensor, match: str) -> None:
     with pytest.raises(AssertionError, match=match):
-        export._verify_int8_outputs(
+        export._verify_low_precision_outputs(
             output_names=["scores"], expected=[torch.rand(2, 3)], outputs=[output]
         )
 

@@ -944,6 +944,76 @@ in FP32 on a CPU and is not necessarily faster. Request a specific precision wit
 `core.compile_model(model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"})`.
 ```
 
+(object-detection-coreml)=
+
+## Exporting a Checkpoint to Core ML
+
+[Core ML](https://developer.apple.com/documentation/coreml) runs models on the CPU, GPU,
+and Neural Engine of Apple devices. Exported models require iOS 17, macOS 14, or newer.
+
+Core ML export requires Python 3.10 or newer and PyTorch 2.6 or newer. It runs on macOS
+and Linux, but the exported model can only be verified on macOS:
+
+```bash
+pip install "lightly-train[coreml]"
+```
+
+```python
+import lightly_train
+
+# Instantiate the model from a checkpoint.
+model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
+
+# Export to Core ML.
+model.export_coreml(
+    out="out/my_experiment/exported_models/model.mlpackage",
+    # precision="fp32", # Default is "fp16".
+)
+```
+
+See {py:meth}`~.LTDETRObjectDetection.export_coreml` for all available options when
+exporting to Core ML.
+
+The exported model has a fixed batch size, one input, `images`, and two outputs:
+`logits` and `boxes`. Boxes are normalized and in `cxcywh` format. Pre- and
+postprocessing are not included. Class names and image normalization are stored in the
+metadata:
+
+```python
+import json
+
+import coremltools as ct
+
+model = ct.models.MLModel(
+    "out/my_experiment/exported_models/model.mlpackage",
+    compute_units=ct.ComputeUnit.CPU_AND_GPU,
+)
+classes = json.loads(model.user_defined_metadata["classes"])
+outputs = model.predict({"images": images})  # (1, 3, height, width)
+logits, boxes = outputs["logits"], outputs["boxes"]
+```
+
+The fastest compute units depend on the model. Use `CPU_AND_GPU` for LTDETRv2 and
+`CPU_AND_NE` for PicoDet, and measure the speed on your target device. The default,
+`ALL`, can be slower.
+
+### INT8 Quantization for Core ML
+
+Set `precision="int8"` to quantize the model. This requires macOS and representative
+images for calibration, for example the training images. Labels are not needed.
+
+```python
+model.export_coreml(
+    out="out/my_experiment/exported_models/model_int8.mlpackage",
+    precision="int8",
+    calibration_data="my_data_dir/train/images", # Path or list of paths to images and directories.
+)
+```
+
+INT8 models are half the size of FP16 models. They are not always faster and can be less
+accurate. Compare both on your target device. If the accuracy is too low, keep sensitive
+modules in floating point with `float_modules`, for example `float_modules=["decoder"]`.
+
 (object-detection-benchmark)=
 
 ## Benchmarking

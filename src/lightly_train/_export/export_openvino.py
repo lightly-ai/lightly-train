@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import copy
-import fnmatch
 import logging
 from abc import abstractmethod
 from collections.abc import Sequence
@@ -25,7 +24,7 @@ from torch.export import ExportedProgram
 from lightly_train import _logging
 from lightly_train._commands import _warnings
 from lightly_train._export import calibration
-from lightly_train._export.export import DynamoExportMixin
+from lightly_train._export.export import DynamoExportMixin, get_node_modules
 from lightly_train.types import PathLike
 
 if TYPE_CHECKING:
@@ -124,23 +123,11 @@ class OpenVINOExportMixin(DynamoExportMixin, calibration.CalibrationMixin):
         """
         _warnings.filter_export_warnings()
         _logging.set_up_console_logging()
-        if precision not in ("fp32", "fp16", "int8"):
-            raise ValueError(
-                f"Invalid precision '{precision}'. Must be one of 'fp32', 'fp16', "
-                "'int8'."
-            )
-        if precision == "int8" and calibration_data is None:
-            raise ValueError("precision 'int8' requires calibration_data.")
-        if precision != "int8" and calibration_data is not None:
-            raise ValueError(
-                "calibration_data is only supported for precision 'int8', got "
-                f"precision '{precision}'."
-            )
-        if precision != "int8" and float_modules is not None:
-            raise ValueError(
-                "float_modules is only supported for precision 'int8', got "
-                f"precision '{precision}'."
-            )
+        calibration.check_int8_args(
+            precision=precision,
+            calibration_data=calibration_data,
+            float_modules=float_modules,
+        )
         if precision != "int8" and int8_overflow_fix is not None:
             raise ValueError(
                 "int8_overflow_fix is only supported for precision 'int8', got "
@@ -245,7 +232,7 @@ class OpenVINOExportMixin(DynamoExportMixin, calibration.CalibrationMixin):
                         ),
                     ),
                     run_exported=run_openvino,
-                    int8=True,
+                    warn_only=True,
                 )
             else:
                 self._verify_export(
@@ -338,27 +325,13 @@ def _get_module_op_names(
     """Return the names of all OpenVINO operations that belong to the given modules."""
     # OpenVINO drops the module names but keeps the torch.export node name as the first
     # part of the operation name, e.g. "linear_1/aten.linear.default/MatMul".
-    node_to_modules = {
-        node.name: [name for name, _ in node.meta["nn_module_stack"].values()]
-        for node in program.graph.nodes
-        if node.meta.get("nn_module_stack")
-    }
-    op_names = []
-    for module_name in module_names:
-        module_op_names = [
-            op.get_friendly_name()
+    node_modules = get_node_modules(program)
+    return calibration.match_module_ops(
+        op_modules={
+            op.get_friendly_name(): node_modules.get(
+                op.get_friendly_name().split("/")[0], []
+            )
             for op in model.get_ordered_ops()
-            if any(
-                fnmatch.fnmatchcase(name, module_name)
-                or fnmatch.fnmatchcase(name, f"{module_name}.*")
-                for name in node_to_modules.get(
-                    op.get_friendly_name().split("/")[0], []
-                )
-            )
-        ]
-        if not module_op_names:
-            raise ValueError(
-                f"No OpenVINO operations found for module '{module_name}'."
-            )
-        op_names.extend(module_op_names)
-    return op_names
+        },
+        module_names=module_names,
+    )

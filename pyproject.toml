@@ -181,6 +181,10 @@ openvino-int8 = [
     "lightly-train[openvino]",
     "nncf>=3.0.0; python_version>='3.10'",
 ]
+coreml = [
+    # Calibration for int8 exports replaces a private function of coremltools 9.
+    "coremltools>=9.0,<10; python_version>='3.10' and sys_platform!='win32'",  # no Windows wheels
+]
 [project.scripts]
 lightly-train = "lightly_train._cli:_cli_entrypoint"
 
@@ -217,6 +221,7 @@ module = [
     "onnxruntime.*",
     "nncf.*",
     "openvino.*",
+    "coremltools.*",
 ]
 ignore_missing_imports = true
  

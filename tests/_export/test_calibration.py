@@ -56,3 +56,36 @@ def test_list_calibration_images__no_images(tmp_path: Path) -> None:
 def test_list_calibration_images__invalid_path(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Invalid path"):
         calibration.list_calibration_images(tmp_path / "missing")
+
+
+@pytest.mark.parametrize(
+    "precision, calibration_data, float_modules, match",
+    [
+        ("int4", None, None, "Invalid precision 'int4'"),
+        ("int8", None, None, "requires calibration_data"),
+        ("fp16", "images", None, "calibration_data is only supported"),
+        ("fp32", None, ["decoder"], "float_modules is only supported"),
+    ],
+)
+def test_check_int8_args__invalid(
+    precision: str,
+    calibration_data: str | None,
+    float_modules: list[str] | None,
+    match: str,
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        calibration.check_int8_args(
+            precision=precision,
+            calibration_data=calibration_data,
+            float_modules=float_modules,
+        )
+
+
+def test_match_module_ops() -> None:
+    op_modules = {"a": ["decoder", "decoder.head"], "b": ["encoder.0"], "c": []}
+    assert calibration.match_module_ops(
+        op_modules=op_modules, module_names=["decoder", "enc*.0"]
+    ) == ["a", "b"]
+    # Must not match a part of the module name.
+    with pytest.raises(ValueError, match="No operations found for module 'dec'"):
+        calibration.match_module_ops(op_modules=op_modules, module_names=["dec"])

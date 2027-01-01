@@ -298,5 +298,5 @@ class TensorRTExportMixin(ONNXExportMixin, calibration.CalibrationMixin):
         self._verify_export(
             example_inputs=example_inputs,
             run_exported=run_tensorrt,
-            int8=calibration_images is not None,
+            warn_only=calibration_images is not None,
         )

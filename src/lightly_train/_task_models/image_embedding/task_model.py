@@ -16,6 +16,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from lightly_train._checkpoint import CheckpointLightlyTrain
+from lightly_train._export.export_coreml import CoreMLExportMixin
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
 from lightly_train._export.export_openvino import (
     OpenVINOExportMixin,
@@ -55,7 +56,11 @@ MIN_EXPORT_COSINE_SIMILARITY = 0.999
 
 
 class ImageEmbedding(
-    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+    TaskModel,
+    MIGraphXExportMixin,
+    TensorRTExportMixin,
+    OpenVINOExportMixin,
+    CoreMLExportMixin,
 ):
     """Embeds images with a pretrained model."""
 
