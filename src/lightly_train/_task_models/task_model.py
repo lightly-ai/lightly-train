@@ -19,6 +19,8 @@ from lightly_train._events import tracker
 from lightly_train.types import PathLike
 
 _INFERENCE_TYPE_PATTERNS: dict[str, str] = {
+    # Must come before "ObjectDetection", the first match is used.
+    "OrientedObjectDetection": "oriented_object_detection",
     "ObjectDetection": "object_detection",
     "ImageEmbedding": "embedding",
     "DepthEstimation": "depth_estimation",

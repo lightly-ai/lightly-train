@@ -19,7 +19,7 @@ This project incorporates the following third-party components:
   - Removed EdgeCrafter registry/distributed dependencies. Affected file: `src/lightly_train/_models/ecvit/ecvit.py`.
   - Added typed LTDETR-compatible tuple output. Affected file: `src/lightly_train/_models/ecvit/ecvit.py`.
   - Ported the ECPose keypoint decoder from commit 87621f0. Affected file: `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
-  - Ported the ECPose matcher, losses, and denoising queries from commit 87621f0. Affected files: `src/lightly_train/_task_models/keypoint_detection_components/matcher.py`, `src/lightly_train/_task_models/keypoint_detection_components/criterion.py`, `src/lightly_train/_task_models/keypoint_detection_components/denoising.py`.
+  - Ported the ECPose matcher, losses, and denoising queries from commit 87621f0. Affected files: `src/lightly_train/_task_models/ltdetr_components/criterion_helpers.py`, `src/lightly_train/_task_models/keypoint_detection_components/matcher.py`, `src/lightly_train/_task_models/keypoint_detection_components/criterion.py`, `src/lightly_train/_task_models/keypoint_detection_components/denoising.py`.
   - Create the denoising queries outside of the decoder with batched operations. Affected files: `src/lightly_train/_task_models/keypoint_detection_components/denoising.py`, `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
   - Added the keypoint position embeddings without in-place operations. Affected file: `src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py`.
 
@@ -100,6 +100,7 @@ This project incorporates the following third-party components:
 - License file: licences/RIO_DETR_LICENSE
 - Modifications:
   - Ported the oriented RT-DETRv2 decoder from commit 125c132 as subclasses of the RT-DETRv2 decoder. Affected file: `src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py`.
+  - Ported the losses from commit 125c132 without the unused losses, and with support for outputs without auxiliary predictions. Affected file: `src/lightly_train/_task_models/oriented_object_detection_components/criterion.py`.
   - Added support for non-square images and FP32 guards around the box refinement. Affected file: `src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py`.
 
 **D-FINE**

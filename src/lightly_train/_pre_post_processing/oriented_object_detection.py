@@ -17,6 +17,7 @@ from torch.nn import Module
 from typing_extensions import Self
 
 from lightly_train._data import yolo_helpers
+from lightly_train._metrics.oriented_box_iou import get_oriented_box_corners
 from lightly_train._pre_post_processing.object_detection import (
     ObjectDetectionMetadata,
     select_top_queries,
@@ -159,7 +160,7 @@ def decode_oriented_object_detection_output(
     predictions = []
     for row, (target_width, target_height) in enumerate(target_sizes):
         # Scaling the sides of the image differently does not preserve rectangles.
-        corners = _get_corners(boxes[row][query_index[row]])
+        corners = get_oriented_box_corners(boxes[row][query_index[row]])
         corners = corners * corners.new_tensor(
             [target_width / width, target_height / height]
         )
@@ -172,12 +173,3 @@ def decode_oriented_object_detection_output(
             )
         )
     return predictions
-
-
-def _get_corners(boxes: Tensor) -> Tensor:
-    """Returns the corners of (cx, cy, w, h, angle) boxes with shape (N, 4, 2)."""
-    cos, sin = boxes[:, 4].cos(), boxes[:, 4].sin()
-    half_w = torch.stack([cos, sin], dim=-1) * boxes[:, 2:3] / 2
-    half_h = torch.stack([-sin, cos], dim=-1) * boxes[:, 3:4] / 2
-    offsets = [-half_w - half_h, half_w - half_h, half_w + half_h, half_h - half_w]
-    return boxes[:, None, :2] + torch.stack(offsets, dim=1)

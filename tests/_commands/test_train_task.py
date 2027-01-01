@@ -68,6 +68,9 @@ from lightly_train._task_models.ltdetr_keypoint_detection.task_model import (
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
+from lightly_train._task_models.ltdetr_oriented_object_detection.task_model import (
+    LTDETROrientedObjectDetection,
+)
 from lightly_train._transforms.albumentations_helpers import ALBUMENTATIONS_GEQ_2_0_0
 from lightly_train.errors import LightlyTrainError
 
@@ -518,6 +521,56 @@ def test_train_keypoint_detection__checkpoint_with_other_classes_and_keypoints(
         assert isinstance(model, LTDETRKeypointDetection)
         results = model.predict(torch.randn(3, 100, 200), threshold=0.0)
         assert results["keypoints"].shape[1:] == (num_keypoints, 2)
+
+
+def test_train_oriented_object_detection(tmp_path: Path) -> None:
+    checkpoint: Path | None = None
+    # Continue from the checkpoint with a different number of classes.
+    for names in [{0: "class_0", 1: "class_1"}, {0: "a", 1: "b", 2: "c"}]:
+        out = tmp_path / f"out_{len(names)}"
+        data = tmp_path / f"data_{len(names)}"
+        # One image without a label file and one with an empty label file.
+        helpers.create_yolo_oriented_object_detection_dataset(
+            data,
+            split_first=True,
+            num_files=4,
+            missing_label_indices=[2],
+            empty_label_indices=[3],
+        )
+
+        lightly_train.train_oriented_object_detection(
+            out=out,
+            data={
+                "path": data,
+                "train": Path("train", "images"),
+                "val": Path("val", "images"),
+                "names": names,
+            },
+            model="dinov3/_vittest16-ltdetr-obb",
+            checkpoint=checkpoint,
+            accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+            devices=1,
+            batch_size=2,
+            num_workers=0,
+            steps=2,
+            transform_args={"image_size": (128, 128)},
+            metric_args={"train": True, "classwise": True},
+        )
+        checkpoint = out / "checkpoints" / "last.ckpt"
+        assert (out / "train.log").exists()
+
+        model = lightly_train.load_model(
+            model=out / "exported_models" / "exported_last.pt"
+        )
+        assert isinstance(model, LTDETROrientedObjectDetection)
+        results = model.predict(torch.randn(3, 100, 200), threshold=0.0)
+        assert results["bboxes"].shape == (20, 5)
+        assert set(results["labels"].tolist()) <= set(names)
+
+        image_examples_dir = out / "image_examples"
+        assert (image_examples_dir / "train_labels_0.jpg").exists()
+        assert (image_examples_dir / "val_labels_0.jpg").exists()
+        assert (image_examples_dir / "val_predictions_0.jpg").exists()
 
 
 def test_train_panoptic_segmentation(

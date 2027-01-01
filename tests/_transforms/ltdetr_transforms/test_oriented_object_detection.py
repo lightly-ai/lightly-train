@@ -30,7 +30,11 @@ from lightly_train._transforms.ltdetr_transforms.oriented_object_detection impor
     LTDETROrientedObjectDetectionCollateFunction,
     LTDETROrientedObjectDetectionTransformInput,
 )
-from lightly_train._transforms.transform import RandomRotate90Args, RandomRotationArgs
+from lightly_train._transforms.transform import (
+    NormalizeArgs,
+    RandomRotate90Args,
+    RandomRotationArgs,
+)
 from lightly_train.types import OrientedObjectDetectionDatasetItem
 
 _COLORS = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
@@ -336,6 +340,25 @@ class TestLTDETROrientedObjectDetectionTransform:
 
         assert output["image"].shape == (1024, 1024, 3)
         assert output["class_labels"].tolist() == [0, 1]
+
+    @pytest.mark.parametrize(
+        "model_name, expected",
+        [
+            (
+                "dinov3/vitl16-sat493m-ltdetr-obb",
+                NormalizeArgs(mean=(0.430, 0.411, 0.296), std=(0.213, 0.156, 0.143)),
+            ),
+            ("dinov3/vits16plus-ltdetr-obb", NormalizeArgs()),
+        ],
+    )
+    def test_resolve_auto__normalize(
+        self, model_name: str, expected: NormalizeArgs
+    ) -> None:
+        transform_args = LTDETROrientedObjectDetectionValTransformArgs()
+
+        transform_args.resolve_auto(model_init_args={"model_name": model_name})
+
+        assert transform_args.normalize == expected
 
     def test___call____val_float32_image(self) -> None:
         transform_args = LTDETROrientedObjectDetectionValTransformArgs()
