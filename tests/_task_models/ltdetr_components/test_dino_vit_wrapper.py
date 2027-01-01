@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 import torch
-from torch.nn import Module
+from torch.nn import Module, SyncBatchNorm
 
 from lightly_train._task_models.ltdetr_components.dino_vit_wrapper import (
     DINOSTAs,
@@ -46,6 +46,10 @@ def fresh_wrapper() -> DINOSTAs:
 
 
 class TestDINOSTAs:
+    def test___init____no_sync_batchnorm(self, wrapper: DINOSTAs) -> None:
+        # SyncBatchNorm raises an error in distributed training on CPU.
+        assert not any(isinstance(m, SyncBatchNorm) for m in wrapper.modules())
+
     def test_load_state_dict__new_format_succeeds(
         self, wrapper: DINOSTAs, fresh_wrapper: DINOSTAs
     ) -> None:

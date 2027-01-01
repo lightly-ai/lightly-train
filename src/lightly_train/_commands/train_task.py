@@ -1802,6 +1802,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
+        # Convert before the optimizer is created and the model is compiled because this
+        # replaces modules.
+        train_model = helpers.convert_sync_batchnorm(model=train_model, fabric=fabric)
 
         # Set train mode to make sure that all parameters are in the correct state before
         # the optimizer is initialized.
