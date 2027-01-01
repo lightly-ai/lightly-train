@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Sized
 
@@ -19,6 +20,7 @@ from pytorch_lightning.accelerators.accelerator import Accelerator
 from pytorch_lightning.accelerators.cpu import CPUAccelerator
 from pytorch_lightning.accelerators.cuda import CUDAAccelerator
 from pytorch_lightning.loggers import Logger
+from pytorch_lightning.plugins.layer_sync import LayerSync
 from pytorch_lightning.strategies.strategy import Strategy
 from pytorch_lightning.trainer.connectors.accelerator_connector import (  # type: ignore[attr-defined]
     _PRECISION_INPUT,
@@ -44,6 +46,7 @@ from lightly_train._optim import optimizer_helpers
 from lightly_train._optim.optimizer_args import OptimizerArgs
 from lightly_train._optim.optimizer_type import OptimizerType
 from lightly_train._scaling import IMAGENET_SIZE, ScalingInfo
+from lightly_train._torch_helpers import ActivationSyncBatchNorm
 from lightly_train._transforms.transform import (
     MethodTransform,
     MethodTransformArgs,
@@ -246,6 +249,13 @@ def get_trainer(
                 "Use `gradient_accumulation_steps` instead."
             )
         trainer_kwargs.update(trainer_args)
+
+    if trainer_kwargs["sync_batchnorm"]:
+        plugins = trainer_kwargs.get("plugins") or []
+        plugins = list(plugins) if isinstance(plugins, Iterable) else [plugins]
+        if not any(isinstance(plugin, LayerSync) for plugin in plugins):
+            plugins.append(ActivationSyncBatchNorm())
+        trainer_kwargs["plugins"] = plugins
 
     return Trainer(**trainer_kwargs)
 
