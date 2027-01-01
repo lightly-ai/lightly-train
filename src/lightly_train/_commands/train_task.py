@@ -104,7 +104,7 @@ def train_image_classification(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -192,8 +192,10 @@ def train_image_classification(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -292,7 +294,7 @@ def train_image_classification_multihead(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -362,8 +364,10 @@ def train_image_classification_multihead(
         strategy:
             Training strategy. For example 'ddp' or 'auto'.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication.
         seed:
@@ -449,7 +453,7 @@ def train_instance_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -535,8 +539,10 @@ def train_instance_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -795,7 +801,7 @@ def train_object_detection(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -881,8 +887,10 @@ def train_object_detection(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -967,7 +975,7 @@ def train_panoptic_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1054,8 +1062,10 @@ def train_panoptic_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -1140,7 +1150,7 @@ def train_semantic_segmentation(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1226,8 +1236,10 @@ def train_semantic_segmentation(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -1311,7 +1323,7 @@ def train_semantic_segmentation_multihead(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1375,8 +1387,10 @@ def train_semantic_segmentation_multihead(
         strategy:
             Training strategy. For example 'ddp' or 'auto'.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication.
         seed:
@@ -1452,7 +1466,7 @@ def _train_task(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -1499,6 +1513,12 @@ def _raise_if_torchmetrics_unsupported() -> None:
 def _train_task_from_config(config: TrainTaskConfig) -> None:
     _raise_if_torchmetrics_unsupported()
     initial_config = config.model_dump()
+    is_auto_precision = config.precision == "auto"
+    precision = helpers.get_precision(
+        precision=config.precision,
+        accelerator=config.accelerator,
+        devices=config.devices,
+    )
     # NOTE(Guarin, 07/25): We add callbacks and loggers later to fabric because we first
     # have to initialize the output directory and some other things. Fabric doesn't
     # expose a method to add callbacks and loggers later but it should be safe to do
@@ -1509,9 +1529,11 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         strategy=config.strategy,
         devices=config.devices,
         num_nodes=config.num_nodes,
-        precision=config.precision,
+        precision=precision,
     )
     fabric.launch()
+    if is_auto_precision:
+        helpers.raise_if_auto_precision_differs(fabric=fabric, precision=precision)
     config.accelerator = fabric.accelerator
     config.strategy = fabric.strategy
     # TODO(Guarin, 07/25): Figure out how to retrieve devices from fabric.
@@ -1532,6 +1554,8 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
     _logging.set_up_file_logging(out_dir / "train.log")
     _logging.set_up_filters()
     logger.info(f"Args: {helpers.pretty_format_args(args=initial_config)}")
+    if is_auto_precision:
+        logger.info(f"Selected precision '{precision}' based on the hardware.")
     if config.reuse_class_head:
         logger.warning(
             "You've set `reuse_class_head=True`. It has been deprecated and will be \
@@ -2263,7 +2287,7 @@ class TrainTaskConfig(PydanticConfig):
     overwrite: bool = False
     accelerator: str | Accelerator = "auto"
     strategy: str | Strategy = "auto"
-    precision: _PRECISION_INPUT = "bf16-mixed"
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto"
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto"
     seed: int = 0
     logger_args: dict[str, Any] | TaskLoggerArgs | None = None
