@@ -27,6 +27,7 @@ from lightly_train._task_models.ltdetr_instance_segmentation.task_model import (
     LTDETRInstanceSegmentation,
 )
 
+from ... import helpers
 from ...helpers import assert_onnx_outputs_close
 
 
@@ -563,6 +564,32 @@ def test_export_openvino(
     assert outputs["logits"].shape == (batch_size, num_queries, 2)
     assert outputs["boxes"].shape == (batch_size, num_queries, 4)
     assert outputs["mask_logits"].shape == (batch_size, num_queries, 64, 64)
+
+
+@pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+# run=False because the crash kills the pytest process.
+@pytest.mark.xfail(
+    sys.platform.startswith("win"),
+    reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+    run=False,
+)
+def test_export_openvino__int8(
+    model: LTDETRInstanceSegmentation, tmp_path: Path
+) -> None:
+    import openvino as ov
+
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    out = tmp_path / "model.xml"
+    model.export_openvino(
+        out=out, precision="int8", calibration_data=tmp_path / "images"
+    )
+
+    ov_model = ov.Core().read_model(out)
+    assert "FakeQuantize" in [op.get_type_name() for op in ov_model.get_ops()]
+    outputs = ov.Core().compile_model(ov_model, "CPU")(
+        {"images": torch.rand(1, 3, 256, 256).numpy()}
+    )
+    assert outputs["mask_logits"].shape == (1, model.num_top_queries, 64, 64)
 
 
 # migraphx is installed with apt and has no package metadata.

@@ -40,12 +40,12 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.nn import (
     GELU,
+    BatchNorm2d,
     Conv2d,
     MaxPool2d,
     Module,
     ModuleList,
     Sequential,
-    SyncBatchNorm,
 )
 
 from lightly_train import _torch_helpers
@@ -63,7 +63,7 @@ class SpatialPriorModulev2(Module):
         self.stem = Sequential(
             *[
                 Conv2d(3, inplanes, kernel_size=3, stride=2, padding=1, bias=False),
-                SyncBatchNorm(inplanes),
+                BatchNorm2d(inplanes),
                 GELU(),
                 MaxPool2d(kernel_size=3, stride=2, padding=1),
             ]
@@ -79,7 +79,7 @@ class SpatialPriorModulev2(Module):
                     padding=1,
                     bias=False,
                 ),
-                SyncBatchNorm(2 * inplanes),
+                BatchNorm2d(2 * inplanes),
             ]
         )
         # 1/16
@@ -94,7 +94,7 @@ class SpatialPriorModulev2(Module):
                     padding=1,
                     bias=False,
                 ),
-                SyncBatchNorm(4 * inplanes),
+                BatchNorm2d(4 * inplanes),
             ]
         )
         # 1/32
@@ -109,7 +109,7 @@ class SpatialPriorModulev2(Module):
                     padding=1,
                     bias=False,
                 ),
-                SyncBatchNorm(4 * inplanes),
+                BatchNorm2d(4 * inplanes),
             ]
         )
 
@@ -202,9 +202,9 @@ class DINOSTAs(Module):
         # norm
         self.norms = ModuleList(
             [
-                SyncBatchNorm(hidden_dim),
-                SyncBatchNorm(hidden_dim),
-                SyncBatchNorm(hidden_dim),
+                BatchNorm2d(hidden_dim),
+                BatchNorm2d(hidden_dim),
+                BatchNorm2d(hidden_dim),
             ]
         )
 

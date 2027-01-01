@@ -61,9 +61,12 @@ def _train_args(**kwargs: Any) -> LTDETROrientedObjectDetectionTrainTransformArg
 
 
 def _input(
-    boxes: list[tuple[int, int, int, int, int]],
+    boxes: list[tuple[int, int, int, int, int]], dtype: type[Any] = np.uint8
 ) -> LTDETROrientedObjectDetectionTransformInput:
-    """Returns an image with one filled rectangle per box."""
+    """Returns an image with one filled rectangle per box.
+
+    Float images are in [0, 1], like decoded 16-bit images.
+    """
     height, width = 240, 400
     image = np.zeros((height, width, 3), dtype=np.uint8)
     corners = np.zeros((len(boxes), 4, 2), dtype=np.float64)
@@ -71,7 +74,7 @@ def _input(
         corners[i] = cv2.boxPoints(((cx, cy), (w, h), angle))
         image[_get_mask(corners[i], height=height, width=width)] = _COLORS[i]
     return {
-        "image": image,
+        "image": image if dtype == np.uint8 else (image / 255).astype(dtype),
         "corners": corners / [width, height],
         "class_labels": np.arange(len(boxes), dtype=np.int64),
     }
@@ -106,6 +109,7 @@ def _item(
 
 
 class TestLTDETROrientedObjectDetectionTransform:
+    @pytest.mark.parametrize("dtype", [np.uint8, np.float32])
     @pytest.mark.parametrize(
         "kwargs, min_iou",
         [
@@ -147,12 +151,12 @@ class TestLTDETROrientedObjectDetectionTransform:
         ],
     )
     def test___call____boxes_follow_image(
-        self, kwargs: dict[str, Any], min_iou: float
+        self, kwargs: dict[str, Any], min_iou: float, dtype: type[Any]
     ) -> None:
         transform = LTDETROrientedObjectDetectionTrainTransform(_train_args(**kwargs))
         num_compared = 0
         for _ in range(5):
-            output = transform(_input(_BOXES))
+            output = transform(_input(_BOXES, dtype=dtype))
 
             image = output["image"]
             assert image.dtype == np.float32
@@ -170,6 +174,44 @@ class TestLTDETROrientedObjectDetectionTransform:
                 num_compared += 1
                 iou = (mask & expected).sum() / (mask | expected).sum()
                 assert iou > min_iou
+        assert num_compared > 0
+
+    @pytest.mark.parametrize("size", [(480, 480), (320, 640), (640, 320)])
+    def test___call____iou_crop_and_resize_keeps_shape(
+        self, size: tuple[int, int]
+    ) -> None:
+        transform = LTDETROrientedObjectDetectionTrainTransform(
+            _train_args(
+                image_size=size,
+                resize={"height": size[0], "width": size[1]},
+                random_iou_crop=LTDETROrientedObjectDetectionRandomIoUCropArgs(
+                    prob=1.0, sampler_options=[0.0], step_start=0, step_stop=None
+                ),
+            )
+        )
+        num_compared = 0
+        for _ in range(20):
+            output = transform(_input(_BOXES))
+
+            image = output["image"]
+            assert image.shape == (*size, 3)
+            for bbox, label in zip(output["bboxes"], output["class_labels"]):
+                _, _, w, h, angle = _BOXES[label]
+                _, _, out_w, out_h, out_angle = bbox
+                if out_w < out_h:
+                    out_w, out_h, out_angle = out_h, out_w, out_angle + np.pi / 2
+                # Crop sizes are rounded to pixels.
+                assert out_w / out_h == pytest.approx(w / h, rel=0.05)
+                angle_diff = (np.rad2deg(out_angle) - angle + 90) % 180 - 90
+                assert abs(angle_diff) < 1.5
+
+                mask = _get_mask(_get_corners(bbox), *image.shape[:2])
+                # The IoU is not reliable if only a small part is inside of the image.
+                if mask.sum() < 4000:
+                    continue
+                num_compared += 1
+                expected = image[..., label] > 0.5
+                assert (mask & expected).sum() / (mask | expected).sum() > 0.95
         assert num_compared > 0
 
     @pytest.mark.parametrize("size", [(480, 800), (720, 400)])
@@ -191,6 +233,7 @@ class TestLTDETROrientedObjectDetectionTransform:
         expected = [310 * scale_x, 70 * scale_y, 100 * scale_x, 30 * scale_y, 0.0]
         np.testing.assert_allclose(output["bboxes"], [expected], atol=1e-3)
 
+    @pytest.mark.parametrize("dtype", [np.uint8, np.float32])
     @pytest.mark.parametrize(
         "rotation_range, translation_range, scaling_range",
         [(0.0, (0.0, 0.0), (1.0, 1.0)), (10.0, (0.1, 0.1), (0.8, 1.2))],
@@ -200,6 +243,7 @@ class TestLTDETROrientedObjectDetectionTransform:
         rotation_range: float,
         translation_range: tuple[float, float],
         scaling_range: tuple[float, float],
+        dtype: type[Any],
     ) -> None:
         transform = LTDETROrientedObjectDetectionTrainTransform(
             _train_args(
@@ -216,7 +260,7 @@ class TestLTDETROrientedObjectDetectionTransform:
             )
         )
         for _ in range(5):
-            output = transform(_input(_BOXES))
+            output = transform(_input(_BOXES, dtype=dtype))
 
             image = output["image"]
             for label in range(len(_BOXES)):
@@ -306,6 +350,41 @@ class TestLTDETROrientedObjectDetectionTransform:
         assert isinstance(transform_args.normalize, NormalizeArgs)
         assert transform_args.normalize.mean == (0.430, 0.411, 0.296)
         assert transform_args.normalize.std == (0.213, 0.156, 0.143)
+
+    def test___call____val_float32_image(self) -> None:
+        transform_args = LTDETROrientedObjectDetectionValTransformArgs()
+        transform_args.resolve_auto(model_init_args={"patch_size": 16})
+        transform = LTDETROrientedObjectDetectionValTransform(transform_args)
+
+        expected = transform(_input(_BOXES))
+        output = transform(_input(_BOXES, dtype=np.float32))
+
+        assert output["image"].dtype == np.float32
+        # Resizing uint8 images rounds to 1 / 255 before the normalization.
+        np.testing.assert_allclose(output["image"], expected["image"], atol=0.02)
+        np.testing.assert_allclose(output["bboxes"], expected["bboxes"])
+
+    @pytest.mark.parametrize("step", [0, 500])
+    def test___call____default_augmentations_float32_image(self, step: int) -> None:
+        transform_args = LTDETROrientedObjectDetectionTrainTransformArgs(
+            image_size=(256, 256), normalize=None
+        )
+        transform_args.resolve_auto(model_init_args={})
+        transform_args.resolve_step_schedule(
+            total_steps=1000,
+            num_batches_per_epoch_per_device=10,
+            gradient_accumulation_steps=1,
+        )
+        transform = LTDETROrientedObjectDetectionTrainTransform(transform_args)
+        transform.set_step(step)
+
+        for _ in range(20):
+            image = transform(_input(_BOXES, dtype=np.float32))["image"]
+
+            assert image.dtype == np.float32
+            assert image.shape == (256, 256, 3)
+            assert image.min() >= 0.0
+            assert 0.2 < image.max() <= 1.0 + 1e-5
 
     def test_set_step__default_schedule(self) -> None:
         transform_args = LTDETROrientedObjectDetectionTrainTransformArgs()

@@ -24,6 +24,7 @@ from typing import (
     Mapping,
     Optional,
     Tuple,
+    TypeVar,
     cast,
 )
 
@@ -48,6 +49,7 @@ from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from typing_extensions import TypeAlias
 
 import lightly_train
+from lightly_train import _torch_helpers
 from lightly_train._commands import common_helpers
 from lightly_train._configs import validate
 from lightly_train._data import cache
@@ -147,6 +149,8 @@ except ImportError:
     mlflow = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+_ModuleT = TypeVar("_ModuleT", bound=Module)
 
 # Default drop_last of the train dataloader.
 TRAIN_DROP_LAST = True
@@ -1810,6 +1814,20 @@ def finetune_from_checkpoint(
             "Unexpected keys after loading checkpoint: %s",
             incompatible.unexpected_keys,
         )
+
+
+def convert_sync_batchnorm(model: _ModuleT, fabric: Fabric) -> _ModuleT:
+    """Convert BatchNorm layers to SyncBatchNorm for multi-GPU training.
+
+    Returns the model unchanged on a single device or if the devices are not CUDA.
+    """
+    # SyncBatchNorm raises an error in distributed training on CPU.
+    use_sync_batchnorm = fabric.device.type == "cuda" and fabric.world_size > 1
+    logger.debug(f"Using sync_batchnorm '{use_sync_batchnorm}'.")
+    if not use_sync_batchnorm:
+        return model
+
+    return _torch_helpers.convert_sync_batchnorm(model)
 
 
 def log_param_and_module_info(

@@ -35,11 +35,11 @@ from lightly_train._transforms.task_transform import (
 )
 from lightly_train._transforms.transform import (
     ChannelDropArgs,
+    FixedAspectRatioIoUCropArgs,
     MixUpArgs,
     MosaicArgs,
     NormalizeArgs,
     RandomFlipArgs,
-    RandomIoUCropArgs,
     RandomPhotometricDistortArgs,
     RandomRotate90Args,
     RandomRotationArgs,
@@ -84,7 +84,7 @@ class LTDETROrientedObjectDetectionTransformArgs(TaskTransformArgs):
     num_channels: int | Literal["auto"]
     photometric_distort: RandomPhotometricDistortArgs | None
     random_zoom_out: RandomZoomOutArgs | None
-    random_iou_crop: RandomIoUCropArgs | None
+    random_iou_crop: FixedAspectRatioIoUCropArgs | None
     random_flip: RandomFlipArgs | None
     random_rotate_90: RandomRotate90Args | None
     random_rotate: RandomRotationArgs | None
@@ -114,7 +114,9 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
     ) -> None:
         super().__init__(transform_args=transform_args)
         self.transform_args: LTDETROrientedObjectDetectionTransformArgs = transform_args
-        self._transform_compose = KeypointAwareStepScheduledCompose(transform_args)
+        self._transform_compose = KeypointAwareStepScheduledCompose(
+            transform_args, keypoints_are_box_corners=True
+        )
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)
@@ -175,9 +177,10 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
 
         # Some albumentations versions return lists instead of arrays.
         indices = np.array(transformed["indices"], dtype=np.int64)
-        corners = np.array(
+        points = np.array(
             [point[:2] for point in transformed["keypoints"]], dtype=np.float64
-        ).reshape(-1, 8)[indices]
+        )
+        corners = points.reshape(-1, 8)[indices]
         return {
             "image": transformed["image"],
             "bboxes": yolo_helpers.oriented_bbox_from_corners(corners),

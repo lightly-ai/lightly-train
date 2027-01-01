@@ -38,6 +38,9 @@ class RandomIoUCropBase(RandomCrop):  # type: ignore[misc]
             a cropped image.
         crop_trials: Number of trials for generating a crop.
         iou_trials: Number of trials for generating a crop with a valid IoU.
+        aspect_ratio: Width / height of all crops. If set, the scale is relative to the
+            largest crop with this aspect ratio that fits in the image, and
+            min_aspect_ratio and max_aspect_ratio are ignored.
     """
 
     def __init__(
@@ -50,6 +53,7 @@ class RandomIoUCropBase(RandomCrop):  # type: ignore[misc]
         crop_trials: int = 40,
         iou_trials: int = 1000,
         p: float = 1.0,
+        aspect_ratio: float | None = None,
     ):
         # Hardcode required args for RandomCrop, height and width will be set dynamically.
         if ALBUMENTATIONS_GEQ_1_4_21:
@@ -80,6 +84,7 @@ class RandomIoUCropBase(RandomCrop):  # type: ignore[misc]
         )
         self.crop_trials = crop_trials
         self.iou_trials = iou_trials
+        self.aspect_ratio = aspect_ratio
         self.p = p
 
 
@@ -93,6 +98,7 @@ def _get_crop_coords(
     crop_trials: int,
     iou_trials: int,
     orig_bboxes: NDArray[np.float32],
+    aspect_ratio: float | None = None,
 ) -> tuple[int, int, int, int]:
     """Find crop coordinates according to IoU constraints.
 
@@ -107,6 +113,7 @@ def _get_crop_coords(
         crop_trials: Number of trials for generating a crop.
         iou_trials: Number of trials for generating a crop with a valid IoU.
         orig_bboxes: Bounding boxes as ndarray of shape (N, 4), normalized [0, 1].
+        aspect_ratio: Fixed width / height of the crop, see RandomIoUCropBase.
 
     Returns:
         Crop coordinates as (x_min, y_min, x_max, y_max).
@@ -118,13 +125,18 @@ def _get_crop_coords(
             return (0, 0, orig_w, orig_h)
 
         for _ in range(crop_trials):
-            r = np.random.uniform(min_scale, max_scale, size=2)
-            new_w = int(orig_w * r[0])
-            new_h = int(orig_h * r[1])
-            aspect_ratio = new_w / new_h if new_h > 0 else 0.0
+            if aspect_ratio is None:
+                r = np.random.uniform(min_scale, max_scale, size=2)
+                new_w = int(orig_w * r[0])
+                new_h = int(orig_h * r[1])
+                new_aspect_ratio = new_w / new_h if new_h > 0 else 0.0
 
-            if not (min_aspect_ratio <= aspect_ratio <= max_aspect_ratio):
-                continue
+                if not (min_aspect_ratio <= new_aspect_ratio <= max_aspect_ratio):
+                    continue
+            else:
+                scale = np.random.uniform(min_scale, max_scale)
+                new_w = round(min(orig_w, orig_h * aspect_ratio) * scale)
+                new_h = round(min(orig_h, orig_w / aspect_ratio) * scale)
 
             r = np.random.uniform(0, 1, size=2)
             left = int((orig_w - new_w) * r[0])
@@ -175,6 +187,7 @@ class RandomIoUCropV3(RandomIoUCropBase):
                 crop_trials=self.crop_trials,
                 iou_trials=self.iou_trials,
                 orig_bboxes=orig_bboxes,
+                aspect_ratio=self.aspect_ratio,
             )
             return {"crop_coords": crop_coords, "pad_params": None}
         else:
@@ -209,6 +222,7 @@ class RandomIoUCropV2(RandomIoUCropBase):
                 crop_trials=self.crop_trials,
                 iou_trials=self.iou_trials,
                 orig_bboxes=orig_bboxes,
+                aspect_ratio=self.aspect_ratio,
             )
             params = params.copy()
             params.update(
@@ -288,6 +302,7 @@ class RandomIoUCropV1(RandomIoUCropBase):
                 crop_trials=self.crop_trials,
                 iou_trials=self.iou_trials,
                 orig_bboxes=orig_bboxes,
+                aspect_ratio=self.aspect_ratio,
             )
             params = params.copy()
             params.update(

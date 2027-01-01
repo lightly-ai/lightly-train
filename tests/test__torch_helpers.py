@@ -11,9 +11,12 @@ import os
 from pathlib import Path
 from typing import cast
 
+import pytest
 import torch
 from lightning_fabric import Fabric
+from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from pytorch_lightning.plugins.layer_sync import TorchSyncBatchNorm
 from torch import Tensor, nn
 
 from lightly_train import _torch_helpers
@@ -165,3 +168,71 @@ def test_load_checkpoint_metadata(tmp_path: Path) -> None:
     ckpt = _torch_helpers.load_checkpoint_metadata(ckpt_path)
     assert ckpt["step"] == 1
     assert ckpt["weight"].shape == (2,)
+
+
+@pytest.mark.requires("timm")
+def test_convert_sync_batchnorm__timm_batchnorm_act() -> None:
+    from timm.layers.norm_act import BatchNormAct2d, SyncBatchNormAct
+
+    model = nn.Sequential(
+        nn.Conv2d(3, 4, 1), BatchNormAct2d(4), nn.BatchNorm2d(4)
+    ).eval()
+    x = torch.randn(2, 3, 8, 8)
+    expected = model(x)
+    state_dict_keys = list(model.state_dict())
+
+    converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    assert isinstance(converted[1], SyncBatchNormAct)
+    assert type(converted[2]) is nn.SyncBatchNorm
+    assert list(converted.state_dict()) == state_dict_keys
+    torch.testing.assert_close(converted(x), expected)
+
+
+def test_convert_sync_batchnorm__reverted_by_lightning() -> None:
+    plugin = TorchSyncBatchNorm()
+    model = nn.Sequential(nn.Conv2d(3, 4, 1), nn.BatchNorm2d(4))
+    reverted = plugin.revert(plugin.apply(model))
+    assert isinstance(reverted, nn.Sequential)
+    assert not isinstance(reverted[1], nn.SyncBatchNorm)
+
+    converted = _torch_helpers.convert_sync_batchnorm(reverted)
+
+    assert type(converted[1]) is nn.SyncBatchNorm
+
+
+def test_convert_sync_batchnorm__custom_subclass(caplog: LogCaptureFixture) -> None:
+    class CustomForward(nn.BatchNorm2d):
+        def forward(self, input: Tensor) -> Tensor:
+            return super().forward(input).relu()
+
+    class CustomTrain(nn.BatchNorm2d):
+        def train(self, mode: bool = True) -> CustomTrain:
+            return super().train(False)
+
+    layers = [CustomForward(4), CustomTrain(4), nn.SyncBatchNorm(4)]
+    model = nn.Sequential(*layers, nn.BatchNorm2d(4))
+
+    with caplog.at_level("WARNING"):
+        converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    assert all(converted[i] is layer for i, layer in enumerate(layers))
+    assert type(converted[3]) is nn.SyncBatchNorm
+    assert "CustomForward" in caplog.text
+    assert "CustomTrain" in caplog.text
+
+
+def test_convert_sync_batchnorm__shared_layer() -> None:
+    bn = nn.BatchNorm2d(4).eval()
+    model = nn.Sequential(nn.Sequential(bn), nn.ModuleList([bn, bn]))
+
+    converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    layers = [
+        m
+        for _, m in converted.named_modules(remove_duplicate=False)
+        if isinstance(m, nn.SyncBatchNorm)
+    ]
+    assert len(layers) == 3
+    assert all(layer is layers[0] for layer in layers)
+    assert not layers[0].training

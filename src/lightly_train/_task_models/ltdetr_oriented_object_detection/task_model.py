@@ -17,9 +17,15 @@ from torch import Tensor
 from typing_extensions import Self, override
 
 from lightly_train._export.export import assert_query_outputs_close
-from lightly_train._export.export_onnx import (
-    ONNXExportMixin,
-    ONNXExportPrecisionPolicy,
+from lightly_train._export.export_migraphx import MIGraphXExportMixin
+from lightly_train._export.export_onnx import ONNXExportPrecisionPolicy
+from lightly_train._export.export_openvino import (
+    OpenVINOExportMixin,
+    OpenVINOExportPolicy,
+)
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportMixin,
+    TensorRTExportPolicy,
 )
 from lightly_train._models import package_helpers
 from lightly_train._models.dinov3.dinov3_package import DINOV3_PACKAGE
@@ -54,7 +60,9 @@ from lightly_train.types import PathLike
 logger = logging.getLogger(__name__)
 
 
-class LTDETROrientedObjectDetection(TaskModel, ONNXExportMixin):
+class LTDETROrientedObjectDetection(
+    TaskModel, MIGraphXExportMixin, TensorRTExportMixin, OpenVINOExportMixin
+):
     model_suffix = "ltdetr-obb"
 
     def __init__(
@@ -154,7 +162,6 @@ class LTDETROrientedObjectDetection(TaskModel, ONNXExportMixin):
             load_weights=load_weights,
         )
         assert isinstance(backbone, DinoVisionTransformer)
-        backbone.mask_token.requires_grad = False
         self.backbone: DINOSTAs = DINOSTAs(
             model_wrapper=DINOv3ViTModelWrapper(backbone),
             **config.backbone_wrapper.model_dump(exclude={"conv_inplane_factor"}),
@@ -206,6 +213,20 @@ class LTDETROrientedObjectDetection(TaskModel, ONNXExportMixin):
     @property
     def onnx_export_precision_policy(self) -> ONNXExportPrecisionPolicy:
         return ONNXExportPrecisionPolicy(fp32_onnx_op_types=("Softmax", "MatMul"))
+
+    def tensorrt_export_policy(
+        self, precision: Literal["fp32", "fp16"]
+    ) -> TensorRTExportPolicy:
+        return self._config.tensorrt_export_policy(precision=precision)
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        return self._config.openvino_export_policy()
+
+    def preprocess_calibration_image(self, image: PathLike) -> dict[str, Tensor]:
+        images, _ = self.preprocessor.preprocess(
+            [image], device=torch.device("cpu"), dtype=torch.float32
+        )
+        return {"images": images}
 
     def verify_export_outputs(
         self,

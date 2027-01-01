@@ -17,7 +17,10 @@ from torch.nn import functional as F
 
 from lightly_train._checkpoint import CheckpointLightlyTrain
 from lightly_train._export.export_migraphx import MIGraphXExportMixin
-from lightly_train._export.export_openvino import OpenVINOExportMixin
+from lightly_train._export.export_openvino import (
+    OpenVINOExportMixin,
+    OpenVINOExportPolicy,
+)
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
@@ -126,6 +129,16 @@ class ImageEmbedding(
     ) -> TensorRTExportPolicy:
         # TODO(Lionel, 12/2026): Let users select the layers that stay in FP32.
         return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
+
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        return OpenVINOExportPolicy()
+
+    def preprocess_calibration_image(self, image: PathLike) -> dict[str, Tensor]:
+        return {
+            "images": self.preprocessor.preprocess(
+                [image], device=torch.device("cpu"), dtype=torch.float32
+            )
+        }
 
     def verify_export_outputs(
         self,

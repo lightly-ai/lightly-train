@@ -36,7 +36,7 @@ from lightly_train._task_models.oriented_object_detection_components.box_distanc
 )
 from lightly_train.types import OrientedObjectDetectionBatch
 
-_MODEL_NAME = "dinov3/vitt16-notpretrained-ltdetr-obb"
+_MODEL_NAME = "dinov3/_vittest16-ltdetr-obb"
 
 
 def _create_data_args() -> YOLOOrientedObjectDetectionDataArgs:

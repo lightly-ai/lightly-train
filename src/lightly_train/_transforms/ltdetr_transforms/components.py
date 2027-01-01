@@ -8,7 +8,8 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Callable, Sequence
+from collections.abc import Sequence
+from typing import Any, Callable
 
 import numpy as np
 from albumentations import (
@@ -101,7 +102,6 @@ class StepScheduledCompose:
             self._transform_parts["resize"] = ShrinkLargeImages(
                 max_height=max_size[0], max_width=max_size[1]
             )
-            self._transform_parts["to_float"] = None
             self._transform_parts["normalize"] = None
             if self._bbox_params is not None:
                 # These limits refer to the final size. Only drop degenerate boxes, they
@@ -276,9 +276,27 @@ class StepScheduledCompose:
 
 
 class KeypointAwareStepScheduledCompose(StepScheduledCompose):
+    def __init__(
+        self,
+        transform_args: LTDETRTransformArgs,
+        keypoints_are_box_corners: bool = False,
+    ) -> None:
+        """
+        Args:
+            keypoints_are_box_corners:
+                If False, flips and rotations move keypoints as pixel indices, like in
+                COCO: 0 is the first pixel and width - 1 the last one. If True, they
+                move keypoints like boxes, which use 0 and width.
+        """
+        super().__init__(transform_args)
+        self._keypoints_are_box_corners = keypoints_are_box_corners
+
     def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
+        transforms = super()._build_transform(key).transforms
+        if self._keypoints_are_box_corners:
+            transforms = _align_keypoints_with_bboxes(transforms)
         return Compose(
-            _align_keypoints_with_bboxes(super()._build_transform(key).transforms),
+            transforms,
             bbox_params=self.transform_args.bbox_params,
             # Keep all keypoints to preserve the alignment with the instances.
             keypoint_params=KeypointParams(format="xy", remove_invisible=False),

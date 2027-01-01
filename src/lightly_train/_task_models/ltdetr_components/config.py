@@ -15,6 +15,7 @@ from pydantic import Field
 from typing_extensions import Annotated
 
 from lightly_train._configs.config import ConfigsNamespace, PydanticConfig
+from lightly_train._export.export_openvino import OpenVINOExportPolicy
 from lightly_train._export.export_tensorrt import TensorRTExportPolicy
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
@@ -165,6 +166,23 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
         act: str = "silu"
         upsample: bool = True
 
+    # Same size as the encoder of RiO-DETR-X:
+    # https://github.com/RicePasteM/RiO-DETR/blob/main/configs/rtdetrv2_obb/rtdetrv2_obb_hgnetv2_x_dota_1_ss.yml
+    class ViTSmallPlusOBB(HybridEncoderConfig):
+        in_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 384
+        use_encoder_idx: list[int] = [2]
+        num_encoder_layers: int = 1
+        nhead: int = 8
+        dim_feedforward: int = 2048
+        dropout: float = 0.0
+        enc_act: str = "gelu"
+        expansion: float = 1.0
+        depth_mult: float = 0.67
+        act: str = "silu"
+        upsample: bool = True
+
     class DINOv2ViTSmallNoRegistersLegacy(HybridEncoderConfig):
         in_channels: list[int] = [384, 384, 384]
         feat_strides: list[int] = [14, 14, 14]
@@ -217,10 +235,6 @@ class LTDETRHybridEncoderConfig(ConfigsNamespace):
         depth_mult: float = 1.0
         act: str = "silu"
         upsample: bool = True
-
-    class ViTLargeOBB(ViTLarge):
-        hidden_dim: int = 384
-        dim_feedforward: int = 2048
 
     class ViTGiant(HybridEncoderConfig):
         in_channels: list[int] = [1536, 1536, 1536]
@@ -375,16 +389,16 @@ class LTDETRRTDETRTransformerv2Config(ConfigsNamespace):
 class RTDETRTransformerv2OBBConfig(PydanticConfig):
     decoder_name: Literal["rtdetrv2_obb"] = "rtdetrv2_obb"
     feat_channels: list[int]
-    feat_strides: list[int] | Literal["auto"] = "auto"
+    feat_strides: list[int] | Literal["auto"]
     hidden_dim: int
     num_levels: int = 3
     num_layers: int
-    num_queries: int = 300
+    num_queries: int
     num_denoising: int = 100
     label_noise_ratio: float = 0.5
     box_noise_scale: float = 1.0
     eval_idx: int = -1
-    num_points: list[int] = Field(default_factory=lambda: [4, 4, 4])
+    num_points: list[int]
     dim_feedforward: int
 
     def resolve_auto(self, patch_size: int | None) -> None:
@@ -398,17 +412,40 @@ class RTDETRTransformerv2OBBConfig(PydanticConfig):
 class LTDETRRTDETRTransformerv2OBBConfig(ConfigsNamespace):
     class ViTTest(RTDETRTransformerv2OBBConfig):
         feat_channels: list[int] = [8, 8, 8]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 8
         num_layers: int = 2
         num_queries: int = 20
+        num_points: list[int] = [4, 4, 4]
         dim_feedforward: int = 32
 
-    # Same size as the X model of RiO-DETR.
-    class ViTLarge(RTDETRTransformerv2OBBConfig):
+    class ViTTiny(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [192, 192, 192]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 192
+        num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 512
+
+    # Same size as the decoder of RiO-DETR-X.
+    class ViTSmallPlus(RTDETRTransformerv2OBBConfig):
         feat_channels: list[int] = [384, 384, 384]
+        feat_strides: list[int] | Literal["auto"] = "auto"
         hidden_dim: int = 384
         num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
         dim_feedforward: int = 2048
+
+    class ViTLarge(RTDETRTransformerv2OBBConfig):
+        feat_channels: list[int] = [1024, 1024, 1024]
+        feat_strides: list[int] | Literal["auto"] = "auto"
+        hidden_dim: int = 1024
+        num_layers: int = 4
+        num_queries: int = 300
+        num_points: list[int] = [4, 4, 4]
+        dim_feedforward: int = 8192
 
 
 class DFINETransformerConfig(PydanticConfig):
@@ -656,6 +693,15 @@ class LTDETRRTDETRBackboneWrapperConfig(ConfigsNamespace):
         project_features: bool = True
         resize_features: bool = True
 
+    class ViTSmallPlusOBB(RTDETRBackboneWrapperConfig):
+        interaction_indexes: list[int] = [5, 8, 11]
+        finetune: bool = True
+        use_sta: bool = True
+        conv_inplane_factor: int = 2
+        hidden_dim: int = 384
+        project_features: bool = True
+        resize_features: bool = True
+
     class ViTBase(RTDETRBackboneWrapperConfig):
         interaction_indexes: list[int] = [5, 8, 11]
         finetune: bool = True
@@ -835,6 +881,24 @@ class LTDETRConfig(PydanticConfig):
         self, *, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy: ...
 
+    def openvino_export_policy(self) -> OpenVINOExportPolicy:
+        if self.backbone_name.startswith("dinov2/"):
+            return OpenVINOExportPolicy(
+                int8_float_modules=("encoder", "decoder"), int8_accurate=False
+            )
+        if self.backbone_name.startswith("dinov3/") and "vit" in self.backbone_name:
+            return OpenVINOExportPolicy(
+                int8_float_modules=(
+                    # The query and key values of the first blocks are too large for
+                    # int8.
+                    "backbone._model_wrapper._model.blocks.0.attn",
+                    "backbone._model_wrapper._model.blocks.1.attn",
+                    # The deformable cross-attention computes sampling locations.
+                    "decoder.decoder.layers.*.cross_attn",
+                )
+            )
+        return OpenVINOExportPolicy()
+
 
 class LTDETRBaseConfig(ConfigsNamespace):
     class CNNLarge(LTDETRConfig):
@@ -961,6 +1025,23 @@ class LTDETRBaseConfig(ConfigsNamespace):
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
             default_factory=LTDETRPostProcessorConfig.Generic
         )
+
+    class ViTSmallPlusOBB(LTDETRConfig):
+        hybrid_encoder: HybridEncoderConfig = Field(
+            default_factory=LTDETRHybridEncoderConfig.ViTSmallPlusOBB
+        )
+        rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
+            default_factory=LTDETRPostProcessorConfig.Generic
+        )
+
+        def tensorrt_export_policy(
+            self, *, precision: Literal["fp32", "fp16"]
+        ) -> TensorRTExportPolicy:
+            # DINOv3 ViT-S overflows in FP16 attention. A strongly-typed network
+            # keeps the FP32 attention scores from the ONNX export.
+            return TensorRTExportPolicy(
+                strongly_typed=precision == "fp16", fp32_attention_scores=False
+            )
 
     class DINOv2ViTSmallNoRegistersLegacy(LTDETRConfig):
         hybrid_encoder: HybridEncoderConfig = Field(
