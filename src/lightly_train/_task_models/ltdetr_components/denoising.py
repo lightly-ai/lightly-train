@@ -135,13 +135,6 @@ def get_contrastive_denoising_queries(
         input_query_bbox = box_xyxy_to_cxcywh(known_bbox)
         input_query_bbox_unact = inverse_sigmoid(input_query_bbox)
 
-    attn_mask = get_attention_mask(
-        num_groups=num_group,
-        group_size=2 * max_gt_num,
-        num_queries=num_queries,
-        device=device,
-    )
-
     dn_meta = {
         "dn_positive_idx": dn_positive_idx,
         "dn_num_group": num_group,
@@ -151,19 +144,26 @@ def get_contrastive_denoising_queries(
     return DenoisingQueries(
         labels=input_query_class,
         boxes_unact=input_query_bbox_unact,
-        attn_mask=attn_mask,
+        # Every group has a positive and a negative query for each box.
+        attn_mask=get_attention_mask(
+            num_groups=num_group,
+            group_size=2 * max_gt_num,
+            num_queries=num_queries,
+            device=device,
+        ),
         meta=dn_meta,
     )
 
 
 def get_attention_mask(
-    *, num_groups: int, group_size: int, num_queries: int, device: torch.device
+    num_groups: int, group_size: int, num_queries: int, device: torch.device
 ) -> Tensor:
-    """Returns a mask that is True where attention is blocked.
+    """Returns a mask that is True where a query (row) must not see another (column).
 
-    - Matching queries cannot see denoising queries.
-    - Denoising queries can see their own group and the matching queries.
+    Denoising queries only see their own group and the matching queries. Matching
+    queries don't see the denoising queries because they contain the targets.
     """
-    group = torch.arange(num_groups, device=device).repeat_interleave(group_size)
-    group = torch.cat([group, group.new_full((num_queries,), num_groups)])
-    return (group[:, None] != group) & (group < num_groups)
+    group_idx = torch.arange(num_groups, device=device).repeat_interleave(group_size)
+    # Matching queries come after the denoising queries and have no group.
+    group_idx = torch.cat([group_idx, group_idx.new_full((num_queries,), -1)])
+    return (group_idx[:, None] != group_idx[None, :]) & (group_idx >= 0)
