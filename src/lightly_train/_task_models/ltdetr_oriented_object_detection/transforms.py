@@ -26,11 +26,11 @@ from lightly_train._transforms.ltdetr_transforms.utils import (
     resolve_ltdetr_step_schedule_for_augmentation,
 )
 from lightly_train._transforms.transform import (
+    FixedAspectRatioIoUCropArgs,
     MixUpArgs,
     MosaicArgs,
     NormalizeArgs,
     RandomFlipArgs,
-    RandomIoUCropArgs,
     RandomPhotometricDistortArgs,
     RandomRotate90Args,
     RandomRotationArgs,
@@ -60,12 +60,11 @@ class LTDETROrientedObjectDetectionRandomZoomOutArgs(RandomZoomOutArgs):
     step_stop: int | Literal["auto"] | None = "auto"
 
 
-class LTDETROrientedObjectDetectionRandomIoUCropArgs(RandomIoUCropArgs):
+# The crop has the aspect ratio of the output. Otherwise, the resize shears rotated boxes.
+class LTDETROrientedObjectDetectionRandomIoUCropArgs(FixedAspectRatioIoUCropArgs):
     prob: float = 0.8
     min_scale: float = 0.3
     max_scale: float = 1.0
-    min_aspect_ratio: float = 0.5
-    max_aspect_ratio: float = 2.0
     sampler_options: Sequence[float] | None = None
     crop_trials: int = 40
     iou_trials: int = 1000

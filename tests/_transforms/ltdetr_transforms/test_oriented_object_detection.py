@@ -172,6 +172,44 @@ class TestLTDETROrientedObjectDetectionTransform:
                 assert iou > min_iou
         assert num_compared > 0
 
+    @pytest.mark.parametrize("size", [(480, 480), (320, 640), (640, 320)])
+    def test___call____iou_crop_and_resize_keeps_shape(
+        self, size: tuple[int, int]
+    ) -> None:
+        transform = LTDETROrientedObjectDetectionTrainTransform(
+            _train_args(
+                image_size=size,
+                resize={"height": size[0], "width": size[1]},
+                random_iou_crop=LTDETROrientedObjectDetectionRandomIoUCropArgs(
+                    prob=1.0, sampler_options=[0.0], step_start=0, step_stop=None
+                ),
+            )
+        )
+        num_compared = 0
+        for _ in range(20):
+            output = transform(_input(_BOXES))
+
+            image = output["image"]
+            assert image.shape == (*size, 3)
+            for bbox, label in zip(output["bboxes"], output["class_labels"]):
+                _, _, w, h, angle = _BOXES[label]
+                _, _, out_w, out_h, out_angle = bbox
+                if out_w < out_h:
+                    out_w, out_h, out_angle = out_h, out_w, out_angle + np.pi / 2
+                # Crop sizes are rounded to pixels.
+                assert out_w / out_h == pytest.approx(w / h, rel=0.05)
+                angle_diff = (np.rad2deg(out_angle) - angle + 90) % 180 - 90
+                assert abs(angle_diff) < 1.5
+
+                mask = _get_mask(_get_corners(bbox), *image.shape[:2])
+                # The IoU is not reliable if only a small part is inside of the image.
+                if mask.sum() < 4000:
+                    continue
+                num_compared += 1
+                expected = image[..., label] > 0.5
+                assert (mask & expected).sum() / (mask | expected).sum() > 0.95
+        assert num_compared > 0
+
     @pytest.mark.parametrize("size", [(480, 800), (720, 400)])
     def test___call____flip_and_resize_is_exact(self, size: tuple[int, int]) -> None:
         height, width = size

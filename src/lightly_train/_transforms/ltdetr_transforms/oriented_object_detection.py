@@ -35,11 +35,11 @@ from lightly_train._transforms.task_transform import (
 )
 from lightly_train._transforms.transform import (
     ChannelDropArgs,
+    FixedAspectRatioIoUCropArgs,
     MixUpArgs,
     MosaicArgs,
     NormalizeArgs,
     RandomFlipArgs,
-    RandomIoUCropArgs,
     RandomPhotometricDistortArgs,
     RandomRotate90Args,
     RandomRotationArgs,
@@ -84,7 +84,7 @@ class LTDETROrientedObjectDetectionTransformArgs(TaskTransformArgs):
     num_channels: int | Literal["auto"]
     photometric_distort: RandomPhotometricDistortArgs | None
     random_zoom_out: RandomZoomOutArgs | None
-    random_iou_crop: RandomIoUCropArgs | None
+    random_iou_crop: FixedAspectRatioIoUCropArgs | None
     random_flip: RandomFlipArgs | None
     random_rotate_90: RandomRotate90Args | None
     random_rotate: RandomRotationArgs | None
