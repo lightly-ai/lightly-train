@@ -813,6 +813,25 @@ def test_get_optimizer__scheduler_modes(
     scheduler.load_state_dict(scheduler.state_dict())  # type: ignore[no-untyped-call]
 
 
+def test_get_optimizer__linear_without_warmup() -> None:
+    train_model = _create_train_model(
+        LTDETRObjectDetectionTrainArgs(
+            scheduler_name="linear",
+            lr_warmup_steps=0,
+        )
+    )
+    optimizer, scheduler = train_model.get_optimizer(
+        total_steps=1000,
+        effective_global_batch_size=16,
+    )
+
+    for _ in range(3):
+        for group in optimizer.param_groups:
+            assert group["lr"] == pytest.approx(group["initial_lr"])
+        optimizer.step()
+        scheduler.step()
+
+
 def test_get_optimizer__flat_cosine_raises_when_cosine_phase_collapses() -> None:
     train_model = _create_train_model(
         LTDETRObjectDetectionTrainArgs(
