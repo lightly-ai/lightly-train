@@ -22,7 +22,7 @@ class ActivationCheckpointingArgs(PydanticConfig):
 
     Activation checkpointing trades compute for memory by discarding intermediate
     activations during the forward pass and recomputing them during the backward
-    pass. This can significantly reduce peak GPU memory usage when pretraining
+    pass. This can significantly reduce peak GPU memory usage when training
     large vision transformer backbones.
 
     Attributes:
@@ -30,10 +30,11 @@ class ActivationCheckpointingArgs(PydanticConfig):
             Whether to enable activation checkpointing.
         every_n_blocks:
             Apply checkpointing every N blocks. 1 means all blocks are checkpointed.
-            Backbones with chunked blocks (DINOv2 with ``block_chunks > 0``, used by
-            ViT-L/14 and ViT-g/14) checkpoint whole chunks, so there ``every_n_blocks``
-            counts chunks and the effective granularity is
-            ``every_n_blocks * chunksize`` blocks.
+            When pretraining backbones with chunked blocks (DINOv2 with
+            ``block_chunks > 0``, used by ViT-L/14 and ViT-g/14), whole chunks are
+            checkpointed, so there ``every_n_blocks`` counts chunks and the effective
+            granularity is ``every_n_blocks * chunksize`` blocks. Object detection
+            always counts blocks.
     """
 
     enabled: bool = False

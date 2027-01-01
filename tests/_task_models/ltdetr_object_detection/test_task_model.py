@@ -1793,16 +1793,3 @@ def test_training_step__activation_checkpointing(model_name: str) -> None:
         for name, buffer in buffers.items():
             torch.testing.assert_close(ckpt_buffers[name], buffer, msg=name)
     assert num_recomputed_by_n[1] > num_recomputed_by_n[2] > 0
-
-
-def test_set_activation_checkpointing__unsupported_backbone() -> None:
-    model_name = "dinov3/convnext-tiny-notpretrained-ltdetr"
-    train_model = _create_train_model(
-        LTDETRObjectDetectionTrainArgs(), model_name=model_name
-    )
-    with pytest.raises(ValueError, match=f"not supported by model '{model_name}'"):
-        train_task_helpers.set_activation_checkpointing(
-            train_model=train_model,
-            model_name=model_name,
-            args=ActivationCheckpointingArgs(enabled=True),
-        )

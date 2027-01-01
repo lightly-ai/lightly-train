@@ -1606,10 +1606,7 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
-        if (
-            config.activation_checkpoint_args is not None
-            and config.activation_checkpoint_args.enabled
-        ):
+        if config.activation_checkpoint_args is not None:
             helpers.set_activation_checkpointing(
                 train_model=train_model,
                 model_name=config.model,

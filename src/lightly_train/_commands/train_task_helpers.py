@@ -1765,20 +1765,31 @@ def set_activation_checkpointing(
     Raises:
         ValueError: If the backbone does not support activation checkpointing.
     """
-    backbones = [
-        module
-        for module in train_model.get_task_model().modules()
-        if isinstance(module, SupportsActivationCheckpointing)
-    ]
-    if not backbones:
+    if not args.enabled:
+        if "every_n_blocks" in args.model_fields_set:
+            logger.warning(
+                "'every_n_blocks' in 'activation_checkpoint_args' has no effect because "
+                "activation checkpointing is disabled. Add 'enabled': True to enable it."
+            )
+        return
+    backbone = getattr(train_model.get_task_model(), "backbone", None)
+    checkpointable_modules = (
+        [
+            m
+            for m in backbone.modules()
+            if isinstance(m, SupportsActivationCheckpointing)
+        ]
+        if isinstance(backbone, Module)
+        else []
+    )
+    if not checkpointable_modules:
         raise ValueError(
-            f"Activation checkpointing is not supported by model '{model_name}'. Only "
-            "models with a ViT backbone (DINOv2, DINOv3, EdgeCrafter) support it. "
+            f"Activation checkpointing is not supported by model '{model_name}'. "
             "Remove 'activation_checkpoint_args' to train this model."
         )
-    for backbone in backbones:
-        backbone.set_activation_checkpointing(
-            enabled=args.enabled, every_n_blocks=args.every_n_blocks
+    for module in checkpointable_modules:
+        module.set_activation_checkpointing(
+            enabled=True, every_n_blocks=args.every_n_blocks
         )
 
 

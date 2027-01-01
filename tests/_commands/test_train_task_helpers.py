@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -16,6 +17,7 @@ import torch
 from lightning_fabric import Fabric
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from torch.nn import Module
 from torch.utils.data import (
     DistributedSampler,
     RandomSampler,
@@ -26,6 +28,7 @@ from torch.utils.data import (
 )
 
 import lightly_train
+from lightly_train._activation_checkpointing import ActivationCheckpointingArgs
 from lightly_train._commands.train_task_helpers import (
     BestAggregatedMetricValues,
     TrainBatchInfo,
@@ -40,6 +43,7 @@ from lightly_train._commands.train_task_helpers import (
     load_checkpoint,
     log_step,
     resume_from_checkpoint,
+    set_activation_checkpointing,
 )
 from lightly_train._data.task_dataset import TaskDataset
 from lightly_train._data.yolo_object_detection_dataset import (
@@ -1028,3 +1032,72 @@ def test_add_timer_logs__data_time(
         num_samples_per_step_global=4,
     )
     assert log_dict[f"profiling/{split}_data_time_sec"] == pytest.approx(expected)
+
+
+class _CheckpointableBackbone(Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.args: tuple[bool, int] | None = None
+
+    def set_activation_checkpointing(
+        self, enabled: bool, every_n_blocks: int = 1
+    ) -> None:
+        self.args = (enabled, every_n_blocks)
+
+
+def _make_train_model(mocker: MockerFixture, backbone: Module) -> Any:
+    task_model = Module()
+    task_model.backbone = backbone
+    # Only the backbone must be changed.
+    task_model.encoder = _CheckpointableBackbone()
+    train_model = mocker.Mock()
+    train_model.get_task_model.return_value = task_model
+    return train_model
+
+
+def test_set_activation_checkpointing(mocker: MockerFixture) -> None:
+    backbone = _CheckpointableBackbone()
+    train_model = _make_train_model(mocker, backbone=torch.nn.Sequential(backbone))
+
+    set_activation_checkpointing(
+        train_model=train_model,
+        model_name="model",
+        args=ActivationCheckpointingArgs(enabled=True, every_n_blocks=2),
+    )
+
+    assert backbone.args == (True, 2)
+    assert train_model.get_task_model().encoder.args is None
+
+
+def test_set_activation_checkpointing__unsupported_backbone(
+    mocker: MockerFixture,
+) -> None:
+    train_model = _make_train_model(mocker, backbone=torch.nn.Linear(1, 1))
+    # Models without support can be trained if checkpointing is disabled.
+    set_activation_checkpointing(
+        train_model=train_model,
+        model_name="model",
+        args=ActivationCheckpointingArgs(enabled=False),
+    )
+    with pytest.raises(ValueError, match="not supported by model 'model'"):
+        set_activation_checkpointing(
+            train_model=train_model,
+            model_name="model",
+            args=ActivationCheckpointingArgs(enabled=True),
+        )
+
+
+def test_set_activation_checkpointing__every_n_blocks_without_enabled(
+    mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    backbone = _CheckpointableBackbone()
+    with caplog.at_level(logging.WARNING):
+        set_activation_checkpointing(
+            train_model=_make_train_model(mocker, backbone=backbone),
+            model_name="model",
+            args=ActivationCheckpointingArgs(every_n_blocks=2),
+        )
+    assert backbone.args is None
+    assert (
+        "'every_n_blocks' in 'activation_checkpoint_args' has no effect" in caplog.text
+    )

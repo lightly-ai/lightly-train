@@ -83,7 +83,8 @@ which selects a model-dependent default value.
 
 To reduce memory usage, either decrease `batch_size` or increase
 [`gradient_accumulation_steps`](#gradient_accumulation_steps) and leave the other one on
-`"auto"`.
+`"auto"`. For object detection, [activation checkpointing](#activation_checkpoint_args)
+reduces memory usage without changing the batch size.
 
 ### `gradient_accumulation_steps`
 
@@ -104,7 +105,8 @@ model.
 Dictionary to configure activation checkpointing for object detection. Activation
 checkpointing reduces the GPU memory needed for training, but every training step takes
 longer: the intermediate results of the backbone are not kept in memory and are computed
-a second time in the backward pass. It does not change the training results.
+a second time in the backward pass. It does not change the training results. It has no
+effect if the backbone is frozen, because a frozen backbone has no backward pass.
 
 By default, activation checkpointing is disabled. Enable it if the training runs out of
 GPU memory and you want to keep the batch size:

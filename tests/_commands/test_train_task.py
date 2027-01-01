@@ -332,14 +332,20 @@ def test_train_object_detection__largest_scale_jitter_size_first(
 
 
 @pytest.mark.parametrize(
-    "activation_checkpoint_args, expected",
-    [(None, False), ({"enabled": False}, False), ({"enabled": True}, True)],
+    "activation_checkpoint_args, expected_num_checkpointed",
+    [
+        (None, 0),
+        ({"enabled": False}, 0),
+        # The backbone of the test model has 3 blocks.
+        ({"enabled": True}, 3),
+        ({"enabled": True, "every_n_blocks": 2}, 2),
+    ],
 )
 def test_train_object_detection__activation_checkpointing(
     tmp_path: Path,
     mocker: MockerFixture,
     activation_checkpoint_args: dict[str, Any] | None,
-    expected: bool,
+    expected_num_checkpointed: int,
 ) -> None:
     data = tmp_path / "data"
     helpers.create_yolo_object_detection_dataset(data, split_first=True, num_files=2)
@@ -365,7 +371,7 @@ def test_train_object_detection__activation_checkpointing(
     )
 
     assert training_step.call_count == 1
-    assert (checkpoint.call_count > 0) == expected
+    assert checkpoint.call_count == expected_num_checkpointed
 
 
 def test_train_instance_segmentation(
