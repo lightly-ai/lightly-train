@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Generator, TypeVar, cast
 
 import torch
 from torch import Tensor
-from torch.nn import Module, SyncBatchNorm
+from torch.nn import BatchNorm1d, BatchNorm2d, BatchNorm3d, Module, SyncBatchNorm
 from torch.nn.modules.batchnorm import _BatchNorm
 
 from lightly_train.types import PathLike
@@ -146,42 +146,54 @@ def total_gradient_norm(parameters: Iterable[Tensor]) -> Tensor:
 def convert_sync_batchnorm(model: _ModuleT) -> _ModuleT:
     """Convert BatchNorm layers to SyncBatchNorm.
 
-    Unknown BatchNorm subclasses with a custom forward are not converted.
+    Unknown BatchNorm subclasses are not converted.
     """
-    # torch<2.3 resets converted layers to train mode.
-    training = {name: module.training for name, module in model.named_modules()}
-    unsupported: set[str] = set()
-    model = cast(_ModuleT, _convert_sync_batchnorm(model, unsupported=unsupported))
-    for name, module in model.named_modules():
-        module.training = training[name]
+    converted: dict[Module, Module] = {}
+    model = cast(_ModuleT, _convert_sync_batchnorm(model, converted=converted))
+    unsupported = {
+        f"{type(module).__module__}.{type(module).__qualname__}"
+        for module in model.modules()
+        if isinstance(module, _BatchNorm) and not isinstance(module, SyncBatchNorm)
+    }
     if unsupported:
         logger.warning(
             f"Cannot convert custom BatchNorm layers {sorted(unsupported)} to "
-            "SyncBatchNorm because they override forward. Their statistics are not "
-            "synchronized across GPUs."
+            "SyncBatchNorm. Their statistics are not synchronized across GPUs."
         )
     return model
 
 
-def _convert_sync_batchnorm(module: Module, unsupported: set[str]) -> Module:
+def _convert_sync_batchnorm(module: Module, converted: dict[Module, Module]) -> Module:
     """Convert BatchNorm layers recursively.
 
-    Adds the class names of layers that cannot be converted to unsupported.
+    Maps visited modules to their replacements in converted to keep shared modules
+    shared.
     """
-    if isinstance(module, _BatchNorm) and not isinstance(module, SyncBatchNorm):
-        forward = type(module).forward
-        if forward is _BatchNorm.forward:
-            return cast(Module, SyncBatchNorm.convert_sync_batchnorm(module))  # type: ignore[no-untyped-call]
+    if module in converted:
+        return converted[module]
+
+    new_module = module
+    # Subclasses can change the behavior of the layer, which the conversion would drop.
+    if type(module) in (BatchNorm1d, BatchNorm2d, BatchNorm3d):
+        new_module = SyncBatchNorm.convert_sync_batchnorm(module)  # type: ignore[no-untyped-call]
+    elif isinstance(module, _BatchNorm):
         try:
             from timm.layers import norm_act
         except ImportError:
             pass
         else:
             # The torch conversion drops the activation of this layer.
-            if forward is norm_act.BatchNormAct2d.forward:
-                return cast(Module, norm_act.convert_sync_batchnorm(module))  # type: ignore[no-untyped-call]
-        unsupported.add(f"{type(module).__module__}.{type(module).__qualname__}")
+            if type(module) is norm_act.BatchNormAct2d:
+                new_module = norm_act.convert_sync_batchnorm(module)  # type: ignore[no-untyped-call]
+    # torch<2.3 resets converted layers to train mode.
+    new_module.training = module.training
+    converted[module] = new_module
 
-    for name, child in module.named_children():
-        module.add_module(name, _convert_sync_batchnorm(child, unsupported=unsupported))
-    return module
+    if new_module is module:
+        # named_children skips duplicates.
+        for name, child in list(module._modules.items()):
+            if child is not None:
+                module._modules[name] = _convert_sync_batchnorm(
+                    child, converted=converted
+                )
+    return new_module

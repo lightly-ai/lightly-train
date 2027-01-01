@@ -193,18 +193,33 @@ def test_convert_sync_batchnorm__custom_subclass(caplog: LogCaptureFixture) -> N
         def forward(self, input: Tensor) -> Tensor:
             return super().forward(input).relu()
 
-    class InheritedForward(nn.BatchNorm2d):
-        pass
+    class CustomTrain(nn.BatchNorm2d):
+        def train(self, mode: bool = True) -> CustomTrain:
+            return super().train(False)
 
-    custom = CustomForward(4)
-    model = nn.Sequential(custom, InheritedForward(4), nn.SyncBatchNorm(4))
-    sync = model[2]
+    layers = [CustomForward(4), CustomTrain(4), nn.SyncBatchNorm(4)]
+    model = nn.Sequential(*layers, nn.BatchNorm2d(4))
 
     with caplog.at_level("WARNING"):
         converted = _torch_helpers.convert_sync_batchnorm(model)
 
-    assert converted[0] is custom
-    assert type(converted[1]) is nn.SyncBatchNorm
-    assert converted[2] is sync
+    assert all(converted[i] is layer for i, layer in enumerate(layers))
+    assert type(converted[3]) is nn.SyncBatchNorm
     assert "CustomForward" in caplog.text
-    assert "InheritedForward" not in caplog.text
+    assert "CustomTrain" in caplog.text
+
+
+def test_convert_sync_batchnorm__shared_layer() -> None:
+    bn = nn.BatchNorm2d(4).eval()
+    model = nn.Sequential(nn.Sequential(bn), nn.ModuleList([bn, bn]))
+
+    converted = _torch_helpers.convert_sync_batchnorm(model)
+
+    layers = [
+        m
+        for _, m in converted.named_modules(remove_duplicate=False)
+        if isinstance(m, nn.SyncBatchNorm)
+    ]
+    assert len(layers) == 3
+    assert all(layer is layers[0] for layer in layers)
+    assert not layers[0].training
