@@ -54,6 +54,29 @@ def autocast_disabled(device_type: str) -> contextlib.AbstractContextManager[Non
         return contextlib.nullcontext()
 
 
+def is_cpu_autocast_enabled() -> bool:
+    """Returns whether autocast is enabled for the CPU."""
+    # torch<2.4 does not accept a device type and newer versions deprecate
+    # is_autocast_cpu_enabled.
+    try:
+        return torch.is_autocast_enabled("cpu")
+    except TypeError:
+        return torch.is_autocast_cpu_enabled()
+
+
+def call_in_fp32(module: Module, *args: Any) -> Any:
+    """Calls the module with its floating point weights cast to fp32."""
+    # Only cast if needed, so that fp32 models are traced and compiled as usual.
+    fp32_tensors = {
+        name: tensor.float()
+        for name, tensor in (*module.named_parameters(), *module.named_buffers())
+        if tensor.is_floating_point() and tensor.dtype != torch.float32
+    }
+    if not fp32_tensors:
+        return module(*args)
+    return torch.func.functional_call(module, fp32_tensors, args)
+
+
 def register_load_state_dict_pre_hook(
     module: Module,
     hook: Callable[[Module, dict[str, Any], str, Any, Any], None],

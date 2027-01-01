@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import cast
 
+import pytest
 import torch
 from lightning_fabric import Fabric
 from pytest_mock import MockerFixture
@@ -54,6 +55,35 @@ def test_autocast_disabled__unsupported_device(mocker: MockerFixture) -> None:
 
     with _torch_helpers.autocast_disabled("mps"):
         pass
+
+
+def test_is_cpu_autocast_enabled() -> None:
+    assert not _torch_helpers.is_cpu_autocast_enabled()
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert _torch_helpers.is_cpu_autocast_enabled()
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_call_in_fp32(dtype: torch.dtype) -> None:
+    module = nn.Linear(1, 1, bias=False).to(dtype)
+    nn.init.constant_(module.weight, 300)
+
+    out = _torch_helpers.call_in_fp32(module, torch.tensor([300.0]))
+
+    # 90000 overflows in fp16.
+    assert torch.equal(out, torch.tensor([90000.0]))
+    assert module.weight.dtype == dtype
+
+
+def test_call_in_fp32__fp32_module(mocker: MockerFixture) -> None:
+    functional_call = mocker.spy(torch.func, "functional_call")
+    module = nn.Linear(2, 2)
+    x = torch.ones(1, 2)
+
+    out = _torch_helpers.call_in_fp32(module, x)
+
+    assert torch.equal(out, module(x))
+    functional_call.assert_not_called()
 
 
 def test_update_momentum() -> None:

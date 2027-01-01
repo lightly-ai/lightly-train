@@ -395,7 +395,7 @@ class TransformerDecoder(nn.Module):
             with _torch_helpers.autocast_disabled(output.device.type):
                 output_fp32 = output.float()
                 ref_points_detach_fp32 = ref_points_detach.float()
-                bbox_delta_fp32 = bbox_head[i](output_fp32)
+                bbox_delta_fp32 = _torch_helpers.call_in_fp32(bbox_head[i], output_fp32)
 
                 inter_ref_bbox_fp32 = F.sigmoid(
                     bbox_delta_fp32 + inverse_sigmoid(ref_points_detach_fp32)
