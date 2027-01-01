@@ -81,8 +81,7 @@ class LTDETRInstanceSegmentation(
 
         Args:
             model_name:
-                The model name. For example ``"ltdetrv2-s"`` or
-                ``"edgecrafter/ecvitt-ltdetr"``.
+                The model name. For example ``"ltdetrv2-seg-s"``.
             classes:
                 A dict mapping class IDs to class names.
             image_size:

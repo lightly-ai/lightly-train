@@ -107,6 +107,9 @@ add-header:
 		-x src/lightly_train/_debug/huggingface_debug_utils.py \
 		-x src/lightly_train/_task_models/box_ops.py \
 		-x src/lightly_train/_task_models/ema.py \
+		-x src/lightly_train/_task_models/keypoint_detection_components/criterion.py \
+		-x src/lightly_train/_task_models/keypoint_detection_components/denoising.py \
+		-x src/lightly_train/_task_models/keypoint_detection_components/matcher.py \
 		-x src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py \
 		-x src/lightly_train/_task_models/ltdetr_components/denoising.py \
 		-x src/lightly_train/_task_models/ltdetr_components/dfine_criterion.py \
@@ -119,6 +122,7 @@ add-header:
 		-x src/lightly_train/_task_models/ltdetr_components/matcher.py \
 		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
 		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		-x src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py \
 		-x src/lightly_train/_task_models/ltdetr_components/utils.py \
 		-x src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-x src/lightly_train/_task_models/picodet_object_detection/csp_pan.py \
@@ -158,6 +162,7 @@ add-header:
 		src/lightly_train/_task_models/ltdetr_components/matcher.py \
 		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_criterion.py \
 		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_decoder.py \
+		src/lightly_train/_task_models/ltdetr_components/rtdetrv2_obb_decoder.py \
 		src/lightly_train/_task_models/ltdetr_components/utils.py \
 		src/lightly_train/_task_models/ltdetr_components/warmup.py \
 		-E py
@@ -186,6 +191,9 @@ add-header:
 	# Apply the Apache 2.0 license header to EdgeCrafter derived files
 	uv run --frozen licenseheaders -t dev_tools/edgecrafter_licenseheader.tmpl \
 		-f src/lightly_train/_models/ecvit/ecvit.py \
+		src/lightly_train/_task_models/keypoint_detection_components/criterion.py \
+		src/lightly_train/_task_models/keypoint_detection_components/denoising.py \
+		src/lightly_train/_task_models/keypoint_detection_components/matcher.py \
 		src/lightly_train/_task_models/keypoint_detection_components/pose_decoder.py \
 		-E py
 

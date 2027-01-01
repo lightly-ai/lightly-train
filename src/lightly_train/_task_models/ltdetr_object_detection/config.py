@@ -644,7 +644,9 @@ class LTDETRv2ConfigRegistry(ConfigsNamespace):
     # Legacy edgecrafter/ names are not listed but must stay registered because existing
     # checkpoints store them as model_name.
 
-    @LTDETR_MODEL_REGISTRY.register("dinov2/_vittest14-ltdetrv2")
+    @LTDETR_MODEL_REGISTRY.register(
+        "dinov2/_vittest14-ltdetrv2", include_in_model_list=False
+    )
     class ViTTestV2(LTDETRBaseConfig.ViTTest):
         version: Literal["v2"] = "v2"
         backbone_name: str = "dinov2/_vittest14"

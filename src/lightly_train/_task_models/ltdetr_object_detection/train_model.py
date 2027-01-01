@@ -191,7 +191,7 @@ class BaseLTDETRObjectDetectionTrainArgs(TrainModelArgs):
             return
 
         config = LTDETR_MODEL_REGISTRY.get(alias=model_name)()
-        assert config.transformer.decoder_name != "pose"
+        assert config.transformer.decoder_name in ("rtdetrv2", "dfine")
         self.decoder_name = config.transformer.decoder_name
 
 
