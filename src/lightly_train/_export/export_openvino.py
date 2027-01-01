@@ -33,11 +33,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Number of calibration images used to compare int8 models to the PyTorch model.
-MAX_VERIFY_IMAGES = 4
-# Int8 models with a small mAP loss have errors below 0.2, broken models above 2.
-MAX_INT8_RELATIVE_ERROR = 0.5
-
 
 @dataclass(frozen=True)
 class OpenVINOExportPolicy:
@@ -50,19 +45,11 @@ class OpenVINOExportPolicy:
     int8_accurate: bool = True
 
 
-class OpenVINOExportMixin(DynamoExportMixin):
+class OpenVINOExportMixin(DynamoExportMixin, calibration.CalibrationMixin):
     """Export task models with typed I/O to OpenVINO."""
 
     @abstractmethod
     def openvino_export_policy(self) -> OpenVINOExportPolicy: ...
-
-    @abstractmethod
-    def preprocess_calibration_image(self, image: PathLike) -> dict[str, Tensor]:
-        """Load an image for int8 calibration and preprocess it like in inference.
-
-        Returns:
-            Maps the model input names to float32 tensors on CPU with batch size 1.
-        """
 
     @torch.no_grad()
     def export_openvino(
@@ -248,34 +235,23 @@ class OpenVINOExportMixin(DynamoExportMixin):
 
             if precision == "int8":
                 assert calibration_images is not None
-                inputs = self._get_calibration_batch(
-                    images=calibration_images,
-                    batch_size=(
-                        min(len(calibration_images), MAX_VERIFY_IMAGES)
-                        if dynamic_batch_size
-                        else batch_size
+                self._verify_export(
+                    example_inputs=self._get_calibration_batch(
+                        images=calibration_images,
+                        batch_size=(
+                            min(len(calibration_images), calibration.MAX_VERIFY_IMAGES)
+                            if dynamic_batch_size
+                            else batch_size
+                        ),
                     ),
-                )
-                expected = module(**inputs)
-                _verify_int8_outputs(
-                    output_names=output_names,
-                    expected=[getattr(expected, name) for name in output_names],
-                    outputs=run_openvino(inputs),
+                    run_exported=run_openvino,
+                    int8=True,
                 )
             else:
                 self._verify_export(
                     example_inputs=example_inputs, run_exported=run_openvino
                 )
         logger.info(f"Successfully exported OpenVINO model to '{out}'")
-
-    def _get_calibration_batch(
-        self, *, images: Sequence[PathLike], batch_size: int
-    ) -> dict[str, Tensor]:
-        inputs = [
-            self.preprocess_calibration_image(images[i % len(images)])
-            for i in range(batch_size)
-        ]
-        return {name: torch.cat([x[name] for x in inputs]) for name in inputs[0]}
 
     def _quantize_openvino(
         self,
@@ -386,39 +362,3 @@ def _get_module_op_names(
             )
         op_names.extend(module_op_names)
     return op_names
-
-
-def _verify_int8_outputs(
-    *,
-    output_names: Sequence[str],
-    expected: Sequence[Tensor],
-    outputs: Sequence[Tensor],
-) -> None:
-    """Raise if outputs are invalid and warn if they differ a lot from the expected."""
-    for name, expected_output, output in zip(output_names, expected, outputs):
-        if output.shape != expected_output.shape:
-            raise AssertionError(
-                f"Shape of exported output '{name}' should be "
-                f"{tuple(expected_output.shape)} but is {tuple(output.shape)}."
-            )
-        if not output.isfinite().all():
-            raise AssertionError(f"Exported output '{name}' is not finite.")
-        error = _relative_error(name=name, expected=expected_output, output=output)
-        if error > MAX_INT8_RELATIVE_ERROR:
-            logger.warning(
-                f"Output '{name}' of the int8 model differs a lot from the original "
-                f"model on this device (relative error {error:.2f}). The predictions "
-                "are probably wrong. Measure the accuracy on the target device before "
-                "using the model."
-            )
-
-
-def _relative_error(*, name: str, expected: Tensor, output: Tensor) -> float:
-    expected, output = expected.float(), output.float()
-    if name == "logits":
-        expected, output = expected.sigmoid(), output.sigmoid()
-    if expected.ndim > 2:
-        # The order of the queries can differ.
-        expected, output = expected.sort(dim=1).values, output.sort(dim=1).values
-    difference = (output - expected).abs().sum()
-    return float(difference / expected.abs().sum().clamp(min=1e-6))

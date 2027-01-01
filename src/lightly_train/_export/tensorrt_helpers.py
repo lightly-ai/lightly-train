@@ -29,7 +29,7 @@ def export_tensorrt(
     *,
     export_onnx_fn: Callable[..., None],
     out: PathLike,
-    precision: Literal["auto", "fp32", "fp16"],
+    precision: Literal["auto", "fp32", "fp16", "int8"],
     model_dtype: torch.dtype,
     onnx_args: dict[str, Any] | None = None,
     max_batchsize: int = 1,
@@ -215,7 +215,11 @@ def export_tensorrt(
             "(FP16/precision-constraint flags not applied)."
         )
     # Use FP16 if requested and supported.
-    elif precision == "fp16" or (model_dtype == torch.float16 and precision == "auto"):
+    elif precision in ("fp16", "int8") or (
+        model_dtype == torch.float16 and precision == "auto"
+    ):
+        if precision == "int8":
+            config.set_flag(trt.BuilderFlag.INT8)
         if builder.platform_has_fast_fp16:
             config.set_flag(trt.BuilderFlag.FP16)
 

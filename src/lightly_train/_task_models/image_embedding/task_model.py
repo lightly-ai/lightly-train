@@ -24,6 +24,7 @@ from lightly_train._export.export_openvino import (
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
+    TensorRTInt8Policy,
 )
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._models.dinov2_vit.dinov2_vit import DINOv2ViTModelWrapper
@@ -129,6 +130,9 @@ class ImageEmbedding(
     ) -> TensorRTExportPolicy:
         # TODO(Lionel, 12/2026): Let users select the layers that stay in FP32.
         return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
+
+    def tensorrt_int8_policy(self) -> TensorRTInt8Policy:
+        return TensorRTInt8Policy()
 
     def openvino_export_policy(self) -> OpenVINOExportPolicy:
         return OpenVINOExportPolicy()

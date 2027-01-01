@@ -23,7 +23,10 @@ from lightly_train import __version__
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
-from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
+from lightly_train._export.onnx_helpers import (
+    TORCH_DIM_HINTS_AVAILABLE,
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+)
 from lightly_train._license import LICENSE_INFO
 from lightly_train._metrics.detection.task_metric import ObjectDetectionTaskMetricArgs
 from lightly_train._pre_post_processing.object_detection import (
@@ -470,6 +473,36 @@ def test_export_openvino__int8(tmp_path: Path, model_name: str) -> None:
     )
     assert outputs["logits"].shape[2] == 2
     assert outputs["boxes"].shape == (*outputs["logits"].shape[:2], 4)
+
+
+@pytest.mark.requires("onnx", "onnxruntime", "onnxslim", TORCH_ONNX_DYNAMO_AVAILABLE)
+def test_export_tensorrt__int8(tmp_path: Path, mocker: MockerFixture) -> None:
+    """Checks the quantized ONNX model. Building the engine requires TensorRT."""
+    import onnx
+
+    export = mocker.patch(
+        "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+    )
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    model = PicoDetObjectDetection(
+        model_name="picodet/s-416",
+        image_size=(256, 256),
+        num_classes=2,
+        classes={0: "car", 1: "person"},
+        load_weights=False,
+    )
+    model.export_tensorrt(
+        out=tmp_path / "model.engine",
+        precision="int8",
+        calibration_data=tmp_path / "images",
+        verify=False,
+    )
+    kwargs = export.call_args.kwargs
+    onnx_args = {**kwargs["onnx_args"], "verify": True}
+    kwargs["export_onnx_fn"](out=tmp_path / "model.onnx", **onnx_args)
+
+    nodes = onnx.load(tmp_path / "model.onnx").graph.node
+    assert "QuantizeLinear" in [node.op_type for node in nodes]
 
 
 def test_predict_batch__composes_stages_in_order(mocker: MockerFixture) -> None:

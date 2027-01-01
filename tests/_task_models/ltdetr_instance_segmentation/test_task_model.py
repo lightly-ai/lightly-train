@@ -18,7 +18,10 @@ from lightning_utilities.core.imports import RequirementCache
 from pytest_mock import MockerFixture
 from torch import Tensor, nn
 
-from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
+from lightly_train._export.onnx_helpers import (
+    TORCH_DIM_HINTS_AVAILABLE,
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+)
 from lightly_train._pre_post_processing.instance_segmentation import (
     InstanceSegmentationBatchOutput,
     InstanceSegmentationPrediction,
@@ -590,6 +593,31 @@ def test_export_openvino__int8(
         {"images": torch.rand(1, 3, 256, 256).numpy()}
     )
     assert outputs["mask_logits"].shape == (1, model.num_top_queries, 64, 64)
+
+
+@pytest.mark.requires("onnx", "onnxruntime", "onnxslim", TORCH_ONNX_DYNAMO_AVAILABLE)
+def test_export_tensorrt__int8(
+    model: LTDETRInstanceSegmentation, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Checks the quantized ONNX model. Building the engine requires TensorRT."""
+    import onnx
+
+    export = mocker.patch(
+        "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+    )
+    helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+    model.export_tensorrt(
+        out=tmp_path / "model.engine",
+        precision="int8",
+        calibration_data=tmp_path / "images",
+        verify=False,
+    )
+    kwargs = export.call_args.kwargs
+    onnx_args = {**kwargs["onnx_args"], "verify": True}
+    kwargs["export_onnx_fn"](out=tmp_path / "model.onnx", **onnx_args)
+
+    nodes = onnx.load(tmp_path / "model.onnx").graph.node
+    assert "QuantizeLinear" in [node.op_type for node in nodes]
 
 
 # migraphx is installed with apt and has no package metadata.

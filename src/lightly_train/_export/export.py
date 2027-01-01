@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import fields
 from typing import Callable
 
 import torch
@@ -22,6 +25,11 @@ from lightly_train._license import LICENSE_INFO
 from lightly_train._task_models import task_model_io
 from lightly_train._task_models.task_model import TaskModel
 from lightly_train._task_models.task_model_io import BaseModelOutput, ModelInputSpec
+
+logger = logging.getLogger(__name__)
+
+# Int8 models with a small mAP loss have errors below 0.2, broken models above 2.
+MAX_INT8_RELATIVE_ERROR = 0.5
 
 
 class DynamoExportMixin(ABC):
@@ -116,8 +124,11 @@ class DynamoExportMixin(ABC):
         *,
         example_inputs: dict[str, Tensor],
         run_exported: Callable[[dict[str, Tensor]], list[Tensor]],
+        int8: bool = False,
     ) -> None:
         """Compare the exported model against a float32 CPU reference.
+
+        For ``int8``, large differences only log a warning.
 
         ``run_exported`` receives the example inputs on CPU and returns the outputs of
         the exported model in the field order of the task model output.
@@ -146,6 +157,13 @@ class DynamoExportMixin(ABC):
                 f"Number of exported outputs should be {len(reference_values)} but is "
                 f"{len(exported_values)}"
             )
+        if int8:
+            _verify_int8_outputs(
+                output_names=[field.name for field in fields(reference_output)],
+                expected=reference_values,
+                outputs=exported_values,
+            )
+            return
         exported_output = task_model_io._model_output_unflatten(
             exported_values, context, output_type=type(reference_output)
         )
@@ -197,3 +215,39 @@ def assert_query_outputs_close(
                 atol=1e-1,
                 rtol=0.0,
             )
+
+
+def _verify_int8_outputs(
+    *,
+    output_names: Sequence[str],
+    expected: Sequence[Tensor],
+    outputs: Sequence[Tensor],
+) -> None:
+    """Raise if outputs are invalid and warn if they differ a lot from the expected."""
+    for name, expected_output, output in zip(output_names, expected, outputs):
+        if output.shape != expected_output.shape:
+            raise AssertionError(
+                f"Shape of exported output '{name}' should be "
+                f"{tuple(expected_output.shape)} but is {tuple(output.shape)}."
+            )
+        if not output.isfinite().all():
+            raise AssertionError(f"Exported output '{name}' is not finite.")
+        error = _relative_error(name=name, expected=expected_output, output=output)
+        if error > MAX_INT8_RELATIVE_ERROR:
+            logger.warning(
+                f"Output '{name}' of the int8 model differs a lot from the original "
+                f"model on this device (relative error {error:.2f}). The predictions "
+                "are probably wrong. Measure the accuracy on the target device before "
+                "using the model."
+            )
+
+
+def _relative_error(*, name: str, expected: Tensor, output: Tensor) -> float:
+    expected, output = expected.float(), output.float()
+    if name == "logits":
+        expected, output = expected.sigmoid(), output.sigmoid()
+    if expected.ndim > 2:
+        # The order of the queries can differ.
+        expected, output = expected.sort(dim=1).values, output.sort(dim=1).values
+    difference = (output - expected).abs().sum()
+    return float(difference / expected.abs().sum().clamp(min=1e-6))

@@ -16,7 +16,10 @@ from typing_extensions import Annotated
 
 from lightly_train._configs.config import ConfigsNamespace, PydanticConfig
 from lightly_train._export.export_openvino import OpenVINOExportPolicy
-from lightly_train._export.export_tensorrt import TensorRTExportPolicy
+from lightly_train._export.export_tensorrt import (
+    TensorRTExportPolicy,
+    TensorRTInt8Policy,
+)
 from lightly_train._export.onnx_helpers import check_model_input_spec_requirements
 from lightly_train._task_models.task_model_io import ModelInputSpec, TensorSpec
 
@@ -898,6 +901,26 @@ class LTDETRConfig(PydanticConfig):
                 )
             )
         return OpenVINOExportPolicy()
+
+    def tensorrt_int8_policy(self) -> TensorRTInt8Policy:
+        if self.backbone_name.startswith("dinov2/"):
+            return TensorRTInt8Policy(
+                float_modules=("encoder", "decoder"), smooth_quant=True, accurate=False
+            )
+        if self.backbone_name.startswith("edgecrafter/"):
+            return TensorRTInt8Policy(
+                float_modules=("decoder.*_head",), smooth_quant=True
+            )
+        if self.backbone_name.startswith("dinov3/") and "vit" in self.backbone_name:
+            return TensorRTInt8Policy(
+                float_modules=(
+                    "backbone._model_wrapper._model.blocks.0",
+                    "backbone._model_wrapper._model.blocks.1",
+                    "decoder",
+                ),
+                smooth_quant=True,
+            )
+        return TensorRTInt8Policy(float_modules=("decoder",))
 
 
 class LTDETRBaseConfig(ConfigsNamespace):

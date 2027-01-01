@@ -7,13 +7,40 @@
 #
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from pathlib import Path
+
+import torch
+from torch import Tensor
 
 from lightly_train._data import file_helpers
 from lightly_train.types import ImageFilename, PathLike
 
 MAX_CALIBRATION_IMAGES = 300
+# Number of calibration images used to compare int8 models to the PyTorch model.
+MAX_VERIFY_IMAGES = 4
+
+
+class CalibrationMixin(ABC):
+    """Provides model inputs for int8 exports."""
+
+    @abstractmethod
+    def preprocess_calibration_image(self, image: PathLike) -> dict[str, Tensor]:
+        """Load an image for int8 calibration and preprocess it like in inference.
+
+        Returns:
+            Maps the model input names to float32 tensors on CPU with batch size 1.
+        """
+
+    def _get_calibration_batch(
+        self, *, images: Sequence[PathLike], batch_size: int
+    ) -> dict[str, Tensor]:
+        inputs = [
+            self.preprocess_calibration_image(images[i % len(images)])
+            for i in range(batch_size)
+        ]
+        return {name: torch.cat([x[name] for x in inputs]) for name in inputs[0]}
 
 
 def list_calibration_images(
