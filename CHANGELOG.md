@@ -5,6 +5,82 @@ All notable changes to Lightly**Train** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0](https://github.com/lightly-ai/lightly-train/compare/v0.18.2...v0.19.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* apply color augmentations with the configured probability ([#1112](https://github.com/lightly-ai/lightly-train/issues/1112))
+* **train:** add precision="auto" for fine-tuning and use it by default ([#1116](https://github.com/lightly-ai/lightly-train/issues/1116))
+* **image-classification:** multi-GPU fine-tuning with DINOv2 backbones ([#1105](https://github.com/lightly-ai/lightly-train/issues/1105))
+* **dinov3:** load checkpoints of SAT-493M ViT-L models ([#1104](https://github.com/lightly-ai/lightly-train/issues/1104))
+* **ltdetr:** scale the jitter and mosaic sizes with the image size ([#1090](https://github.com/lightly-ai/lightly-train/issues/1090))
+* **train:** reduce the automatic batch size when gradient_accumulation_steps is set ([#1085](https://github.com/lightly-ai/lightly-train/issues/1085))
+* **ltdetr:** account for the number of devices in the automatic step schedule ([#1084](https://github.com/lightly-ai/lightly-train/issues/1084))
+* **ltdetr:** raw outputs and OpenVINO and MIGraphX export for instance segmentation ([#1072](https://github.com/lightly-ai/lightly-train/issues/1072))
+* **ltdetr:** typed predictions for instance segmentation ([#1071](https://github.com/lightly-ai/lightly-train/issues/1071))
+* **benchmark:** benchmark SAHI inference ([#1027](https://github.com/lightly-ai/lightly-train/issues/1027))
+* **picodet:** align PicoDet inference and export with LT-DETR ([#1026](https://github.com/lightly-ai/lightly-train/issues/1026))
+* **object-detection:** typed predictions with row filtering ([#1025](https://github.com/lightly-ai/lightly-train/issues/1025))
+
+### Added
+
+* add ONNX, OpenVINO, TensorRT and MIGraphX export for image embedding models ([#1066](https://github.com/lightly-ai/lightly-train/issues/1066)) ([cbdbaf3](https://github.com/lightly-ai/lightly-train/commit/cbdbaf39a07527c574159a8732f170c48b47c743))
+* **benchmark:** add OpenVINO backend ([#1057](https://github.com/lightly-ai/lightly-train/issues/1057)) ([86b0d2b](https://github.com/lightly-ai/lightly-train/commit/86b0d2b0ed8bdceb5ff8e298c827675240192d1b))
+* **benchmark:** benchmark SAHI inference ([#1027](https://github.com/lightly-ai/lightly-train/issues/1027)) ([39e2ce6](https://github.com/lightly-ai/lightly-train/commit/39e2ce6700300900f3c1cb6f05d71003b069bf5b))
+* **export:** support int8 OpenVINO export ([#1063](https://github.com/lightly-ai/lightly-train/issues/1063)) ([c479987](https://github.com/lightly-ai/lightly-train/commit/c479987e08588270c7ccea8635eb2600d87fb827))
+* load pretrained checkpoints as image embedding models ([#1065](https://github.com/lightly-ai/lightly-train/issues/1065)) ([876c904](https://github.com/lightly-ai/lightly-train/commit/876c9045b4e0ae23c8b1552d9ee9953ff9148ef9))
+* **ltdetr:** add keypoint detection training ([#1080](https://github.com/lightly-ai/lightly-train/issues/1080)) ([8af2765](https://github.com/lightly-ai/lightly-train/commit/8af27659aaa5851943b0e17f1ea53d0f7ccce9f3))
+* **ltdetr:** add oriented object detection training ([#1097](https://github.com/lightly-ai/lightly-train/issues/1097)) ([b46ee7a](https://github.com/lightly-ai/lightly-train/commit/b46ee7a630df93b5eaa46690c9fe98b9aea72f65))
+* **ltdetr:** raw outputs and OpenVINO and MIGraphX export for instance segmentation ([#1072](https://github.com/lightly-ai/lightly-train/issues/1072)) ([e65ee4f](https://github.com/lightly-ai/lightly-train/commit/e65ee4f19dfe8782178e35a5bc918ed730f804ae))
+* **ltdetr:** show out-of-memory errors early by training the first steps at the largest image size ([#1099](https://github.com/lightly-ai/lightly-train/issues/1099)) ([a3dd06a](https://github.com/lightly-ai/lightly-train/commit/a3dd06a26a2b852c3a01ac88dc4a961081e77b6d))
+* **ltdetr:** typed predictions for instance segmentation ([#1071](https://github.com/lightly-ai/lightly-train/issues/1071)) ([785e9a2](https://github.com/lightly-ai/lightly-train/commit/785e9a2e40081c06d4db20a19e20f09d11ca01d7))
+* **object-detection:** add OpenVINO export ([#1056](https://github.com/lightly-ai/lightly-train/issues/1056)) ([a2cba3b](https://github.com/lightly-ai/lightly-train/commit/a2cba3bab41ecd40ff1ff42591483577f1695505))
+* **object-detection:** typed predictions with row filtering ([#1025](https://github.com/lightly-ai/lightly-train/issues/1025)) ([f831d30](https://github.com/lightly-ai/lightly-train/commit/f831d309b9d283f1935b27f4717f8c7813a43887))
+* **picodet:** align PicoDet inference and export with LT-DETR ([#1026](https://github.com/lightly-ai/lightly-train/issues/1026)) ([da1609c](https://github.com/lightly-ai/lightly-train/commit/da1609cbe5165593662a53b15defb335822ad0a1))
+* **train:** add precision="auto" for fine-tuning and use it by default ([#1116](https://github.com/lightly-ai/lightly-train/issues/1116)) ([1963067](https://github.com/lightly-ai/lightly-train/commit/1963067a766a6275fb532993b408bb1fc08fcc5e))
+* warn when resuming from a checkpoint of a different version ([#1087](https://github.com/lightly-ai/lightly-train/issues/1087)) ([883120e](https://github.com/lightly-ai/lightly-train/commit/883120ea89cf1d400e27864d760aa9c43bd76459))
+
+
+### Fixed
+
+* apply color augmentations with the configured probability ([#1112](https://github.com/lightly-ai/lightly-train/issues/1112)) ([8a7c9e4](https://github.com/lightly-ai/lightly-train/commit/8a7c9e4c9f141a1ba39876707e5e9889131bf3d8))
+* avoid MPS autocast crash on torch&lt;2.5 ([#1050](https://github.com/lightly-ai/lightly-train/issues/1050)) ([1b1ed1d](https://github.com/lightly-ai/lightly-train/commit/1b1ed1dc9c271ef46eee7af2945a8a37ae2d2a17))
+* **benchmark:** correct Torch backend timing, eval mode and fp16 device check ([#1022](https://github.com/lightly-ai/lightly-train/issues/1022)) ([d89b8c7](https://github.com/lightly-ai/lightly-train/commit/d89b8c77dcf445ab10cd8b4ada44a4814b3a0a28))
+* **benchmark:** pad the partial last batch for static batch size exports ([#1053](https://github.com/lightly-ai/lightly-train/issues/1053)) ([4d8bcb5](https://github.com/lightly-ai/lightly-train/commit/4d8bcb535102f57cd16ebedc161bc4ad0f644bb0))
+* correct the logged validation data time with gradient accumulation ([#1086](https://github.com/lightly-ai/lightly-train/issues/1086)) ([5e69ab6](https://github.com/lightly-ai/lightly-train/commit/5e69ab6e0241a8f0e58b607dd2f13123bd3df12c))
+* **deps:** exclude albumentations versions that crash with scale jitter ([#1103](https://github.com/lightly-ai/lightly-train/issues/1103)) ([2734159](https://github.com/lightly-ai/lightly-train/commit/273415976f22f7ea65ec02c61eb1c3390d31f199))
+* **dinov3:** don't change global torch.compile settings when creating a model ([#1100](https://github.com/lightly-ai/lightly-train/issues/1100)) ([a550038](https://github.com/lightly-ai/lightly-train/commit/a55003895133d68c4fd1def55ec022c37de2c9ce))
+* **dinov3:** load checkpoints of SAT-493M ViT-L models ([#1104](https://github.com/lightly-ai/lightly-train/issues/1104)) ([786ba3c](https://github.com/lightly-ai/lightly-train/commit/786ba3c19f7e1c5ba6123c24fa6c194ff5fecf7d))
+* **export:** raise a clear error for TensorRT 11 and share TensorRT export for object detection models ([#1051](https://github.com/lightly-ai/lightly-train/issues/1051)) ([41bad4e](https://github.com/lightly-ai/lightly-train/commit/41bad4e9bb853410bd7f3652beec754830b8f5f6))
+* **image-classification:** multi-GPU fine-tuning with DINOv2 backbones ([#1105](https://github.com/lightly-ai/lightly-train/issues/1105)) ([f50d7be](https://github.com/lightly-ai/lightly-train/commit/f50d7be7df7460bd9423ea9087e35caaca63b027))
+* **ltdetr:** account for the number of devices in the automatic step schedule ([#1084](https://github.com/lightly-ai/lightly-train/issues/1084)) ([d1c188b](https://github.com/lightly-ai/lightly-train/commit/d1c188b71830a3c8c7253e0293021d6d02b946b1))
+* **ltdetr:** flip keypoints as pixel indices ([#1127](https://github.com/lightly-ai/lightly-train/issues/1127)) ([f9b65ce](https://github.com/lightly-ai/lightly-train/commit/f9b65ce7bf93774a79e1d3a8f8ff0a44c689b402))
+* **ltdetr:** hide legacy edgecrafter/ names from the model list ([#1091](https://github.com/lightly-ai/lightly-train/issues/1091)) ([006765c](https://github.com/lightly-ai/lightly-train/commit/006765cc84b5c3ede9066f0ceb9e3407e2f08238))
+* **ltdetr:** scale the jitter and mosaic sizes with the image size ([#1090](https://github.com/lightly-ai/lightly-train/issues/1090)) ([e77ffc6](https://github.com/lightly-ai/lightly-train/commit/e77ffc64af3ac9cb67094b87fe5669f083473e25))
+* **ltdetr:** use precision="auto" by default for keypoint detection ([#1125](https://github.com/lightly-ai/lightly-train/issues/1125)) ([c3c8ef0](https://github.com/lightly-ai/lightly-train/commit/c3c8ef055cb8158c5c27116b8a69e5d3a45e4184))
+* **ltdetr:** use the full learning rate when lr_warmup_steps is 0 ([#1119](https://github.com/lightly-ai/lightly-train/issues/1119)) ([d81e3fd](https://github.com/lightly-ai/lightly-train/commit/d81e3fda1e245934da9acfc0185c1f57c52b41ef))
+* normalize 16-bit images correctly in embed, LT-DETR, and PicoDet ([#1120](https://github.com/lightly-ai/lightly-train/issues/1120)) ([7f8e464](https://github.com/lightly-ai/lightly-train/commit/7f8e46417cef0e21d251deb800ec4146c5cea993))
+* reduce the automatic batch size when gradient_accumulation_steps is set ([75e7582](https://github.com/lightly-ai/lightly-train/commit/75e75822be4ae60bdf127e5e84b794f2b8b7229f))
+* resize images only once with scale jitter for LT-DETR and PicoDet detection ([#1102](https://github.com/lightly-ai/lightly-train/issues/1102)) ([79a2a79](https://github.com/lightly-ai/lightly-train/commit/79a2a790ade9fd85a96096b35e3e20268e411fa3))
+* resize object detection images on CPU for MPS with torch&lt;2.7 ([0c23b00](https://github.com/lightly-ai/lightly-train/commit/0c23b00d69b2270667dcd1a1ab4adb725563389c))
+* **sahi:** pad small images instead of upscaling for object detection tiles ([#1049](https://github.com/lightly-ai/lightly-train/issues/1049)) ([0cabea4](https://github.com/lightly-ai/lightly-train/commit/0cabea4f1bb48c6716f458c6883e7edf3f2528db))
+* **sahi:** use class-aware NMS for object detection tiles and share merge logic with instance segmentation ([#1024](https://github.com/lightly-ai/lightly-train/issues/1024)) ([d4de6ef](https://github.com/lightly-ai/lightly-train/commit/d4de6ef4f147ed9faa7ed9c8b9068f8ee368f668))
+* support resizing object detection images on MPS with torch&lt;2.7 ([#1059](https://github.com/lightly-ai/lightly-train/issues/1059)) ([0c23b00](https://github.com/lightly-ai/lightly-train/commit/0c23b00d69b2270667dcd1a1ab4adb725563389c))
+* sync batch norm statistics across GPUs in fine-tuning ([#1122](https://github.com/lightly-ai/lightly-train/issues/1122)) ([c00bfac](https://github.com/lightly-ai/lightly-train/commit/c00bfacc710421de3803e9623622376450c36489))
+* **train:** reduce the automatic batch size when gradient_accumulation_steps is set ([#1085](https://github.com/lightly-ai/lightly-train/issues/1085)) ([75e7582](https://github.com/lightly-ai/lightly-train/commit/75e75822be4ae60bdf127e5e84b794f2b8b7229f))
+* use different augmentations in every dataloader worker and epoch ([#1101](https://github.com/lightly-ai/lightly-train/issues/1101)) ([c0ac073](https://github.com/lightly-ai/lightly-train/commit/c0ac0739612c9496c53eb6b8ccc681adf1a45990))
+
+
+### Changed
+
+* **dinov2:** use the fast PyTorch attention to speed up models and save memory ([#1106](https://github.com/lightly-ai/lightly-train/issues/1106)) ([790d79f](https://github.com/lightly-ai/lightly-train/commit/790d79f81a34757ff08778bab7186b963ef5ac5f))
+* **ltdetr:** merge the matches of the decoder layers faster ([#1108](https://github.com/lightly-ai/lightly-train/issues/1108)) ([12b7c5d](https://github.com/lightly-ai/lightly-train/commit/12b7c5d765ac160fd90cf456dca84db812bffbe6))
+* **ltdetr:** reduce the memory needed by the attention layers ([#1107](https://github.com/lightly-ai/lightly-train/issues/1107)) ([7370841](https://github.com/lightly-ai/lightly-train/commit/73708414ee4cf87351889e08cc4caee72c5b268d))
+* **ltdetr:** reduce the time and memory needed by the loss and matcher ([#1093](https://github.com/lightly-ai/lightly-train/issues/1093)) ([967f578](https://github.com/lightly-ai/lightly-train/commit/967f578b142b8b0619b72d204ff3eca718c64a9e))
+* **picodet:** match targets in batches -- 2.72x faster on PicoDet-S ([#1043](https://github.com/lightly-ai/lightly-train/issues/1043)) ([98a9d71](https://github.com/lightly-ai/lightly-train/commit/98a9d71ff5776c38ff9a5bd480b330067b8151ff))
+* **sahi:** merge instance segmentation tiles on GPU without per-mask loops ([#1047](https://github.com/lightly-ai/lightly-train/issues/1047)) ([d1c8158](https://github.com/lightly-ai/lightly-train/commit/d1c815887ef90961ea1f656710b64c83833bbf01))
+
 ## [0.18.2](https://github.com/lightly-ai/lightly-train/compare/v0.18.1...v0.18.2) (2026-12-14)
 
 
