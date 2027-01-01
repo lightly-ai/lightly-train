@@ -226,7 +226,8 @@ def _resolve_auto(
         if normalize is None:
             args.normalize = None
         elif normalize == "none":
-            args.normalize = NormalizeArgs(**_SAT493M_NORMALIZE)
+            is_sat493m = "sat493m" in model_init_args.get("model_name", "")
+            args.normalize = NormalizeArgs(**(_SAT493M_NORMALIZE if is_sat493m else {}))
         else:
             args.normalize = NormalizeArgs.from_dict(normalize)
 

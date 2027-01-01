@@ -46,7 +46,7 @@ Documentation of the public API of the `lightly_train` package.
     :exclude-members: __init__, __new__
 
 .. autoclass:: lightly_train._task_models.ltdetr_oriented_object_detection.task_model.LTDETROrientedObjectDetection
-    :members: export_onnx, predict, predict_batch
+    :members: export_onnx, export_migraphx, export_openvino, export_tensorrt, predict, predict_batch
     :exclude-members: __init__, __new__
 
 .. autoclass:: lightly_train._task_models.picodet_object_detection.task_model.PicoDetObjectDetection

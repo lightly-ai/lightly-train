@@ -341,15 +341,24 @@ class TestLTDETROrientedObjectDetectionTransform:
         assert output["image"].shape == (1024, 1024, 3)
         assert output["class_labels"].tolist() == [0, 1]
 
-    def test_resolve_auto__normalize(self) -> None:
+    @pytest.mark.parametrize(
+        "model_name, expected",
+        [
+            (
+                "dinov3/vitl16-sat493m-ltdetr-obb",
+                NormalizeArgs(mean=(0.430, 0.411, 0.296), std=(0.213, 0.156, 0.143)),
+            ),
+            ("dinov3/vits16plus-ltdetr-obb", NormalizeArgs()),
+        ],
+    )
+    def test_resolve_auto__normalize(
+        self, model_name: str, expected: NormalizeArgs
+    ) -> None:
         transform_args = LTDETROrientedObjectDetectionValTransformArgs()
 
-        transform_args.resolve_auto(model_init_args={})
+        transform_args.resolve_auto(model_init_args={"model_name": model_name})
 
-        # Statistics of the satellite images that the backbone is pretrained on.
-        assert isinstance(transform_args.normalize, NormalizeArgs)
-        assert transform_args.normalize.mean == (0.430, 0.411, 0.296)
-        assert transform_args.normalize.std == (0.213, 0.156, 0.143)
+        assert transform_args.normalize == expected
 
     def test___call____val_float32_image(self) -> None:
         transform_args = LTDETROrientedObjectDetectionValTransformArgs()
