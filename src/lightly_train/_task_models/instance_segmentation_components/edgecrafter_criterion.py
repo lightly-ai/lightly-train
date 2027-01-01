@@ -64,14 +64,13 @@ class EdgeCrafterInstanceSegmentationCriterion(DFINECriterion):  # type: ignore[
         self.oversample_ratio = oversample_ratio
         self.importance_sample_ratio = importance_sample_ratio
 
-    def get_loss(
+    def get_layer_loss(
         self,
         loss: str,
         outputs: dict[str, Tensor],
         targets: list[dict[str, Tensor]],
         indices: list[tuple[Tensor, Tensor]],
         num_boxes: float,
-        **kwargs: Any,
     ) -> dict[str, Tensor]:
         if loss == "masks":
             if "pred_masks" not in outputs:
@@ -83,13 +82,8 @@ class EdgeCrafterInstanceSegmentationCriterion(DFINECriterion):  # type: ignore[
                 num_boxes=num_boxes,
             )
 
-        return super().get_loss(  # type: ignore[no-any-return, no-untyped-call]
-            loss,
-            outputs,
-            targets,
-            indices,
-            num_boxes,
-            **kwargs,
+        return super().get_layer_loss(  # type: ignore[no-any-return, no-untyped-call]
+            loss, outputs, targets, indices, num_boxes
         )
 
     def loss_masks(
