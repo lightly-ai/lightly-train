@@ -21,6 +21,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from torch.optim.optimizer import Optimizer
 from torch.optim.sgd import SGD
 
+from lightly_train import _torch_helpers
 from lightly_train._configs.validate import no_auto
 from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
@@ -261,37 +262,43 @@ class PicoDetObjectDetectionTrain(TrainModel):
         img_h, img_w = images.shape[-2:]
 
         outputs = self.model._forward_train(images)
-        cls_scores_list = cast(List[Tensor], outputs["cls_scores"])
-        bbox_preds_list = cast(List[Tensor], outputs["bbox_preds"])
-        o2o_cls_scores = cast(List[Tensor], outputs["o2o_cls_scores"])
-        o2o_bbox_preds = cast(List[Tensor], outputs["o2o_bbox_preds"])
+        cls_scores_list = [t.float() for t in cast(List[Tensor], outputs["cls_scores"])]
+        bbox_preds_list = [t.float() for t in cast(List[Tensor], outputs["bbox_preds"])]
+        o2o_cls_scores = [
+            t.float() for t in cast(List[Tensor], outputs["o2o_cls_scores"])
+        ]
+        o2o_bbox_preds = [
+            t.float() for t in cast(List[Tensor], outputs["o2o_bbox_preds"])
+        ]
 
         # Convert GT from YOLO format to pixel xyxy
         gt_boxes_xyxy_norm = yolo_to_xyxy(gt_bboxes_yolo)
         sizes = [(img_w, img_h)] * batch_size
         gt_boxes_xyxy_list = denormalize_xyxy_boxes(gt_boxes_xyxy_norm, sizes)
 
-        dense_loss, loss_vfl, loss_giou, loss_dfl = self._compute_losses(
-            fabric=fabric,
-            cls_scores=cls_scores_list,
-            bbox_preds=bbox_preds_list,
-            gt_boxes_xyxy_list=gt_boxes_xyxy_list,
-            gt_labels_list=gt_labels_list,
-        )
-        (
-            o2o_loss,
-            loss_o2o_obj,
-            loss_o2o_cls,
-            loss_o2o_box,
-            loss_o2o_dfl,
-            _o2o_stats,
-        ) = self._compute_o2o_losses(
-            cls_scores=o2o_cls_scores,
-            bbox_preds=o2o_bbox_preds,
-            gt_boxes_xyxy_list=gt_boxes_xyxy_list,
-            gt_labels_list=gt_labels_list,
-            image_size=(img_h, img_w),
-        )
+        # Box coordinates and assignment costs need fp32 precision.
+        with _torch_helpers.autocast_disabled(images.device.type):
+            dense_loss, loss_vfl, loss_giou, loss_dfl = self._compute_losses(
+                fabric=fabric,
+                cls_scores=cls_scores_list,
+                bbox_preds=bbox_preds_list,
+                gt_boxes_xyxy_list=gt_boxes_xyxy_list,
+                gt_labels_list=gt_labels_list,
+            )
+            (
+                o2o_loss,
+                loss_o2o_obj,
+                loss_o2o_cls,
+                loss_o2o_box,
+                loss_o2o_dfl,
+                _o2o_stats,
+            ) = self._compute_o2o_losses(
+                cls_scores=o2o_cls_scores,
+                bbox_preds=o2o_bbox_preds,
+                gt_boxes_xyxy_list=gt_boxes_xyxy_list,
+                gt_labels_list=gt_labels_list,
+                image_size=(img_h, img_w),
+            )
 
         total_loss = o2o_loss + 0.5 * dense_loss
 
@@ -307,7 +314,7 @@ class PicoDetObjectDetectionTrain(TrainModel):
         if self.metric_args.train:
             device = images.device
             orig_target_sizes = batch["original_size"]
-            with torch.no_grad():
+            with torch.no_grad(), _torch_helpers.autocast_disabled(device.type):
                 predictions = self.dense_postprocessor.forward_batch(
                     cls_scores=cls_scores_list,
                     bbox_preds=bbox_preds_list,
@@ -373,37 +380,43 @@ class PicoDetObjectDetectionTrain(TrainModel):
         with torch.no_grad():
             outputs = ema_model._forward_train(images)
 
-        cls_scores_list = cast(List[Tensor], outputs["cls_scores"])
-        bbox_preds_list = cast(List[Tensor], outputs["bbox_preds"])
-        o2o_cls_scores = cast(List[Tensor], outputs["o2o_cls_scores"])
-        o2o_bbox_preds = cast(List[Tensor], outputs["o2o_bbox_preds"])
+        cls_scores_list = [t.float() for t in cast(List[Tensor], outputs["cls_scores"])]
+        bbox_preds_list = [t.float() for t in cast(List[Tensor], outputs["bbox_preds"])]
+        o2o_cls_scores = [
+            t.float() for t in cast(List[Tensor], outputs["o2o_cls_scores"])
+        ]
+        o2o_bbox_preds = [
+            t.float() for t in cast(List[Tensor], outputs["o2o_bbox_preds"])
+        ]
 
         gt_boxes_xyxy_norm = yolo_to_xyxy(gt_bboxes_yolo)
         img_h, img_w = images.shape[-2:]
         sizes = [(img_w, img_h)] * batch_size
         gt_boxes_xyxy_list = denormalize_xyxy_boxes(gt_boxes_xyxy_norm, sizes)
 
-        dense_loss, loss_vfl, loss_giou, loss_dfl = self._compute_losses(
-            fabric=fabric,
-            cls_scores=cls_scores_list,
-            bbox_preds=bbox_preds_list,
-            gt_boxes_xyxy_list=gt_boxes_xyxy_list,
-            gt_labels_list=gt_labels_list,
-        )
-        (
-            o2o_loss,
-            loss_o2o_obj,
-            loss_o2o_cls,
-            loss_o2o_box,
-            loss_o2o_dfl,
-            _o2o_stats,
-        ) = self._compute_o2o_losses(
-            cls_scores=o2o_cls_scores,
-            bbox_preds=o2o_bbox_preds,
-            gt_boxes_xyxy_list=gt_boxes_xyxy_list,
-            gt_labels_list=gt_labels_list,
-            image_size=(img_h, img_w),
-        )
+        # Box coordinates and assignment costs need fp32 precision.
+        with _torch_helpers.autocast_disabled(images.device.type):
+            dense_loss, loss_vfl, loss_giou, loss_dfl = self._compute_losses(
+                fabric=fabric,
+                cls_scores=cls_scores_list,
+                bbox_preds=bbox_preds_list,
+                gt_boxes_xyxy_list=gt_boxes_xyxy_list,
+                gt_labels_list=gt_labels_list,
+            )
+            (
+                o2o_loss,
+                loss_o2o_obj,
+                loss_o2o_cls,
+                loss_o2o_box,
+                loss_o2o_dfl,
+                _o2o_stats,
+            ) = self._compute_o2o_losses(
+                cls_scores=o2o_cls_scores,
+                bbox_preds=o2o_bbox_preds,
+                gt_boxes_xyxy_list=gt_boxes_xyxy_list,
+                gt_labels_list=gt_labels_list,
+                image_size=(img_h, img_w),
+            )
         total_loss = o2o_loss + 0.5 * dense_loss
 
         # Decode the o2o head exactly the way inference does, so validation metrics

@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import torch
 import torch.nn as nn
 from lightning_fabric import Fabric
+from lightning_fabric.plugins.precision import MixedPrecision
 
 from lightly_train._debug.debug_args import NaNCaptureArgs
 from lightly_train._debug.nan_capture import (
@@ -298,6 +299,83 @@ class TestNaNCaptureReplay:
         assert "lin.weight" in result.nan_param_names
         with pytest.raises(NaNDetectedError):
             result.raise_if_reproduced()
+
+
+class _DtypeToyModel(_ReplayToyModel):
+    """Records the dtype of the linear layer output."""
+
+    def training_step(
+        self, fabric: object, batch: dict[str, torch.Tensor], step: int
+    ) -> _ReplayResult:
+        self.out_dtype = self.lin(batch["x"]).dtype
+        return super().training_step(fabric=fabric, batch=batch, step=step)
+
+
+@pytest.mark.parametrize(
+    ("precision", "expected_dtype"),
+    [("bf16-mixed", torch.bfloat16), ("32-true", torch.float32)],
+)
+def test_replay__autocast(
+    tmp_path: Path,
+    precision: Literal["bf16-mixed", "32-true"],
+    expected_dtype: torch.dtype,
+) -> None:
+    capture_dir = _save_capture(_DtypeToyModel(), [{"x": torch.randn(2, 4)}], tmp_path)
+    cap = load_nan_capture(capture_dir, device="cpu")
+    cap.replay(fabric=Fabric(accelerator="cpu", devices=1, precision=precision))
+    assert cap.model.out_dtype == expected_dtype
+
+
+def _fabric_with_scaler(scale: float) -> Fabric:
+    """Fabric with a gradient scaler on CPU, where "16-mixed" is not available."""
+    precision = MixedPrecision(
+        precision="16-mixed",
+        device="cpu",
+        scaler=torch.amp.GradScaler(device="cpu", init_scale=scale),  # type: ignore[attr-defined]
+    )
+    # Autocast to bfloat16 because not all CPU ops support float16.
+    precision._desired_input_dtype = torch.bfloat16
+    return Fabric(accelerator="cpu", devices=1, plugins=[precision])
+
+
+@pytest.mark.skipif(
+    not hasattr(torch.amp, "GradScaler"), reason="CPU GradScaler needs PyTorch >= 2.3"
+)
+class TestNaNCaptureGradScaler:
+    @pytest.mark.parametrize(
+        ("scale", "loss", "expected_capture"),
+        [
+            (65536.0, 1.0, False),
+            (65536.0, float("nan"), True),
+            (1.0, 1.0, True),
+        ],
+    )
+    def test_check_and_capture(
+        self, tmp_path: Path, scale: float, loss: float, expected_capture: bool
+    ) -> None:
+        model = _MonitorToyModel()
+        monitor = _make_monitor(model, tmp_path)
+        monitor.begin_step(0)
+        monitor.collect_batch({"x": torch.randn(2, 4)})
+        monitor.collect_loss(torch.tensor(loss))
+        model.lin.weight.grad = torch.full_like(model.lin.weight, float("inf"))
+        fabric = _fabric_with_scaler(scale=scale)
+        if expected_capture:
+            with pytest.raises(NaNDetectedError):
+                monitor.check_and_capture(model, fabric=fabric)
+        else:
+            monitor.check_and_capture(model, fabric=fabric)
+        capture_path = tmp_path / "debug" / "nan_capture" / "rank0" / "nan_capture.pt"
+        assert capture_path.exists() == expected_capture
+
+    def test_replay__ignores_initial_scale(self, tmp_path: Path) -> None:
+        capture_dir = _save_capture(
+            _ReplayToyModel(), [{"x": torch.ones(2, 4)}], tmp_path
+        )
+        cap = load_nan_capture(capture_dir, device="cpu")
+        # The scaled loss would overflow.
+        result = cap.replay(fabric=_fabric_with_scaler(scale=3e38))
+        assert result.reproduced is False
 
 
 # ---------------------------------------------------------------------------

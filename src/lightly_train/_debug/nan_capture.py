@@ -18,7 +18,9 @@ Self-contained capture + replay tool for the manual Fabric training loop
 - After the gradient-accumulation loop completes and *before*
   ``clip_gradients``/``optimizer.step()`` (the point at which a NaN gradient
   would corrupt the model via the optimizer step), the monitor scans all
-  parameter ``.grad`` tensors for NaN/Inf.
+  parameter ``.grad`` tensors for NaN/Inf. With ``"16-mixed"`` precision,
+  overflows caused by the gradient scaler are ignored because the scaler skips
+  the optimizer step and lowers the scale.
 - On detection, the monitor writes a single self-contained
   ``out_dir/debug/nan_capture/rank{R}/nan_capture.pt`` holding the model
   state dict, the TrainModel class path + init kwargs for reconstruction,
@@ -174,10 +176,17 @@ class NaNCaptureState:
 
         Caveat: auto-Fabric uses default precision (``"32-true"``). To
         reproduce a mixed-precision failure, pass a Fabric matching the
-        captured run's precision.
+        captured run's precision. The loss scale of a ``"16-mixed"`` Fabric is
+        set to 1.
         """
         if fabric is None:
             fabric = Fabric(accelerator="auto", devices=1)
+
+        # Captured failures do not depend on the loss scale. Replay without scaling
+        # because the large initial scale of a new scaler can overflow on its own.
+        scaler = _get_grad_scaler(fabric)
+        if scaler is not None and scaler.is_enabled():
+            scaler.load_state_dict({**scaler.state_dict(), "scale": 1.0})
 
         _restore_rng(self.rng_state)
 
@@ -192,7 +201,10 @@ class NaNCaptureState:
             is_accumulating = acc_step < grad_accum - 1
             batch = _batch_to_device(self.batches[acc_step], device)
             with fabric.no_backward_sync(model, enabled=is_accumulating):
-                result = model.training_step(fabric=fabric, batch=batch, step=self.step)
+                with fabric.autocast():
+                    result = model.training_step(
+                        fabric=fabric, batch=batch, step=self.step
+                    )
                 fabric.backward(result.loss / grad_accum)
             results.append(result)
 
@@ -221,7 +233,8 @@ class NaNCaptureMonitor:
                     batch = next(dataloader)
                     monitor.collect_batch(batch)
                     # ... training_step + backward ...
-                monitor.check_and_capture(train_model)  # raises on NaN
+                    monitor.collect_loss(loss)
+                monitor.check_and_capture(train_model, fabric)  # raises on NaN
     """
 
     def __init__(
@@ -241,6 +254,7 @@ class NaNCaptureMonitor:
         self._grad_accum = gradient_accumulation_steps
         self._enabled = bool(debug_args.enabled)
         self._microbatches: list[Any] = []
+        self._losses: list[Tensor] = []
         self._step: int | None = None
         self._rng_state: dict[str, Any] = {}
 
@@ -257,6 +271,7 @@ class NaNCaptureMonitor:
     def close(self) -> None:
         """Release per-step buffered state. Idempotent."""
         self._microbatches = []
+        self._losses = []
         self._rng_state = {}
         self._step = None
 
@@ -265,6 +280,7 @@ class NaNCaptureMonitor:
             return
         self._step = step
         self._microbatches = []
+        self._losses = []
         self._rng_state = {"torch": torch.get_rng_state()}
         if torch.cuda.is_available():
             device = next(self._train_model.parameters()).device
@@ -280,11 +296,24 @@ class NaNCaptureMonitor:
         # pass instead of holding the whole microbatch set until save.
         self._microbatches.append(_clone_batch_to_cpu(batch))
 
-    def check_and_capture(self, train_model: Module) -> None:
+    def collect_loss(self, loss: Tensor) -> None:
+        if not self._enabled:
+            return
+        self._losses.append(loss.detach())
+
+    def check_and_capture(
+        self, train_model: Module, fabric: Fabric | None = None
+    ) -> None:
         if not self._enabled:
             return
         nan_names = _scan_grads_nan(train_model)
         if not nan_names:
+            return
+        if fabric is not None and self._is_grad_scaler_overflow(fabric):
+            logger.debug(
+                f"Ignoring gradient scaler overflow at step {self._step} on rank "
+                f"{self._rank}."
+            )
             return
         capture_dir = self._out_dir / "debug" / "nan_capture" / f"rank{self._rank}"
         capture_dir.mkdir(parents=True, exist_ok=True)
@@ -327,6 +356,24 @@ class NaNCaptureMonitor:
             f"'{capture_path}'."
         )
         raise NaNDetectedError(nan_param_names=nan_names, capture_path=capture_path)
+
+    def _is_grad_scaler_overflow(self, fabric: Fabric) -> bool:
+        """Returns True if non-finite gradients can be caused by the loss scaling.
+
+        The scaler skips the optimizer step and halves the scale on every overflow.
+        Gradients that are still non-finite at scale 1 are therefore a real failure. A
+        non-finite loss is always a real failure as it is computed before scaling.
+        """
+        scaler = _get_grad_scaler(fabric)
+        if scaler is None or scaler.get_scale() <= 1.0:
+            return False
+        # Gradients are synchronized between ranks but losses are not. All ranks must
+        # take the same decision, otherwise some ranks stop while others wait for them.
+        num_nonfinite = torch.zeros((), device=fabric.device)
+        for loss in self._losses:
+            num_nonfinite += (~torch.isfinite(loss)).sum()
+        num_nonfinite = fabric.all_reduce(num_nonfinite, reduce_op="sum")  # type: ignore[assignment]
+        return num_nonfinite.item() == 0
 
 
 def load_nan_capture(capture_dir: Path, device: str = "cpu") -> NaNCaptureState:
@@ -384,6 +431,11 @@ def load_nan_capture(capture_dir: Path, device: str = "cpu") -> NaNCaptureState:
 
 
 # ---- helpers ----------------------------------------------------------------
+
+
+def _get_grad_scaler(fabric: Fabric) -> Any | None:
+    """Return the gradient scaler used by Fabric for "16-mixed" precision."""
+    return getattr(fabric._precision, "scaler", None)
 
 
 def _get_model_class_path(model: Module) -> str:
