@@ -58,6 +58,21 @@ class TestLTDETRInstanceSegmentationTrain:
         assert [type(p) for p in result.visualization.predictions] == [dict]
         assert result.create_prediction_image() is not None
 
+    def test_get_optimizer__linear_without_warmup(self) -> None:
+        train_model = _create_train_model()
+        train_model.model_args.scheduler_name = "linear"
+        train_model.model_args.lr_warmup_steps = 0
+        optimizer, scheduler = train_model.get_optimizer(
+            total_steps=1000,
+            effective_global_batch_size=16,
+        )
+
+        for _ in range(3):
+            for group in optimizer.param_groups:
+                assert group["lr"] == pytest.approx(group["initial_lr"])
+            optimizer.step()
+            scheduler.step()
+
 
 def _create_train_model() -> LTDETRInstanceSegmentationTrain:
     model_name = "edgecrafter/_ecvittest-ltdetr-seg"

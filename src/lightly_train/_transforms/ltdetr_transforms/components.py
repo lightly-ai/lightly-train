@@ -91,7 +91,6 @@ class StepScheduledCompose:
             self._transform_parts["resize"] = ShrinkLargeImages(
                 max_height=max_size[0], max_width=max_size[1]
             )
-            self._transform_parts["to_float"] = None
             self._transform_parts["normalize"] = None
             if self._bbox_params is not None:
                 # These limits refer to the final size. Only drop degenerate boxes, they

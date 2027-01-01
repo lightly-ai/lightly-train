@@ -192,3 +192,16 @@ class TestLTDETRKeypointDetectionTrain:
         }
         num_params = sum(len(group["params"]) for group in optimizer.param_groups)
         assert num_params == len(list(train_model.model.parameters()))
+
+    def test_get_optimizer__no_warmup(self) -> None:
+        train_model = _create_train_model(lr_warmup_steps=0)
+
+        optimizer, scheduler = train_model.get_optimizer(
+            total_steps=1000, effective_global_batch_size=32
+        )
+
+        for _ in range(3):
+            for group in optimizer.param_groups:
+                assert group["lr"] == pytest.approx(group["initial_lr"])
+            optimizer.step()
+            scheduler.step()

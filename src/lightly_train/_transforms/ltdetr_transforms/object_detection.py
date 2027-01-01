@@ -240,7 +240,7 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
 
         # Resizes batches without scale jitter.
         self.resize: BatchTransform | None = None
-        self.normalize: _ImageNormalize | None = None
+        self.normalize: NormalizeDtypeAware | None = None
         self.scale_jitter: BatchReplayCompose | None = None
         self.largest_scale_jitter: BatchReplayCompose | None = None
         self.mixup: MixUp | None = None
@@ -270,7 +270,9 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
                     bbox_params=self.transform_args.bbox_params,
                 )
             )
-            self.normalize = _ImageNormalize(self.transform_args)
+            self.normalize = build_ltdetr_sample_transform_parts(self.transform_args)[
+                "normalize"
+            ]
 
         if self.transform_args.scale_jitter is not None:
             scale_jitter = ScaleJitter(
@@ -451,7 +453,7 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             )
             item["bboxes"] = item["bboxes"].reshape(-1, 4)
             if self.normalize is not None:
-                item["image"] = self.normalize(item["image"])  # type: ignore[arg-type]
+                item["image"] = self.normalize(image=item["image"])["image"]
 
         if (
             self.mixup is not None
@@ -506,27 +508,3 @@ class LTDETRObjectDetectionCollateFunction(TaskCollateFunction):
             original_size=[item["original_size"] for item in batch],
         )
         return out
-
-
-class _ImageNormalize:
-    """Same as the to_float and normalize sample transforms but faster for uint8."""
-
-    def __init__(self, transform_args: LTDETRObjectDetectionTransformArgs) -> None:
-        parts = build_ltdetr_sample_transform_parts(transform_args)
-        self._to_float = parts["to_float"]
-        self._normalize = parts["normalize"]
-        self._normalize_uint8: NormalizeDtypeAware | None = None
-        if self._normalize is not None:
-            self._normalize_uint8 = NormalizeDtypeAware(
-                mean=self._normalize.mean,
-                std=self._normalize.std,
-                max_pixel_value=255.0,
-            )
-
-    def __call__(self, image: NDArrayImage) -> NDArrayImage:
-        if image.dtype == np.uint8 and self._normalize_uint8 is not None:
-            return self._normalize_uint8(image=image)["image"]  # type: ignore[no-any-return]
-        image = self._to_float(image=image)["image"]
-        if self._normalize is not None:
-            image = self._normalize(image=image)["image"]
-        return image
