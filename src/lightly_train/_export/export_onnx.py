@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import logging
 from dataclasses import dataclass, fields
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import torch
 from torch import Tensor
@@ -18,6 +18,7 @@ from torch.nn import Module
 
 from lightly_train import _logging
 from lightly_train._commands import _warnings
+from lightly_train._export import onnx_quantization
 from lightly_train._export.export import DynamoExportMixin
 from lightly_train._export.onnx_helpers import (
     check_onnx_dynamo_requirements,
@@ -68,6 +69,39 @@ class ONNXExportMixin(DynamoExportMixin):
         """Export the model to ONNX from its ``ModelInputSpec``.
 
         ``opset_version`` must be at least 18. If None, PyTorch's default opset is used.
+        """
+        self._export_onnx(
+            out=out,
+            precision=precision,
+            batch_size=batch_size,
+            dynamic_batch_size=dynamic_batch_size,
+            opset_version=opset_version,
+            simplify=simplify,
+            verify=verify,
+            format_args=format_args,
+            shape_overrides=shape_overrides,
+        )
+
+    def _export_onnx(
+        self,
+        *,
+        out: PathLike,
+        precision: Literal["fp32", "fp16"] = "fp32",
+        batch_size: int = 1,
+        dynamic_batch_size: bool = True,
+        opset_version: int | None = None,
+        simplify: bool = True,
+        verify: bool = True,
+        format_args: dict[str, Any] | None = None,
+        shape_overrides: dict[str, tuple[int | None, ...]] | None = None,
+        quantize: Callable[[PathLike, dict[str, list[str]]], None] | None = None,
+        int8_verify_inputs: dict[str, Tensor] | None = None,
+    ) -> None:
+        """Export the model to ONNX.
+
+        ``quantize`` receives the path of the ONNX model and the module names of each
+        node, and quantizes the model in place. ``int8_verify_inputs`` are the inputs used
+        to verify the quantized model.
         """
         _warnings.filter_export_warnings()
         _logging.set_up_console_logging()
@@ -130,6 +164,14 @@ class ONNXExportMixin(DynamoExportMixin):
         )
         exporter._apply_onnx_export_graph_precision(out=out, precision=precision)
 
+        node_modules = {}
+        if quantize is not None:
+            import onnx
+
+            node_modules = onnx_quantization.get_node_modules(
+                model=onnx.load(str(out)), program=program
+            )
+
         if simplify:
             import onnxslim  # type: ignore[import-not-found,import-untyped]
 
@@ -140,13 +182,18 @@ class ONNXExportMixin(DynamoExportMixin):
         # exporter so that verify (onnx.checker full_check) and downstream consumers
         # such as TensorRT get a consistent graph.
         repair_value_info(out=out)
+        if quantize is not None:
+            quantize(out, node_modules)
         write_onnx_metadata(out=out, metadata=exporter.export_metadata())
 
         if verify:
             exporter._verify_onnx_export(
                 out=out,
-                example_inputs=example_inputs,
+                example_inputs=(
+                    example_inputs if int8_verify_inputs is None else int8_verify_inputs
+                ),
                 precision=precision,
+                quantized=quantize is not None,
             )
         logger.info(f"Successfully exported ONNX model to '{out}'")
 
@@ -174,6 +221,7 @@ class ONNXExportMixin(DynamoExportMixin):
         out: PathLike,
         example_inputs: dict[str, Tensor],
         precision: Literal["fp32", "fp16"],
+        quantized: bool = False,
     ) -> None:
         logger.info("Verifying ONNX model")
         import onnx
@@ -206,7 +254,9 @@ class ONNXExportMixin(DynamoExportMixin):
                 input_feed[name] = tensor.numpy()
             return [torch.from_numpy(value) for value in session.run(None, input_feed)]
 
-        self._verify_export(example_inputs=example_inputs, run_exported=run_onnx)
+        self._verify_export(
+            example_inputs=example_inputs, run_exported=run_onnx, int8=quantized
+        )
 
 
 def _is_on_mps(module: object) -> bool:

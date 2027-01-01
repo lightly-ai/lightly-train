@@ -16,9 +16,11 @@ import torch
 from pytest_mock import MockerFixture
 from torch import Tensor
 
+from lightly_train._export import export_tensorrt
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
+    TensorRTInt8Policy,
 )
 from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
 from lightly_train._task_models.task_model import TaskModel
@@ -27,6 +29,7 @@ from lightly_train._task_models.task_model_io import (
     ModelInputSpec,
     TensorSpec,
 )
+from lightly_train.types import PathLike
 
 
 @dataclass
@@ -75,6 +78,12 @@ class _Model(TaskModel, TensorRTExportMixin):
     ) -> TensorRTExportPolicy:
         return TensorRTExportPolicy(strongly_typed=False, fp32_attention_scores=False)
 
+    def tensorrt_int8_policy(self) -> TensorRTInt8Policy:
+        return TensorRTInt8Policy(float_modules=("head",), smooth_quant=True)
+
+    def preprocess_calibration_image(self, image: PathLike) -> dict[str, Tensor]:
+        return {"images": torch.rand(1, 3, 8, 8)}
+
 
 class _StronglyTypedFP16Model(_Model):
     def tensorrt_export_policy(
@@ -83,6 +92,11 @@ class _StronglyTypedFP16Model(_Model):
         return TensorRTExportPolicy(
             strongly_typed=precision == "fp16", fp32_attention_scores=False
         )
+
+
+class _InaccurateInt8Model(_Model):
+    def tensorrt_int8_policy(self) -> TensorRTInt8Policy:
+        return TensorRTInt8Policy(accurate=False)
 
 
 class _ModelWithoutPolicy(TaskModel, TensorRTExportMixin):
@@ -165,6 +179,146 @@ class TestTensorRTExportMixin:
 
         assert export.call_args_list[0].kwargs["strongly_typed"] is False
         assert export.call_args_list[1].kwargs["strongly_typed"] is True
+
+    @pytest.mark.parametrize(
+        ("onnx_args", "expected_batch_size"),
+        [
+            (None, 1),
+            ({"dynamic_batch_size": False}, 1),
+            ({"dynamic_batch_size": False, "batch_size": 3}, 3),
+        ],
+    )
+    def test_export_tensorrt__int8(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        onnx_args: dict[str, Any] | None,
+        expected_batch_size: int,
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        quantize = mocker.patch(
+            "lightly_train._export.export_tensorrt.onnx_quantization.quantize_onnx"
+        )
+        image = tmp_path / "image.jpg"
+        image.touch()
+
+        _Model().export_tensorrt(
+            tmp_path / "model.engine",
+            precision="int8",
+            calibration_data=image,
+            onnx_args=onnx_args,
+            verify=False,
+        )
+
+        kwargs = export.call_args.kwargs
+        assert kwargs["precision"] == "int8"
+        assert kwargs["onnx_args"]["precision"] == "fp32"
+        assert kwargs["strongly_typed"] is False
+        assert kwargs["fp32_attention_scores"] is False
+        verify_inputs = kwargs["export_onnx_fn"].keywords["int8_verify_inputs"]
+        assert verify_inputs["images"].shape == (expected_batch_size, 3, 8, 8)
+        kwargs["export_onnx_fn"].keywords["quantize"](tmp_path / "model.onnx", {})
+        inputs = quantize.call_args.kwargs["get_inputs"](image)
+        assert inputs["images"].shape == (expected_batch_size, 3, 8, 8)
+
+    def test_export_tensorrt__int8_strongly_typed_fp16_model(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        image = tmp_path / "image.jpg"
+        image.touch()
+        _StronglyTypedFP16Model().export_tensorrt(
+            tmp_path / "model.engine",
+            precision="int8",
+            calibration_data=image,
+            verify=False,
+        )
+        assert export.call_args.kwargs["strongly_typed"] is False
+        assert export.call_args.kwargs["fp32_attention_scores"] is True
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_float_modules", "expected_smooth_quant"),
+        [
+            ({}, ("head",), True),
+            ({"float_modules": ["a"], "smooth_quant": False}, ["a"], False),
+            ({"float_modules": []}, [], True),
+        ],
+    )
+    def test_export_tensorrt__int8_settings(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        kwargs: dict[str, Any],
+        expected_float_modules: Any,
+        expected_smooth_quant: bool,
+    ) -> None:
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        quantize = mocker.patch(
+            "lightly_train._export.export_tensorrt.onnx_quantization.quantize_onnx"
+        )
+        image = tmp_path / "image.jpg"
+        image.touch()
+        _Model().export_tensorrt(
+            tmp_path / "model.engine",
+            precision="int8",
+            calibration_data=image,
+            verify=False,
+            **kwargs,
+        )
+        export_onnx_fn = export.call_args.kwargs["export_onnx_fn"]
+        export_onnx_fn.keywords["quantize"](tmp_path / "model.onnx", {})
+        assert quantize.call_args.kwargs["float_modules"] == expected_float_modules
+        assert quantize.call_args.kwargs["smooth_quant"] is expected_smooth_quant
+
+    def test_export_tensorrt__int8_inaccurate_model(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        warning = mocker.spy(export_tensorrt.logger, "warning")
+        image = tmp_path / "image.jpg"
+        image.touch()
+        _InaccurateInt8Model().export_tensorrt(
+            tmp_path / "model.engine",
+            precision="int8",
+            calibration_data=image,
+            verify=False,
+        )
+        warning.assert_called_once()
+        assert "can reduce the accuracy" in warning.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"precision": "int8"}, "requires calibration_data"),
+            ({"calibration_data": "."}, "calibration_data is only supported"),
+            ({"float_modules": ["head"]}, "float_modules is only supported"),
+            ({"smooth_quant": True}, "smooth_quant is only supported"),
+            (
+                {
+                    "precision": "int8",
+                    "calibration_data": ".",
+                    "onnx_args": {"precision": "fp16"},
+                },
+                "requires an fp32 ONNX model",
+            ),
+        ],
+    )
+    def test_export_tensorrt__int8_invalid_args(
+        self,
+        tmp_path: Path,
+        kwargs: dict[str, Any],
+        match: str,
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            _Model().export_tensorrt(tmp_path / "model.engine", **kwargs)
 
     @pytest.mark.parametrize(
         ("verify", "onnx_args", "expected_onnx_verify"),

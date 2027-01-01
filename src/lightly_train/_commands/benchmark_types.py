@@ -414,16 +414,14 @@ class OpenVINOBackendArgs(PydanticConfig):
 
 
 class TensorRTBackendArgs(PydanticConfig):
-    """Backend arguments for TensorRT inference."""
+    """Backend arguments for TensorRT inference.
+
+    "int8" requires ``calibration_data`` in ``export_args``.
+    """
 
     format: Literal["tensorrt"] = "tensorrt"
     precision: ExportPrecision = Field(default=ExportPrecision.F32_TRUE, strict=False)
     export_args: dict[str, Any] | None = None
-
-    @field_validator("precision")
-    @classmethod
-    def _validate_precision(cls, v: ExportPrecision) -> ExportPrecision:
-        return _reject_int8(v)
 
 
 BenchmarkBackendArgs = Union[
@@ -468,7 +466,7 @@ class BenchmarkObjectDetectionConfig(PydanticConfig):
 
 def _reject_int8(precision: ExportPrecision) -> ExportPrecision:
     if precision == ExportPrecision.INT8:
-        raise ValueError("precision 'int8' is only supported by the OpenVINO backend.")
+        raise ValueError("precision 'int8' is not supported by the ONNX backend.")
     return precision
 
 

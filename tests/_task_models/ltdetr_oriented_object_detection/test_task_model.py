@@ -15,9 +15,13 @@ import numpy as np
 import pytest
 import torch
 from lightning_utilities.core.imports import RequirementCache
+from pytest_mock import MockerFixture
 from torch import Tensor
 
-from lightly_train._export.onnx_helpers import TORCH_DIM_HINTS_AVAILABLE
+from lightly_train._export.onnx_helpers import (
+    TORCH_DIM_HINTS_AVAILABLE,
+    TORCH_ONNX_DYNAMO_AVAILABLE,
+)
 from lightly_train._pre_post_processing.oriented_object_detection import (
     OrientedObjectDetectionPrediction,
 )
@@ -247,6 +251,35 @@ class TestLTDETROrientedObjectDetection:
             {"images": torch.rand(1, 3, 128, 128).numpy()}
         )
         assert outputs["boxes"].shape == (1, 20, 5)
+
+    @pytest.mark.requires(
+        "onnx", "onnxruntime", "onnxslim", TORCH_ONNX_DYNAMO_AVAILABLE
+    )
+    def test_export_tensorrt__int8(
+        self,
+        model: LTDETROrientedObjectDetection,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        """Checks the quantized ONNX model. Building the engine requires TensorRT."""
+        import onnx
+
+        export = mocker.patch(
+            "lightly_train._export.export_tensorrt.tensorrt_helpers.export_tensorrt"
+        )
+        helpers.create_images(tmp_path / "images", files=2, height=64, width=64)
+        model.export_tensorrt(
+            out=tmp_path / "model.engine",
+            precision="int8",
+            calibration_data=tmp_path / "images",
+            verify=False,
+        )
+        kwargs = export.call_args.kwargs
+        onnx_args = {**kwargs["onnx_args"], "verify": True}
+        kwargs["export_onnx_fn"](out=tmp_path / "model.onnx", **onnx_args)
+
+        nodes = onnx.load(tmp_path / "model.onnx").graph.node
+        assert "QuantizeLinear" in [node.op_type for node in nodes]
 
     # migraphx is installed with apt and has no package metadata.
     @pytest.mark.requires(RequirementCache(module="migraphx"), "onnx", "onnxruntime")

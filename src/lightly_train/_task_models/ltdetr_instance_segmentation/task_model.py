@@ -26,6 +26,7 @@ from lightly_train._export.export_openvino import (
 from lightly_train._export.export_tensorrt import (
     TensorRTExportMixin,
     TensorRTExportPolicy,
+    TensorRTInt8Policy,
 )
 from lightly_train._models import package_helpers
 from lightly_train._models.ecvit.ecvit import ECViTModelWrapper
@@ -239,6 +240,9 @@ class LTDETRInstanceSegmentation(
         self, precision: Literal["fp32", "fp16"]
     ) -> TensorRTExportPolicy:
         return self._config.tensorrt_export_policy(precision=precision)
+
+    def tensorrt_int8_policy(self) -> TensorRTInt8Policy:
+        return self._config.tensorrt_int8_policy()
 
     def openvino_export_policy(self) -> OpenVINOExportPolicy:
         return self._config.openvino_export_policy()

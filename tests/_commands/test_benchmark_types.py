@@ -95,14 +95,14 @@ def test_backend_args__old_precision_name() -> None:
         TorchBackendArgs.model_validate({"precision": "fp16-mixed"})
 
 
-def test_backend_args__int8() -> None:
-    args = OpenVINOBackendArgs.model_validate({"precision": "int8"})
+@pytest.mark.parametrize("backend_args_cls", [OpenVINOBackendArgs, TensorRTBackendArgs])
+def test_backend_args__int8(
+    backend_args_cls: type[OpenVINOBackendArgs] | type[TensorRTBackendArgs],
+) -> None:
+    args = backend_args_cls.model_validate({"precision": "int8"})
     assert args.precision == ExportPrecision.INT8
 
 
-@pytest.mark.parametrize("backend_args_cls", [ONNXBackendArgs, TensorRTBackendArgs])
-def test_backend_args__int8_not_supported(
-    backend_args_cls: type[ONNXBackendArgs] | type[TensorRTBackendArgs],
-) -> None:
-    with pytest.raises(ValidationError, match="only supported by the OpenVINO backend"):
-        backend_args_cls.model_validate({"precision": "int8"})
+def test_backend_args__int8_not_supported() -> None:
+    with pytest.raises(ValidationError, match="not supported by the ONNX backend"):
+        ONNXBackendArgs.model_validate({"precision": "int8"})

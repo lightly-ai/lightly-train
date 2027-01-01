@@ -834,6 +834,28 @@ model.export_tensorrt(
 See {py:meth}`~.LTDETRObjectDetection.export_tensorrt` for all available options when
 exporting to TensorRT.
 
+(tensorrt-int8)=
+
+### INT8 Quantization for TensorRT
+
+Set `precision="int8"` to quantize the model. This requires representative images for
+calibration, for example the training images. Labels are not needed.
+
+```python
+model.export_tensorrt(
+    out="out/my_experiment/exported_models/model_int8.trt",
+    precision="int8",
+    calibration_data="my_data_dir/train/images", # Path or list of paths to images and directories.
+)
+```
+
+INT8 is not always faster than FP16 and can reduce the accuracy. Compare both with the
+[benchmark](#object-detection-benchmark) before deploying the model. The export logs a
+warning if the outputs differ a lot from the original model.
+
+If the accuracy is too low, keep sensitive modules in floating point with
+`float_modules`, for example `float_modules=["decoder"]`, or try `smooth_quant=True`.
+
 You can also learn more about exporting LTDETR to TensorRT using our Colab notebook:
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/object_detection_export.ipynb)
 
@@ -1101,12 +1123,15 @@ result = lightly_train.benchmark_object_detection(
     ...,
     backend_args={
         "format": "tensorrt",
-        "precision": "16-true",      # One of "32-true", "16-true".
+        "precision": "16-true",      # One of "32-true", "16-true", "int8".
         # "export_args": {...},      # Optional, forwarded to model.export_tensorrt().
     },
     device="cuda",
 )
 ```
+
+`"int8"` requires `"export_args": {"calibration_data": ...}`. Don't use the validation
+images for calibration, otherwise the measured mAP can be too high.
 
 The ONNX, OpenVINO, and TensorRT backends require their respective optional dependencies
 to be installed (see the export sections above).
