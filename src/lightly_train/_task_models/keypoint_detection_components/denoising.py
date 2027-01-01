@@ -43,6 +43,9 @@ from torch import Tensor
 from lightly_train._task_models.keypoint_detection_components.targets import (
     KeypointTargets,
 )
+from lightly_train._task_models.ltdetr_components.denoising import (
+    get_attention_mask,
+)
 
 
 @dataclass
@@ -138,7 +141,7 @@ def get_keypoint_denoising_queries(
         labels=labels.flatten(1, 3),
         reference_points=reference_points.clamp(min=1e-3, max=1 - 1e-3).flatten(1, 3),
         is_valid=is_valid.flatten(1, 3),
-        attn_mask=_get_attn_mask(
+        attn_mask=get_attention_mask(
             num_groups=num_groups,
             group_size=2 * max_num_targets,
             num_queries=num_queries,
@@ -179,19 +182,6 @@ def _get_keypoint_noise(
     directions = torch.rand((*areas.shape, 1 + len(sigmas), 2), device=areas.device)
     directions = F.normalize(directions, p=-1, dim=-2)[..., 1:, :]
     return distances[..., None] * directions
-
-
-def _get_attn_mask(
-    *, num_groups: int, group_size: int, num_queries: int, device: torch.device
-) -> Tensor:
-    """Returns a mask that is True where attention is blocked.
-
-    - Matching queries cannot see denoising queries.
-    - Denoising queries can see their own group and the matching queries.
-    """
-    group = torch.arange(num_groups, device=device).repeat_interleave(group_size)
-    group = torch.cat([group, group.new_full((num_queries,), num_groups)])
-    return (group[:, None] != group) & (group < num_groups)
 
 
 def _pad(tensors: Sequence[Tensor]) -> Tensor:
