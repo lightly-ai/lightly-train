@@ -45,6 +45,9 @@ from lightly_train._task_models.ltdetr_components.dino_vit_wrapper import (
 from lightly_train._task_models.ltdetr_components.flat_cosine import (
     FlatCosineLRScheduler,
 )
+from lightly_train._task_models.ltdetr_components.projection_encoder import (
+    ProjectionEncoder,
+)
 from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
     RTDETRTransformerv2,
 )
@@ -1141,7 +1144,8 @@ def test_export_onnx__dynamic_batch_size(tmp_path: Path) -> None:
 
 
 @pytest.mark.requires("onnx", "onnxruntime")
-def test_export_onnx__checks(tmp_path: Path) -> None:
+@pytest.mark.parametrize("model_name", ["ltdetrv2-s", "_ltdetrv2-s-noencoder"])
+def test_export_onnx__checks(tmp_path: Path, model_name: str) -> None:
     # The graph must pass the full ONNX checker, which requires the dynamo
     # shape-annotation repair. It must also not contain a GridSample op: TensorRT
     # converts it incorrectly for the deformable-attention sampling, so deployment
@@ -1149,7 +1153,7 @@ def test_export_onnx__checks(tmp_path: Path) -> None:
     import onnx
 
     model = LTDETRObjectDetection(
-        model_name="ltdetrv2-s",
+        model_name=model_name,
         classes={0: "car", 1: "person"},
         image_size=(256, 256),
         load_weights=False,
@@ -1632,6 +1636,52 @@ def test_task_model__ecvit_accepts_patch_size_16_or_default(
         load_weights=False,
     )
     assert model.decoder.feat_strides == [8, 16, 32]
+
+
+@pytest.mark.parametrize("size", ["s", "m", "l", "x"])
+def test_noencoder__differs_from_base_only_in_encoder(size: str) -> None:
+    base_name = f"ltdetrv2-{size}"
+    model_name = f"_ltdetrv2-{size}-noencoder"
+
+    assert model_name not in LTDETRObjectDetection.list_model_names()
+    exclude = {"hybrid_encoder"}
+    assert LTDETR_MODEL_REGISTRY.get(model_name)().model_dump(
+        exclude=exclude
+    ) == LTDETR_MODEL_REGISTRY.get(base_name)().model_dump(exclude=exclude)
+    # The training recipe is selected by model name.
+    for get_cls in (
+        LTDETRObjectDetectionTrain.get_train_model_args_cls,
+        LTDETRObjectDetectionTrain.get_train_transform_cls,
+    ):
+        assert get_cls(model_name) is get_cls(base_name)
+
+
+@pytest.mark.parametrize("size", ["s", "m", "l", "x"])
+def test_noencoder__forward_and_backward(size: str) -> None:
+    model = LTDETRObjectDetection(
+        model_name=f"_ltdetrv2-{size}-noencoder",
+        classes={0: "car", 1: "person"},
+        image_size=(128, 128),
+        load_weights=False,
+    )
+    assert isinstance(model.encoder, ProjectionEncoder)
+
+    out = model(torch.randn(2, 3, 128, 128))
+    (out.logits.sum() + out.boxes.sum()).backward()
+    # Distributed training fails on parameters without gradients.
+    assert all(p.grad is not None for p in model.encoder.parameters())
+
+
+def test_noencoder__checkpoint_roundtrip() -> None:
+    source = LTDETRObjectDetection(
+        model_name="_ltdetrv2-s-noencoder",
+        classes={0: "car", 1: "person"},
+        image_size=(128, 128),
+        load_weights=False,
+    )
+    target = LTDETRObjectDetection(**source.init_args, load_weights=False)
+    target.load_state_dict(source.state_dict())
+    assert isinstance(target.encoder, ProjectionEncoder)
 
 
 @pytest.mark.parametrize("model_name", ECVIT_LTDETR_MODEL_NAMES)

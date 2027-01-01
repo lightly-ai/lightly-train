@@ -45,6 +45,24 @@ class HybridEncoderConfig(PydanticConfig):
             ]
 
 
+class ProjectionEncoderConfig(PydanticConfig):
+    in_channels: list[int]
+    hidden_dim: int
+
+    def resolve_auto(self, patch_size: int | None) -> None:
+        pass
+
+
+class LTDETRProjectionEncoderConfig(ConfigsNamespace):
+    class ViTTiny(ProjectionEncoderConfig):
+        in_channels: list[int] = [192, 192, 192]
+        hidden_dim: int = 192
+
+    class ViTTinyPlus(ProjectionEncoderConfig):
+        in_channels: list[int] = [256, 256, 256]
+        hidden_dim: int = 256
+
+
 class LTDETRHybridEncoderConfig(ConfigsNamespace):
     class CNNTiny(HybridEncoderConfig):
         in_channels: list[int] = [192, 384, 768]
@@ -822,7 +840,7 @@ class LTDETRPostProcessorConfig(ConfigsNamespace):
 class LTDETRConfig(PydanticConfig):
     version: Literal["v1", "v2"]
     backbone_name: str  # full "package/backbone" string, e.g. "dinov3/vits16"
-    hybrid_encoder: HybridEncoderConfig
+    hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig
     transformer: Annotated[
         RTDETRTransformerv2Config
         | RTDETRTransformerv2OBBConfig
@@ -989,7 +1007,7 @@ class LTDETRBaseConfig(ConfigsNamespace):
             )
 
     class ViTTiny(LTDETRConfig):
-        hybrid_encoder: HybridEncoderConfig = Field(
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTTiny
         )
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
@@ -1004,7 +1022,7 @@ class LTDETRBaseConfig(ConfigsNamespace):
             )
 
     class ViTTinyPlus(LTDETRConfig):
-        hybrid_encoder: HybridEncoderConfig = Field(
+        hybrid_encoder: HybridEncoderConfig | ProjectionEncoderConfig = Field(
             default_factory=LTDETRHybridEncoderConfig.ViTTinyPlus
         )
         rtdetr_postprocessor: RTDETRPostProcessorConfig = Field(
