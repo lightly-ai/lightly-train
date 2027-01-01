@@ -90,6 +90,7 @@ class TestLTDETRKeypointDetection:
     def test_list_model_names(self) -> None:
         assert LTDETRKeypointDetection.list_model_names() == [
             "ltdetrv2-pose-s",
+            "ltdetrv2-pose-s-coco",
             "ltdetrv2-pose-m",
             "ltdetrv2-pose-l",
             "ltdetrv2-pose-x",

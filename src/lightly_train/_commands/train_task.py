@@ -671,8 +671,9 @@ def train_keypoint_detection(
 
             Horizontal flips are disabled if ``flip_idx`` is not set.
         model:
-            The model to train. For example, "ltdetrv2-pose-s", "ltdetrv2-pose-m",
-            "ltdetrv2-pose-l", "ltdetrv2-pose-x", or a path to a local model checkpoint.
+            The model to train. For example, "ltdetrv2-pose-s-coco",
+            "ltdetrv2-pose-s", "ltdetrv2-pose-m", "ltdetrv2-pose-l", "ltdetrv2-pose-x",
+            or a path to a local model checkpoint.
 
             If you want to resume training from an interrupted or crashed run, use the
             ``resume_interrupted`` parameter.
