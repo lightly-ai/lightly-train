@@ -134,6 +134,7 @@ class RandomPhotometricDistortArgs(ActivationPolicyArgs):
     saturation: tuple[float, float] = Field(strict=False)
     hue: tuple[float, float] = Field(strict=False)
     prob: float = Field(ge=0.0, le=1.0)
+    channel_shuffle: bool = True
 
 
 class RandomRotate90Args(PydanticConfig):

@@ -7,7 +7,7 @@
 #
 import numpy as np
 import pytest
-from albumentations import ColorJitter, Resize
+from albumentations import ColorJitter, HorizontalFlip, Resize
 
 from lightly_train._transforms.random_order import RandomOrder
 
@@ -42,3 +42,11 @@ class TestRandomOrder:
             assert set(tr._get_idx().tolist()).issubset({0, 1})
         elif n == 2:
             assert set(tr._get_idx().tolist()) == {0, 1}
+
+    def test___call____probability(self) -> None:
+        tr = RandomOrder(transforms=[HorizontalFlip(p=0.5)])
+        img = np.arange(2 * 2 * 3, dtype=np.uint8).reshape(2, 2, 3)
+        num_flipped = sum(
+            not np.array_equal(tr(image=img)["image"], img) for _ in range(2000)
+        )
+        assert num_flipped / 2000 == pytest.approx(0.5, abs=0.06)

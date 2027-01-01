@@ -142,3 +142,26 @@ class TestRandomPhotometricDistort:
         )
         out = transform(image=img)
         assert not np.array_equal(out["image"], img)
+
+    @pytest.mark.parametrize("channel_shuffle", [True, False])
+    def test__call____probability(self, channel_shuffle: bool) -> None:
+        img = np.random.default_rng(0).integers(30, 220, size=(8, 8, 3), dtype=np.uint8)
+        transform = RandomPhotometricDistort(
+            brightness=(0.5, 0.9),
+            contrast=(1.0, 1.0),
+            saturation=(1.0, 1.0),
+            hue=(0.0, 0.0),
+            p=0.5,
+            channel_shuffle=channel_shuffle,
+        )
+        outputs = [transform(image=img)["image"] for _ in range(2000)]
+        # Shuffling the channels doesn't change the mean.
+        num_jittered = sum(out.mean() < img.mean() - 1 for out in outputs)
+        num_shuffled = sum(
+            not np.array_equal(out, img) and np.isclose(out.mean(), img.mean())
+            for out in outputs
+        )
+        assert num_jittered / 2000 == pytest.approx(0.5, abs=0.06)
+        # Half of the images aren't jittered. One of the 6 permutations is the identity.
+        expected_shuffled = 0.5 * 0.5 * 5 / 6 if channel_shuffle else 0.0
+        assert num_shuffled / 2000 == pytest.approx(expected_shuffled, abs=0.05)

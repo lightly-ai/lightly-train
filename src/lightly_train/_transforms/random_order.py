@@ -7,6 +7,9 @@
 #
 from __future__ import annotations
 
+import random
+from typing import Any
+
 import numpy as np
 from albumentations import BaseCompose, BasicTransform, SomeOf
 from numpy.typing import NDArray
@@ -38,6 +41,17 @@ class RandomOrder(SomeOf):  # type: ignore[misc]
         if n is None:
             n = len(transforms)
         super().__init__(transforms=transforms, n=n, replace=replace, p=p)
+
+    def __call__(
+        self, *args: Any, force_apply: bool = False, **data: Any
+    ) -> dict[str, Any]:
+        if ALBUMENTATIONS_GEQ_1_4_21:
+            return super().__call__(*args, force_apply=force_apply, **data)  # type: ignore[no-any-return]
+        # Older versions ignore the probabilities of the individual transforms.
+        if force_apply or random.random() < self.p:
+            for i in self._get_idx():
+                data = self.transforms[i](**data)
+        return data
 
     def _get_idx(self) -> NDArray[np.int64]:
         if ALBUMENTATIONS_GEQ_1_4_21:
