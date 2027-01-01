@@ -50,4 +50,5 @@ The following ECViT backbone models are supported:
 
 For examples on how to fine-tune ECViT backbones inside LT-DETR for object detection,
 see [Object Detection](#object-detection). For instance segmentation, see
-[Instance Segmentation](#instance-segmentation-ltdetrv2).
+[Instance Segmentation](#instance-segmentation-ltdetrv2). For keypoint detection, see
+[Keypoint Detection](#keypoint-detection).

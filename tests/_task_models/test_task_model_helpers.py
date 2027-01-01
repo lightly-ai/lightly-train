@@ -32,6 +32,9 @@ from lightly_train._task_models.ltdetr_components.rtdetrv2_decoder import (
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
+from lightly_train._task_models.ltdetr_keypoint_detection.config import (
+    LTDETR_POSE_MODEL_REGISTRY,
+)
 from lightly_train._task_models.ltdetr_object_detection.task_model import (
     LTDETRObjectDetection,
 )
@@ -157,6 +160,15 @@ def test_downloadable_model__ltdetr_seg_coco_short_and_full_aliases_match() -> N
     assert d["ltdetrv2-seg-m-coco"] == d["edgecrafter/ecvittplus-ltdetr-seg-coco"]
     assert d["ltdetrv2-seg-l-coco"] == d["edgecrafter/ecvits-ltdetr-seg-coco"]
     assert d["ltdetrv2-seg-x-coco"] == d["edgecrafter/ecvitsplus-ltdetr-seg-coco"]
+
+
+def test_downloadable_model__ltdetr_pose_aliases_from_registry() -> None:
+    checkpoint = LTDETR_POSE_MODEL_REGISTRY.get_alias_metadata(
+        "ltdetrv2-pose-s-coco"
+    ).downloadable_checkpoint
+    assert task_model_helpers.DOWNLOADABLE_MODEL_URL_AND_HASH[
+        "ltdetrv2-pose-s-coco"
+    ] == (checkpoint.url, checkpoint.sha256)
 
 
 def test_downloadable_model__picodet_aliases_from_registry() -> None:

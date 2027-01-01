@@ -71,6 +71,7 @@ for details on the expected dataset structure and configuration options.
 - [Object Detection](object-detection-data)
 - Instance Segmentation: [LTDETRv2](instance-segmentation-ltdetrv2-data),
   [EoMT](instance-segmentation-eomt-data)
+- [Keypoint Detection](keypoint-detection-data)
 - [Panoptic Segmentation](panoptic-segmentation-data)
 - [Semantic Segmentation](semantic-segmentation-data)
 
@@ -656,6 +657,7 @@ Check the respective task pages for the default transforms applied:
 - [Object Detection](object-detection-transform-args)
 - Instance Segmentation: [LTDETRv2](instance-segmentation-ltdetrv2-transform-args),
   [EoMT](instance-segmentation-eomt-transform-args)
+- [Keypoint Detection](keypoint-detection-transform-args)
 - [Panoptic Segmentation](panoptic-segmentation-transform-args)
 - [Semantic Segmentation](semantic-segmentation-transform-args)
 

@@ -34,6 +34,9 @@ from lightly_train._task_models.image_embedding.task_model import ImageEmbedding
 from lightly_train._task_models.ltdetr_instance_segmentation.config import (
     LTDETR_SEG_MODEL_REGISTRY,
 )
+from lightly_train._task_models.ltdetr_keypoint_detection.config import (
+    LTDETR_POSE_MODEL_REGISTRY,
+)
 from lightly_train._task_models.ltdetr_object_detection.config import (
     LTDETR_MODEL_REGISTRY,
 )
@@ -161,6 +164,9 @@ DOWNLOADABLE_MODEL_URL_AND_HASH.update(
 )
 DOWNLOADABLE_MODEL_URL_AND_HASH.update(
     _get_downloadable_model_url_and_hashes(LTDETR_SEG_MODEL_REGISTRY)
+)
+DOWNLOADABLE_MODEL_URL_AND_HASH.update(
+    _get_downloadable_model_url_and_hashes(LTDETR_POSE_MODEL_REGISTRY)
 )
 
 

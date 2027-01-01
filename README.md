@@ -226,6 +226,61 @@ if __name__ == "__main__":
 </details>
 
 <details>
+<summary><strong>Keypoint Detection</strong></summary>
+
+Train keypoint detection models on people or any other set of keypoints with our
+**LTDETRv2** family built on EdgeCrafter ECViT backbones.
+
+#### COCO Results
+
+| Model                | Val AP<sub>50:95</sub> | Params (M) | Input Size |
+| -------------------- | :--------------------: | :--------: | :--------: |
+| ltdetrv2-pose-s-coco |          68.5          |    10.4    |  640×640   |
+
+Training follows the protocol in the original
+[EdgeCrafter](https://arxiv.org/abs/2603.18739) paper. The AP is measured on COCO
+val2017 with the official COCO evaluation.
+
+#### Usage
+
+[![Documentation](https://img.shields.io/badge/Documentation-blue)](https://docs.lightly.ai/train/stable/keypoint_detection.html)
+[![Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/lightly-ai/lightly-train/blob/main/examples/notebooks/ltdetr_keypoint_detection.ipynb)
+
+```python
+import lightly_train
+
+if __name__ == "__main__":
+    # Train a keypoint detection model with our new LTDETRv2 family
+    lightly_train.train_keypoint_detection(
+        out="out/my_experiment",
+        model="ltdetrv2-pose-s-coco",
+        data={
+            "format": "yolo",           # either "yolo" or "coco"
+            "path": "my_data_dir",
+            "train": "images/train",
+            "val": "images/val",
+            "names": {
+                0: "person",
+                # ...
+            },
+            "kpt_shape": [3, 3],        # 3 keypoints with (x, y, visibility)
+            "flip_idx": [0, 2, 1],      # Keypoint indices after a horizontal flip
+        },
+    )
+
+    model = lightly_train.load_model("out/my_experiment/exported_models/exported_best.pt")
+    # Or use the model provided by LightlyTrain
+    # model = lightly_train.load_model("ltdetrv2-pose-s-coco")
+    results = model.predict("image.jpg")
+    results.labels     # Class labels, tensor of shape (num_instances,)
+    results.keypoints  # Keypoints in (x, y) absolute pixel coordinates of the original
+                       # image. Tensor of shape (num_instances, num_keypoints, 2).
+    results.scores     # Confidence scores, tensor of shape (num_instances,)
+```
+
+</details>
+
+<details>
 <summary><strong>Semantic Segmentation</strong></summary>
 
 Train state-of-the-art semantic segmentation models with DINOv2 or DINOv3 backbones
@@ -607,12 +662,12 @@ LightlyTrain supports the following model and workflow combinations.
 
 ### Fine-tuning
 
-| Model       |                         Object<br>Detection                         |                             Instance<br>Segmentation                              |                         Panoptic<br>Segmentation                         |                                   Semantic<br>Segmentation                                    |                         Image<br>Classification                         |
-| ----------- | :-----------------------------------------------------------------: | :-------------------------------------------------------------------------------: | :----------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------: |
-| DINOv3      | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) |   ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/eomt.html)   | ✅ [🔗](https://docs.lightly.ai/train/stable/panoptic_segmentation.html) | ✅ [🔗](https://docs.lightly.ai/train/stable/semantic_segmentation.html#use-eomt-with-dinov3) | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
-| DINOv2      | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) |   ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/eomt.html)   | ✅ [🔗](https://docs.lightly.ai/train/stable/panoptic_segmentation.html) |           ✅ [🔗](https://docs.lightly.ai/train/stable/semantic_segmentation.html)            | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
-| EdgeCrafter | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) | ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/ltdetrv2.html) |                                                                          |                                                                                               |                                                                         |
-| Any         |                                                                     |                                                                                   |                                                                          |                                                                                               | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
+| Model       |                         Object<br>Detection                         |                             Instance<br>Segmentation                              |                         Keypoint<br>Detection                         |                         Panoptic<br>Segmentation                         |                                   Semantic<br>Segmentation                                    |                         Image<br>Classification                         |
+| ----------- | :-----------------------------------------------------------------: | :-------------------------------------------------------------------------------: | :-------------------------------------------------------------------: | :----------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------: |
+| DINOv3      | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) |   ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/eomt.html)   |                                                                       | ✅ [🔗](https://docs.lightly.ai/train/stable/panoptic_segmentation.html) | ✅ [🔗](https://docs.lightly.ai/train/stable/semantic_segmentation.html#use-eomt-with-dinov3) | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
+| DINOv2      | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) |   ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/eomt.html)   |                                                                       | ✅ [🔗](https://docs.lightly.ai/train/stable/panoptic_segmentation.html) |           ✅ [🔗](https://docs.lightly.ai/train/stable/semantic_segmentation.html)            | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
+| EdgeCrafter | ✅ [🔗](https://docs.lightly.ai/train/stable/object_detection.html) | ✅ [🔗](https://docs.lightly.ai/train/stable/instance_segmentation/ltdetrv2.html) | ✅ [🔗](https://docs.lightly.ai/train/stable/keypoint_detection.html) |                                                                          |                                                                                               |                                                                         |
+| Any         |                                                                     |                                                                                   |                                                                       |                                                                          |                                                                                               | ✅ [🔗](https://docs.lightly.ai/train/stable/image_classification.html) |
 
 ### Distillation & Pretraining
 

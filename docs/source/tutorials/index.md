@@ -30,6 +30,7 @@ caption: Core Tasks
 object_detection
 eomt_instance_segmentation
 ltdetr_instance_segmentation
+ltdetr_keypoint_detection
 eomt_semantic_segmentation
 eomt_panoptic_segmentation
 depth_estimation
