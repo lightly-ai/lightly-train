@@ -12,11 +12,49 @@ import numpy as np
 import pytest
 import torch
 
+from lightly_train._task_models.ltdetr_object_detection.transforms import (
+    LTDETRObjectDetectionValTransformArgs,
+)
 from lightly_train._transforms.ltdetr_transforms.utils import (
+    build_ltdetr_sample_transform_parts,
     filter_degenerate_yolo_boxes,
     filter_normalized_cxcywh_min_size,
     normalize_bboxes_and_labels,
+    ordered_ltdetr_sample_transforms,
 )
+from lightly_train._transforms.transform import NormalizeArgs
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.float32])
+@pytest.mark.parametrize("num_channels", [1, 3, 5])
+@pytest.mark.parametrize("normalize", [True, False])
+def test_build_ltdetr_sample_transform_parts__normalize(
+    dtype: type[np.uint8] | type[np.float32], num_channels: int, normalize: bool
+) -> None:
+    mean = tuple(0.4 + 0.01 * i for i in range(num_channels))
+    std = tuple(0.2 + 0.01 * i for i in range(num_channels))
+    args = LTDETRObjectDetectionValTransformArgs(
+        normalize=NormalizeArgs(mean=mean, std=std) if normalize else None,
+        image_size=(16, 16),
+        num_channels=num_channels,
+    )
+    args.resolve_auto(model_init_args={})
+    image = np.random.randint(0, 256, (16, 16, num_channels), dtype=np.uint8)
+    scaled = image.astype(np.float32) / 255
+    transforms = ordered_ltdetr_sample_transforms(
+        build_ltdetr_sample_transform_parts(args),
+        photometric_distort_active=False,
+        random_zoom_out_active=False,
+        random_iou_crop_active=False,
+    )
+
+    out = image if dtype == np.uint8 else scaled
+    for transform in transforms:
+        out = transform(image=out)["image"]
+
+    expected = (scaled - np.array(mean)) / np.array(std) if normalize else scaled
+    assert out.dtype == np.float32
+    np.testing.assert_allclose(out, expected, atol=1e-5)
 
 
 class TestFilterDegenerateYoloBoxes:

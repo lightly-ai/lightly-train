@@ -7,21 +7,14 @@
 #
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
 import torch
 from albumentations import (
-    BasicTransform,
     BboxParams,
     Compose,
-    DualTransform,
-    HorizontalFlip,
     KeypointParams,
-    RandomRotate90,
-    Rotate,
-    VerticalFlip,
 )
 from numpy.typing import NDArray
 from pydantic import ConfigDict, field_validator
@@ -351,55 +344,13 @@ class LTDETRKeypointDetectionCollateFunction(TaskCollateFunction):
 class _KeypointAwareStepScheduledCompose(StepScheduledCompose):
     def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
         return Compose(
-            _align_keypoints_with_bboxes(super()._build_transform(key).transforms),
+            # Flips and rotations move keypoints as pixel indices, like in COCO: 0 is the
+            # first pixel and width - 1 the last one. Boxes use 0 and width.
+            super()._build_transform(key).transforms,
             bbox_params=self.transform_args.bbox_params,
             # Keep all keypoints to preserve the alignment with the instances.
             keypoint_params=KeypointParams(format="xy", remove_invisible=False),
         )
-
-
-class _ShiftKeypoints(DualTransform):  # type: ignore[misc]
-    """Shifts keypoints by a number of pixels. Images and boxes are unchanged."""
-
-    def __init__(self, shift: float) -> None:
-        super().__init__(p=1.0)
-        self.shift = shift
-
-    def apply(self, img: NDArrayImage, **params: Any) -> NDArrayImage:
-        return img
-
-    def apply_to_bboxes(self, bboxes: Any, *args: Any, **params: Any) -> Any:
-        return bboxes
-
-    def apply_to_keypoints(self, keypoints: Any, *args: Any, **params: Any) -> Any:
-        if isinstance(keypoints, np.ndarray):
-            keypoints = keypoints.copy()
-            keypoints[:, :2] += self.shift
-            return keypoints
-        # Some albumentations versions use lists of tuples.
-        return [(x + self.shift, y + self.shift, *rest) for x, y, *rest in keypoints]
-
-    def get_transform_init_args_names(self) -> tuple[str, ...]:
-        return ("shift",)
-
-
-def _align_keypoints_with_bboxes(
-    transforms: Sequence[BasicTransform],
-) -> list[BasicTransform]:
-    """Makes flips and rotations move keypoints in the same way as boxes.
-
-    Albumentations flips and rotates keypoints as pixel indices, where 0 is the center
-    of the first pixel. For boxes, 0 is the image border.
-    """
-    aligned: list[BasicTransform] = []
-    for transform in transforms:
-        if isinstance(
-            transform, (HorizontalFlip, VerticalFlip, RandomRotate90, Rotate)
-        ):
-            aligned += [_ShiftKeypoints(-0.5), transform, _ShiftKeypoints(0.5)]
-        else:
-            aligned.append(transform)
-    return aligned
 
 
 # Origin and one point on each axis, in pixels. Transformed together with the keypoints to

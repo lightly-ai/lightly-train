@@ -642,10 +642,14 @@ class LTDETRInstanceSegmentationTrain(TrainModel):
                     f"and total_steps={total_steps}; the schedule will not complete "
                     "as intended."
                 )
+            # LinearLR never leaves the start factor if total_iters is 0.
+            start_factor = (
+                self.model_args.scheduler_start_factor if warmup_steps > 0 else 1.0
+            )
             scheduler = LinearLR(
                 optimizer=optim,
                 total_iters=warmup_steps,
-                start_factor=self.model_args.scheduler_start_factor,
+                start_factor=start_factor,
             )
         elif self.model_args.scheduler_name == "flat-cosine":
             scheduler = FlatCosineLRScheduler(

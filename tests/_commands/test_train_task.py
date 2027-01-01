@@ -7,6 +7,7 @@
 #
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import sys
@@ -135,6 +136,14 @@ def test_train_image_classification__autocast(
         precision=precision,
     )
     assert observed == {"training_step", "validation_step"}
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in dir(train_task) if name.startswith("train_")]
+)
+def test_train__default_precision(name: str) -> None:
+    function = getattr(train_task, name)
+    assert inspect.signature(function).parameters["precision"].default == "auto"
 
 
 def test_train_image_classification__multiclass(tmp_path: Path) -> None:
