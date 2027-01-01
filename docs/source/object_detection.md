@@ -911,7 +911,9 @@ logs a warning if the outputs differ a lot from the original model. Measure the 
 the [benchmark](#object-detection-benchmark) before deploying the model.
 
 If the accuracy is too low, keep sensitive modules in floating point with
-`float_modules`, for example `float_modules=["decoder"]`.
+`float_modules`, for example `float_modules=["decoder"]`. Set `int8_overflow_fix=True`
+if the model will run on an older x86 CPU without VNNI instructions. By default, this is
+decided based on the CPU that runs the export.
 
 ```{note}
 For `"fp32"` and `"fp16"`, `precision` only sets how the weights are stored. OpenVINO selects the inference

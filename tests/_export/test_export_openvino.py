@@ -336,6 +336,47 @@ class TestOpenVINOExportMixin:
         )
         assert _num_fake_quantize(out) > 0
 
+    def test_export_openvino__int8_overflow_fix_without_int8(
+        self, tmp_path: Path
+    ) -> None:
+        with pytest.raises(ValueError, match="int8_overflow_fix is only supported"):
+            _Model().export_openvino(tmp_path / "model.xml", int8_overflow_fix=True)
+
+    @pytest.mark.requires("openvino", "nncf", TORCH_DIM_HINTS_AVAILABLE)
+    @pytest.mark.parametrize(
+        "int8_overflow_fix, cpu_overflows, expected",
+        [
+            (None, True, "ENABLE"),
+            (None, False, "FIRST_LAYER"),
+            (True, False, "ENABLE"),
+            (False, True, "FIRST_LAYER"),
+        ],
+    )
+    def test_export_openvino__int8_overflow_fix(
+        self,
+        tmp_path: Path,
+        calibration_dir: Path,
+        mocker: MockerFixture,
+        int8_overflow_fix: bool | None,
+        cpu_overflows: bool,
+        expected: str,
+    ) -> None:
+        import nncf
+
+        mocker.patch.object(
+            export_openvino, "_int8_overflows_on_cpu", return_value=cpu_overflows
+        )
+        quantize = mocker.spy(nncf, "quantize")
+        _Model().export_openvino(
+            tmp_path / "model.xml",
+            precision="int8",
+            calibration_data=calibration_dir,
+            int8_overflow_fix=int8_overflow_fix,
+            verify=False,
+        )
+        parameters = quantize.call_args.kwargs["advanced_parameters"]
+        assert parameters.overflow_fix.name == expected
+
     def test_export_openvino__float_modules_without_int8(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="float_modules is only supported"):
             _Model().export_openvino(tmp_path / "model.xml", float_modules=["linear"])

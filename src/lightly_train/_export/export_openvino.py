@@ -16,6 +16,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+import numpy as np
 import torch
 from numpy.typing import NDArray
 from torch import Tensor
@@ -71,6 +72,7 @@ class OpenVINOExportMixin(DynamoExportMixin):
         precision: Literal["fp32", "fp16", "int8"] = "fp32",
         calibration_data: PathLike | Sequence[PathLike] | None = None,
         float_modules: Sequence[str] | None = None,
+        int8_overflow_fix: bool | None = None,
         batch_size: int = 1,
         dynamic_batch_size: bool = True,
         verify: bool = True,
@@ -110,6 +112,12 @@ class OpenVINOExportMixin(DynamoExportMixin):
                 ``["decoder", "backbone.*.blocks.0"]``. ``*`` matches any characters.
                 If None, the defaults of the model are used. Pass an empty list to
                 quantize all modules. Only supported for "int8".
+            int8_overflow_fix:
+                Set to True if the model will run on x86 CPUs without VNNI
+                instructions. INT8 calculations can overflow on these CPUs and reduce
+                the accuracy. The fix avoids this but can reduce the accuracy on other
+                CPUs. If None, it is enabled if the CPU that runs the export needs it.
+                Only supported for "int8".
             batch_size:
                 Batch size of the model input if ``dynamic_batch_size`` is False.
             dynamic_batch_size:
@@ -124,8 +132,8 @@ class OpenVINOExportMixin(DynamoExportMixin):
                 If OpenVINO, or NNCF for "int8", is not installed.
             ValueError:
                 If ``precision`` is invalid, ``out`` does not end in ``.xml``,
-                ``calibration_data`` or ``float_modules`` do not match ``precision``,
-                or a name in ``float_modules`` does not match any module.
+                ``calibration_data``, ``float_modules``, or ``int8_overflow_fix`` do not
+                match ``precision``, or a name in ``float_modules`` does not match any module.
         """
         _warnings.filter_export_warnings()
         _logging.set_up_console_logging()
@@ -144,6 +152,11 @@ class OpenVINOExportMixin(DynamoExportMixin):
         if precision != "int8" and float_modules is not None:
             raise ValueError(
                 "float_modules is only supported for precision 'int8', got "
+                f"precision '{precision}'."
+            )
+        if precision != "int8" and int8_overflow_fix is not None:
+            raise ValueError(
+                "int8_overflow_fix is only supported for precision 'int8', got "
                 f"precision '{precision}'."
             )
         out = Path(out)
@@ -197,6 +210,14 @@ class OpenVINOExportMixin(DynamoExportMixin):
                     "Precision 'int8' can reduce the accuracy of this model a lot. "
                     "Measure the accuracy of the exported model before using it."
                 )
+            if int8_overflow_fix is None:
+                int8_overflow_fix = _int8_overflows_on_cpu()
+                if int8_overflow_fix:
+                    logger.info(
+                        "Enabling int8_overflow_fix because this CPU has no VNNI "
+                        "instructions. Set int8_overflow_fix=False if the model will "
+                        "run on CPUs with VNNI."
+                    )
             logger.info(f"Calibrating with {len(calibration_images)} images")
             model = exporter._quantize_openvino(
                 model=model,
@@ -207,6 +228,7 @@ class OpenVINOExportMixin(DynamoExportMixin):
                     if float_modules is None
                     else float_modules
                 ),
+                overflow_fix=int8_overflow_fix,
                 batch_size=1 if dynamic_batch_size else batch_size,
             )
         # Compression must be set explicitly because OpenVINO enables it by default.
@@ -262,9 +284,13 @@ class OpenVINOExportMixin(DynamoExportMixin):
         program: ExportedProgram,
         images: Sequence[PathLike],
         float_modules: Sequence[str],
+        overflow_fix: bool,
         batch_size: int,
     ) -> ov.Model:
         import nncf  # type: ignore[import-not-found,import-untyped]
+        from nncf.quantization.advanced_parameters import (  # type: ignore[import-not-found,import-untyped]
+            OverflowFix,
+        )
 
         def get_inputs(image: PathLike) -> dict[str, NDArray[Any]]:
             # Models with a static batch size only accept full batches.
@@ -286,6 +312,12 @@ class OpenVINOExportMixin(DynamoExportMixin):
             # more than 2 mAP.
             model_type=nncf.ModelType.TRANSFORMER,
             ignored_scope=nncf.IgnoredScope(names=float_op_names, validate=False),
+            advanced_parameters=nncf.AdvancedQuantizationParameters(
+                # FIRST_LAYER is the default of NNCF.
+                overflow_fix=(
+                    OverflowFix.ENABLE if overflow_fix else OverflowFix.FIRST_LAYER
+                )
+            ),
         )
 
 
@@ -297,6 +329,31 @@ def _check_nncf_installed() -> None:
             "NNCF is not installed. It is required for int8 export. Install it with "
             '`pip install "lightly-train[openvino-int8]"`.'
         ) from error
+
+
+def _int8_overflows_on_cpu() -> bool:
+    """Check if int8 calculations overflow, which happens on x86 CPUs without VNNI.
+
+    Runs a small model because PyTorch, NumPy, and OpenVINO don't report VNNI on CPUs
+    without AVX-512.
+    """
+    import openvino as ov
+    from openvino import opset13 as ops
+
+    size = 64
+    images = ops.parameter([1, size], np.float32)
+    quantized = ops.fake_quantize(
+        images, np.float32(0), np.float32(255), np.float32(0), np.float32(255), 256
+    )
+    weight = ops.multiply(
+        ops.convert(ops.constant(np.full((size, size), 127, np.int8)), np.float32),
+        ops.constant(np.full((size, 1), 1 / 127, np.float32)),
+    )
+    model = ov.Model([ops.matmul(quantized, weight, False, True)], [images])
+    output = ov.Core().compile_model(model, "CPU")(np.full((1, size), 255, np.float32))[
+        0
+    ]
+    return not np.allclose(output, 255 * size, rtol=0.01)
 
 
 def _get_module_op_names(
