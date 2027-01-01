@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, Dict, Generator, TypeVar, cast
 
 import torch
+from pytorch_lightning.plugins.layer_sync import _BatchNormXd
 from torch import Tensor
 from torch.nn import BatchNorm1d, BatchNorm2d, BatchNorm3d, Module, SyncBatchNorm
 from torch.nn.modules.batchnorm import _BatchNorm
@@ -174,7 +175,8 @@ def _convert_sync_batchnorm(module: Module, converted: dict[Module, Module]) -> 
 
     new_module = module
     # Subclasses can change the behavior of the layer, which the conversion would drop.
-    if type(module) in (BatchNorm1d, BatchNorm2d, BatchNorm3d):
+    # Lightning replaces SyncBatchNorm with _BatchNormXd after training.
+    if type(module) in (BatchNorm1d, BatchNorm2d, BatchNorm3d, _BatchNormXd):
         new_module = SyncBatchNorm.convert_sync_batchnorm(module)  # type: ignore[no-untyped-call]
     elif isinstance(module, _BatchNorm):
         try:

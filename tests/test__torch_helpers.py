@@ -16,6 +16,7 @@ import torch
 from lightning_fabric import Fabric
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from pytorch_lightning.plugins.layer_sync import TorchSyncBatchNorm
 from torch import Tensor, nn
 
 from lightly_train import _torch_helpers
@@ -186,6 +187,18 @@ def test_convert_sync_batchnorm__timm_batchnorm_act() -> None:
     assert type(converted[2]) is nn.SyncBatchNorm
     assert list(converted.state_dict()) == state_dict_keys
     torch.testing.assert_close(converted(x), expected)
+
+
+def test_convert_sync_batchnorm__reverted_by_lightning() -> None:
+    plugin = TorchSyncBatchNorm()
+    model = nn.Sequential(nn.Conv2d(3, 4, 1), nn.BatchNorm2d(4))
+    reverted = plugin.revert(plugin.apply(model))
+    assert isinstance(reverted, nn.Sequential)
+    assert not isinstance(reverted[1], nn.SyncBatchNorm)
+
+    converted = _torch_helpers.convert_sync_batchnorm(reverted)
+
+    assert type(converted[1]) is nn.SyncBatchNorm
 
 
 def test_convert_sync_batchnorm__custom_subclass(caplog: LogCaptureFixture) -> None:
