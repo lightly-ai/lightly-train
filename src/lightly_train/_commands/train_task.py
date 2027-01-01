@@ -626,7 +626,7 @@ def train_keypoint_detection(
     overwrite: bool = False,
     accelerator: str = "auto",
     strategy: str = "auto",
-    precision: _PRECISION_INPUT = "bf16-mixed",
+    precision: _PRECISION_INPUT | Literal["auto"] = "auto",
     float32_matmul_precision: Literal["auto", "highest", "high", "medium"] = "auto",
     seed: int = 0,
     logger_args: dict[str, Any] | None = None,
@@ -719,8 +719,10 @@ def train_keypoint_detection(
             Training strategy. For example 'ddp' or 'auto'. 'auto' automatically
             selects the best strategy available.
         precision:
-            Training precision. Select '16-mixed' for mixed 16-bit precision, '32-true'
-            for full 32-bit precision, or 'bf16-mixed' for mixed bfloat16 precision.
+            Training precision. By default 'auto', which uses 'bf16-mixed' if all
+            selected GPUs support bfloat16 in hardware and '32-true' otherwise. Select
+            '16-mixed' for mixed 16-bit precision, '32-true' for full 32-bit precision,
+            or 'bf16-mixed' for mixed bfloat16 precision.
         float32_matmul_precision:
             Precision for float32 matrix multiplication. Can be one of ['auto',
             'highest', 'high', 'medium']. See https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html#torch.set_float32_matmul_precision
@@ -1800,6 +1802,9 @@ def _train_task_from_config(config: TrainTaskConfig) -> None:
         }
 
         train_model = train_model_cls(**train_model_init_kwargs)
+        # Convert before the optimizer is created and the model is compiled because this
+        # replaces modules.
+        train_model = helpers.convert_sync_batchnorm(model=train_model, fabric=fabric)
 
         # Set train mode to make sure that all parameters are in the correct state before
         # the optimizer is initialized.

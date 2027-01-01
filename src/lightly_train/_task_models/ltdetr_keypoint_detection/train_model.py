@@ -503,10 +503,15 @@ class LTDETRKeypointDetectionTrain(TrainModel):
             betas=self.model_args.optimizer_betas,
             weight_decay=self.model_args.weight_decay,
         )
+        warmup_steps = no_auto(self.model_args.lr_warmup_steps)
+        # LinearLR never leaves the start factor if total_iters is 0.
+        start_factor = (
+            self.model_args.scheduler_start_factor if warmup_steps > 0 else 1.0
+        )
         return optim, LinearLR(
             optimizer=optim,
-            total_iters=no_auto(self.model_args.lr_warmup_steps),
-            start_factor=self.model_args.scheduler_start_factor,
+            total_iters=warmup_steps,
+            start_factor=start_factor,
         )
 
     def get_task_model(self) -> TaskModel:

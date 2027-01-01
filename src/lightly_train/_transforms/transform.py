@@ -117,12 +117,24 @@ class RandomIoUCropArgs(ActivationPolicyArgs):
     prob: float = Field(ge=0.0, le=1.0)
 
 
+class FixedAspectRatioIoUCropArgs(ActivationPolicyArgs):
+    """Random IoU crop with the aspect ratio of the transform output."""
+
+    min_scale: float
+    max_scale: float
+    sampler_options: Sequence[float] | None
+    crop_trials: int
+    iou_trials: int
+    prob: float = Field(ge=0.0, le=1.0)
+
+
 class RandomPhotometricDistortArgs(ActivationPolicyArgs):
     brightness: tuple[float, float] = Field(strict=False)
     contrast: tuple[float, float] = Field(strict=False)
     saturation: tuple[float, float] = Field(strict=False)
     hue: tuple[float, float] = Field(strict=False)
     prob: float = Field(ge=0.0, le=1.0)
+    channel_shuffle: bool = True
 
 
 class RandomRotate90Args(PydanticConfig):

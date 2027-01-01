@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from lightly_train._transforms.keypoint_labels import KeypointLabels
+from lightly_train._transforms.keypoint_labels import BoxCornerLabels, KeypointLabels
 
 
 def _labels(keypoints: list[list[list[float]]]) -> KeypointLabels:
@@ -68,3 +68,15 @@ class TestKeypointLabels:
         labels = labels.unlabel_outside()
         assert labels.visibility.tolist() == [[2, 0], [0, 0]]
         assert labels.is_labeled().tolist() == [True, False]
+
+
+class TestBoxCornerLabels:
+    def test_corners_outside_of_image_are_kept(self) -> None:
+        corners = np.array([[[0.8, 0.1], [0.9, 0.1], [0.9, 0.2], [0.8, 0.2]]])
+        labels = BoxCornerLabels.from_corners(corners)
+
+        moved = BoxCornerLabels.concatenate([labels, labels]).select(np.array([1]))
+        moved = moved.move(corners + [0.5, 0.0]).unlabel_outside()
+
+        np.testing.assert_allclose(moved.keypoints, corners + [0.5, 0.0])
+        assert moved.is_labeled().tolist() == [True]

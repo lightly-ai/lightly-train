@@ -19,7 +19,6 @@ from albumentations import (
     RandomRotate90,
     Resize,
     Rotate,
-    ToFloat,
     VerticalFlip,
 )
 from torch import Tensor
@@ -41,7 +40,11 @@ from lightly_train._transforms.random_photometric_distort import (
     RandomPhotometricDistort,
 )
 from lightly_train._transforms.random_zoom_out import RandomZoomOut
-from lightly_train._transforms.transform import ActivationPolicyArgs, ResizeArgs
+from lightly_train._transforms.transform import (
+    ActivationPolicyArgs,
+    FixedAspectRatioIoUCropArgs,
+    ResizeArgs,
+)
 from lightly_train.types import NDArrayBBoxes, NDArrayClasses
 
 logger = logging.getLogger(__name__)
@@ -226,8 +229,8 @@ def build_ltdetr_sample_transform_parts(
         "random_rotate_90": None,
         "random_rotate": None,
         "resize": None,
-        "to_float": ToFloat(max_value=255.0),
-        "normalize": None,
+        # Without normalization, images are only scaled to [0, 1].
+        "normalize": Normalize(mean=0.0, std=1.0),
     }
 
     if transform_args.channel_drop is not None:
@@ -242,6 +245,7 @@ def build_ltdetr_sample_transform_parts(
             saturation=transform_args.photometric_distort.saturation,
             hue=transform_args.photometric_distort.hue,
             p=transform_args.photometric_distort.prob,
+            channel_shuffle=transform_args.photometric_distort.channel_shuffle,
         )
     if transform_args.random_zoom_out is not None:
         parts["random_zoom_out"] = RandomZoomOut(
@@ -250,11 +254,20 @@ def build_ltdetr_sample_transform_parts(
             p=transform_args.random_zoom_out.prob,
         )
     if transform_args.random_iou_crop is not None:
+        aspect_ratio_kwargs: dict[str, float]
+        if isinstance(transform_args.random_iou_crop, FixedAspectRatioIoUCropArgs):
+            aspect_ratio_kwargs = {
+                "aspect_ratio": _get_output_aspect_ratio(transform_args)
+            }
+        else:
+            aspect_ratio_kwargs = {
+                "min_aspect_ratio": transform_args.random_iou_crop.min_aspect_ratio,
+                "max_aspect_ratio": transform_args.random_iou_crop.max_aspect_ratio,
+            }
         parts["random_iou_crop"] = RandomIoUCrop(
             min_scale=transform_args.random_iou_crop.min_scale,
             max_scale=transform_args.random_iou_crop.max_scale,
-            min_aspect_ratio=transform_args.random_iou_crop.min_aspect_ratio,
-            max_aspect_ratio=transform_args.random_iou_crop.max_aspect_ratio,
+            **aspect_ratio_kwargs,
             sampler_options=transform_args.random_iou_crop.sampler_options,
             crop_trials=transform_args.random_iou_crop.crop_trials,
             iou_trials=transform_args.random_iou_crop.iou_trials,
@@ -288,7 +301,6 @@ def build_ltdetr_sample_transform_parts(
         parts["normalize"] = Normalize(
             mean=no_auto(transform_args.normalize).mean,
             std=no_auto(transform_args.normalize).std,
-            max_pixel_value=1.0,
         )
     return parts
 
@@ -311,7 +323,6 @@ def ordered_ltdetr_sample_transforms(
         ("random_rotate_90", True),
         ("random_rotate", True),
         ("resize", True),
-        ("to_float", True),
         ("normalize", True),
     ):
         transform = parts[key]
@@ -371,3 +382,13 @@ def filter_normalized_cxcywh_min_size(
     height_px = bboxes[:, 3] * height
 
     return (width_px >= min_size_px) & (height_px >= min_size_px)
+
+
+def _get_output_aspect_ratio(transform_args: LTDETRTransformArgs) -> float:
+    """Returns width / height of the resized image, or of image_size without resize."""
+    if transform_args.resize is not None:
+        height = no_auto(transform_args.resize.height)
+        width = no_auto(transform_args.resize.width)
+    else:
+        height, width = no_auto(transform_args.image_size)
+    return width / height

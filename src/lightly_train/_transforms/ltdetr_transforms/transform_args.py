@@ -14,6 +14,7 @@ from albumentations import BboxParams
 from lightly_train._transforms.transform import (
     ChannelDropArgs,
     CopyBlendArgs,
+    FixedAspectRatioIoUCropArgs,
     MixUpArgs,
     MosaicArgs,
     NormalizeArgs,
@@ -55,7 +56,9 @@ class LTDETRTransformArgs(Protocol):
     def random_zoom_out(self) -> RandomZoomOutArgs | None: ...
 
     @property
-    def random_iou_crop(self) -> RandomIoUCropArgs | None: ...
+    def random_iou_crop(
+        self,
+    ) -> RandomIoUCropArgs | FixedAspectRatioIoUCropArgs | None: ...
 
     @property
     def random_flip(self) -> RandomFlipArgs | None: ...

@@ -870,12 +870,27 @@ class TestBenchmarkObjectDetectionE2E:
                 ),
             ),
             ("32-true", {"dynamic_batch_size": False}),
+            pytest.param(
+                "int8",
+                None,
+                marks=[
+                    pytest.mark.requires("nncf"),
+                    # run=False because the crash kills the pytest process.
+                    pytest.mark.xfail(
+                        sys.platform.startswith("win"),
+                        reason="OpenVINO crashes with an illegal instruction on some CPUs.",
+                        run=False,
+                    ),
+                ],
+            ),
         ],
     )
     def test_benchmark_with_openvino(
         self, tmp_path: Path, precision: str, export_args: dict[str, Any] | None
     ) -> None:
         data = _create_coco_data_dict(tmp_path)
+        if precision == "int8":
+            export_args = {"calibration_data": str(tmp_path / "dataset" / "train")}
 
         result = benchmark_object_detection(
             out=tmp_path / "out",

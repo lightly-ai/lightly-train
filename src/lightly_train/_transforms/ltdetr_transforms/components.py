@@ -8,10 +8,20 @@
 from __future__ import annotations
 
 import copy
-from typing import Callable
+from collections.abc import Sequence
+from typing import Any, Callable
 
 import numpy as np
-from albumentations import Compose
+from albumentations import (
+    BasicTransform,
+    Compose,
+    DualTransform,
+    HorizontalFlip,
+    KeypointParams,
+    RandomRotate90,
+    Rotate,
+    VerticalFlip,
+)
 
 from lightly_train._configs.validate import no_auto
 from lightly_train._transforms.albumentations_helpers import seed_in_worker
@@ -25,6 +35,7 @@ from lightly_train._transforms.ltdetr_transforms.utils import (
 )
 from lightly_train._transforms.mosaic import MosaicTransform
 from lightly_train._transforms.scale_jitter import ShrinkLargeImages
+from lightly_train.types import NDArrayImage
 
 # Large enough to be nonzero after converting the box formats with float32.
 _MIN_BBOX_SIDE_PX = 0.01
@@ -91,7 +102,6 @@ class StepScheduledCompose:
             self._transform_parts["resize"] = ShrinkLargeImages(
                 max_height=max_size[0], max_width=max_size[1]
             )
-            self._transform_parts["to_float"] = None
             self._transform_parts["normalize"] = None
             if self._bbox_params is not None:
                 # These limits refer to the final size. Only drop degenerate boxes, they
@@ -263,3 +273,75 @@ class StepScheduledCompose:
 
     def mark_dataloader_as_reinitialized(self) -> None:
         self._activation.mark_dataloader_as_reinitialized()
+
+
+class KeypointAwareStepScheduledCompose(StepScheduledCompose):
+    def __init__(
+        self,
+        transform_args: LTDETRTransformArgs,
+        keypoints_are_box_corners: bool = False,
+    ) -> None:
+        """
+        Args:
+            keypoints_are_box_corners:
+                If False, flips and rotations move keypoints as pixel indices, like in
+                COCO: 0 is the first pixel and width - 1 the last one. If True, they
+                move keypoints like boxes, which use 0 and width.
+        """
+        super().__init__(transform_args)
+        self._keypoints_are_box_corners = keypoints_are_box_corners
+
+    def _build_transform(self, key: tuple[bool, bool, bool]) -> Compose:
+        transforms = super()._build_transform(key).transforms
+        if self._keypoints_are_box_corners:
+            transforms = _align_keypoints_with_bboxes(transforms)
+        return Compose(
+            transforms,
+            bbox_params=self.transform_args.bbox_params,
+            # Keep all keypoints to preserve the alignment with the instances.
+            keypoint_params=KeypointParams(format="xy", remove_invisible=False),
+        )
+
+
+class _ShiftKeypoints(DualTransform):  # type: ignore[misc]
+    """Shifts keypoints by a number of pixels. Images and boxes are unchanged."""
+
+    def __init__(self, shift: float) -> None:
+        super().__init__(p=1.0)
+        self.shift = shift
+
+    def apply(self, img: NDArrayImage, **params: Any) -> NDArrayImage:
+        return img
+
+    def apply_to_bboxes(self, bboxes: Any, *args: Any, **params: Any) -> Any:
+        return bboxes
+
+    def apply_to_keypoints(self, keypoints: Any, *args: Any, **params: Any) -> Any:
+        if isinstance(keypoints, np.ndarray):
+            keypoints = keypoints.copy()
+            keypoints[:, :2] += self.shift
+            return keypoints
+        # Some albumentations versions use lists of tuples.
+        return [(x + self.shift, y + self.shift, *rest) for x, y, *rest in keypoints]
+
+    def get_transform_init_args_names(self) -> tuple[str, ...]:
+        return ("shift",)
+
+
+def _align_keypoints_with_bboxes(
+    transforms: Sequence[BasicTransform],
+) -> list[BasicTransform]:
+    """Makes flips and rotations move keypoints in the same way as boxes.
+
+    Albumentations flips and rotates keypoints as pixel indices, where 0 is the center
+    of the first pixel. For boxes, 0 is the image border.
+    """
+    aligned: list[BasicTransform] = []
+    for transform in transforms:
+        if isinstance(
+            transform, (HorizontalFlip, VerticalFlip, RandomRotate90, Rotate)
+        ):
+            aligned += [_ShiftKeypoints(-0.5), transform, _ShiftKeypoints(0.5)]
+        else:
+            aligned.append(transform)
+    return aligned

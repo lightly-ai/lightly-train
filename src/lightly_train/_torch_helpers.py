@@ -8,15 +8,22 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 from collections.abc import Iterable
-from typing import Any, Callable, Dict, Generator, cast
+from typing import Any, Callable, Dict, Generator, TypeVar, cast
 
 import torch
+from pytorch_lightning.plugins.layer_sync import _BatchNormXd
 from torch import Tensor
-from torch.nn import Module
+from torch.nn import BatchNorm1d, BatchNorm2d, BatchNorm3d, Module, SyncBatchNorm
+from torch.nn.modules.batchnorm import _BatchNorm
 
 from lightly_train.types import PathLike
+
+logger = logging.getLogger(__name__)
+
+_ModuleT = TypeVar("_ModuleT", bound=Module)
 
 
 # TODO(Guarin, 12/25): When you remove this context manager, also remove
@@ -135,3 +142,60 @@ def total_gradient_norm(parameters: Iterable[Tensor]) -> Tensor:
     if total_sq is None:
         return torch.tensor(0.0)
     return total_sq.sqrt()
+
+
+def convert_sync_batchnorm(model: _ModuleT) -> _ModuleT:
+    """Convert BatchNorm layers to SyncBatchNorm.
+
+    Unknown BatchNorm subclasses are not converted.
+    """
+    converted: dict[Module, Module] = {}
+    model = cast(_ModuleT, _convert_sync_batchnorm(model, converted=converted))
+    unsupported = {
+        f"{type(module).__module__}.{type(module).__qualname__}"
+        for module in model.modules()
+        if isinstance(module, _BatchNorm) and not isinstance(module, SyncBatchNorm)
+    }
+    if unsupported:
+        logger.warning(
+            f"Cannot convert custom BatchNorm layers {sorted(unsupported)} to "
+            "SyncBatchNorm. Their statistics are not synchronized across GPUs."
+        )
+    return model
+
+
+def _convert_sync_batchnorm(module: Module, converted: dict[Module, Module]) -> Module:
+    """Convert BatchNorm layers recursively.
+
+    Maps visited modules to their replacements in converted to keep shared modules
+    shared.
+    """
+    if module in converted:
+        return converted[module]
+
+    new_module = module
+    # Subclasses can change the behavior of the layer, which the conversion would drop.
+    # Lightning replaces SyncBatchNorm with _BatchNormXd after training.
+    if type(module) in (BatchNorm1d, BatchNorm2d, BatchNorm3d, _BatchNormXd):
+        new_module = SyncBatchNorm.convert_sync_batchnorm(module)  # type: ignore[no-untyped-call]
+    elif isinstance(module, _BatchNorm):
+        try:
+            from timm.layers import norm_act
+        except ImportError:
+            pass
+        else:
+            # The torch conversion drops the activation of this layer.
+            if type(module) is norm_act.BatchNormAct2d:
+                new_module = norm_act.convert_sync_batchnorm(module)  # type: ignore[no-untyped-call]
+    # torch<2.3 resets converted layers to train mode.
+    new_module.training = module.training
+    converted[module] = new_module
+
+    if new_module is module:
+        # named_children skips duplicates.
+        for name, child in list(module._modules.items()):
+            if child is not None:
+                module._modules[name] = _convert_sync_batchnorm(
+                    child, converted=converted
+                )
+    return new_module

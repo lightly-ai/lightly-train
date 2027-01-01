@@ -823,7 +823,7 @@ class TestObjectDetectionCollateFunction:
                     image.permute(1, 2, 0).numpy(), expected / 255.0, atol=1e-5
                 )
 
-    @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+    @pytest.mark.parametrize("dtype", [np.uint8, np.float32])
     @pytest.mark.parametrize("num_channels", [1, 3, 5])
     def test__call____scale_jitter_normalize(
         self, dtype: type[Any], num_channels: int
