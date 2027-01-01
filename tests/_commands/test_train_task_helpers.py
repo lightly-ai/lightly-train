@@ -8,14 +8,22 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import numpy as np
 import pytest
 import torch
 from lightning_fabric import Fabric
+from lightning_fabric.accelerators.accelerator import Accelerator
+from lightning_fabric.accelerators.cpu import CPUAccelerator
+from lightning_fabric.accelerators.cuda import CUDAAccelerator
+from lightning_fabric.connector import _PRECISION_INPUT  # type: ignore[attr-defined]
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
+from pytorch_lightning.accelerators.cuda import (
+    CUDAAccelerator as PytorchLightningCUDAAccelerator,
+)
 from torch.utils.data import (
     DistributedSampler,
     RandomSampler,
@@ -32,6 +40,7 @@ from lightly_train._commands.train_task_helpers import (
     add_timer_logs,
     disable_persistent_workers_for_step_aware_transforms,
     get_best_metrics,
+    get_precision,
     get_train_batch_info,
     get_train_dataloader,
     get_train_model_args,
@@ -39,6 +48,7 @@ from lightly_train._commands.train_task_helpers import (
     get_transform_args,
     load_checkpoint,
     log_step,
+    raise_if_auto_precision_differs,
     resume_from_checkpoint,
 )
 from lightly_train._data.task_dataset import TaskDataset
@@ -46,6 +56,12 @@ from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
 from lightly_train._metrics.task_metric import AggregatedMetricValues, TaskMetricArgs
+from lightly_train._task_models.ltdetr_keypoint_detection.train_model import (
+    LTDETRKeypointDetectionTrain,
+)
+from lightly_train._task_models.ltdetr_keypoint_detection.transforms import (
+    LTDETRKeypointDetectionTrainTransformArgs,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     DINOv2LTDETRObjectDetectionTrainArgsV2,
     LTDETRObjectDetectionTrain,
@@ -68,6 +84,116 @@ from lightly_train._transforms.ltdetr_transforms.object_detection import (
     LTDETRObjectDetectionCollateFunction,
     LTDETRObjectDetectionTransform,
 )
+from lightly_train.errors import LightlyTrainError
+
+
+def _mock_gpus(mocker: MockerFixture, majors: list[int], hip: str | None) -> None:
+    """Mocks one GPU for every major compute capability in majors."""
+    mocker.patch(
+        "lightning_fabric.accelerators.cuda.num_cuda_devices",
+        return_value=len(majors),
+    )
+    mocker.patch(
+        "torch.cuda.get_device_properties",
+        side_effect=lambda device: SimpleNamespace(major=majors[device]),
+    )
+    mocker.patch("torch.version.hip", hip)
+
+
+@pytest.mark.parametrize(
+    ("majors", "accelerator", "devices", "expected"),
+    [
+        # No GPU.
+        ([], "auto", "auto", "32-true"),
+        ([], "cpu", 2, "32-true"),
+        ([], "mps", 1, "32-true"),
+        # One GPU with bfloat16.
+        ([8], "auto", "auto", "bf16-mixed"),
+        ([8], "gpu", 1, "bf16-mixed"),
+        ([9], "cuda", "1", "bf16-mixed"),
+        ([8], "cuda", -1, "bf16-mixed"),
+        ([8], CUDAAccelerator(), [0], "bf16-mixed"),
+        # One GPU that emulates bfloat16.
+        ([7], "auto", "auto", "32-true"),
+        # The GPU is not used.
+        ([8], "cpu", 1, "32-true"),
+        ([8], CPUAccelerator(), 1, "32-true"),
+        # Only the selected GPUs count.
+        ([8, 7], "auto", "auto", "32-true"),
+        ([8, 7], "auto", 2, "32-true"),
+        ([8, 7], "auto", 1, "bf16-mixed"),
+        ([8, 7], "auto", [1], "32-true"),
+        ([8, 7], "auto", "0,", "bf16-mixed"),
+        ([8, 7], "auto", "0,1", "32-true"),
+        ([7, 8], "auto", [1], "bf16-mixed"),
+        ([8, 8], PytorchLightningCUDAAccelerator(), [0, 1], "bf16-mixed"),
+    ],
+)
+def test_get_precision__auto(
+    mocker: MockerFixture,
+    majors: list[int],
+    accelerator: str | Accelerator,
+    devices: int | str | list[int],
+    expected: str,
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision="auto", accelerator=accelerator, devices=devices)
+        == expected
+    )
+
+
+def test_get_precision__auto_notebook(mocker: MockerFixture) -> None:
+    # Fabric uses only the first GPU for devices="auto" in notebooks.
+    _mock_gpus(mocker, majors=[8, 7], hip=None)
+    mocker.patch("lightly_train._commands.train_task_helpers._IS_INTERACTIVE", True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+    assert get_precision(precision="auto", accelerator="auto", devices=2) == "32-true"
+
+
+def test_get_precision__auto_torchrun_one_visible_gpu(mocker: MockerFixture) -> None:
+    # Every process sees one GPU but the training uses more.
+    _mock_gpus(mocker, majors=[8], hip=None)
+    mocker.patch("torch.distributed.is_torchelastic_launched", return_value=True)
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices=4) == "bf16-mixed"
+    )
+
+
+def test_get_precision__auto_amd_gpu(mocker: MockerFixture) -> None:
+    # The compute capability of AMD GPUs has another meaning.
+    _mock_gpus(mocker, majors=[0], hip="6.1")
+    assert (
+        get_precision(precision="auto", accelerator="auto", devices="auto")
+        == "bf16-mixed"
+    )
+
+
+def test_raise_if_auto_precision_differs(mocker: MockerFixture) -> None:
+    fabric = Fabric(accelerator="cpu", devices=1)
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 1]))
+    raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+    mocker.patch.object(fabric, "all_gather", return_value=torch.tensor([1, 0]))
+    with pytest.raises(LightlyTrainError, match="on all nodes"):
+        raise_if_auto_precision_differs(fabric=fabric, precision="bf16-mixed")
+
+
+@pytest.mark.parametrize("precision", ["bf16-mixed", "16-mixed", "32-true", 32])
+@pytest.mark.parametrize("majors", [[7], [8]])
+def test_get_precision__set(
+    mocker: MockerFixture, majors: list[int], precision: _PRECISION_INPUT
+) -> None:
+    _mock_gpus(mocker, majors=majors, hip=None)
+    assert (
+        get_precision(precision=precision, accelerator="auto", devices="auto")
+        == precision
+    )
 
 
 @pytest.mark.parametrize(
@@ -345,6 +471,26 @@ def test_get_train_model_args_and_transform_args__propagate_patch_size_to_scale_
     assert train_model_args.patch_size == 14
     assert train_transform_args.scale_jitter is not None
     assert train_transform_args.scale_jitter.divisible_by == 28
+
+
+@pytest.mark.parametrize("flip_idx", [None, [0, 2, 1]])
+def test_get_transform_args__flip_idx(flip_idx: list[int] | None) -> None:
+    train_transform_args, _ = get_transform_args(
+        train_model_cls=LTDETRKeypointDetectionTrain,
+        model_name="ltdetrv2-pose-s",
+        transform_args=None,
+        ignore_index=None,
+        model_init_args={},
+        total_steps=1000,
+        num_batches_per_epoch_per_device=100,
+        gradient_accumulation_steps=1,
+        flip_idx=flip_idx,
+    )
+
+    assert isinstance(train_transform_args, LTDETRKeypointDetectionTrainTransformArgs)
+    assert train_transform_args.flip_idx == flip_idx
+    # Flips would swap left and right without a mapping.
+    assert (train_transform_args.random_flip is None) == (flip_idx is None)
 
 
 def test_get_train_model_args_and_transform_args__propagate_dinov2_patch_size_to_scale_jitter() -> (

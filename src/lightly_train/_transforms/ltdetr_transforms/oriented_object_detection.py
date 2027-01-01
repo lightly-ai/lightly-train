@@ -114,7 +114,9 @@ class LTDETROrientedObjectDetectionTransform(TaskTransform):
     ) -> None:
         super().__init__(transform_args=transform_args)
         self.transform_args: LTDETROrientedObjectDetectionTransformArgs = transform_args
-        self._transform_compose = KeypointAwareStepScheduledCompose(transform_args)
+        self._transform_compose = KeypointAwareStepScheduledCompose(
+            transform_args, keypoints_are_box_corners=True
+        )
 
     def set_step(self, step: int) -> None:
         self._transform_compose.set_step(step)

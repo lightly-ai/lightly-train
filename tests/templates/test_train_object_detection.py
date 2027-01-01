@@ -98,7 +98,7 @@ class TestTrainObjectDetectionTemplate:
         assert 'model="ltdetrv2-s-coco"' in result
         assert "model_args=None" in result
         assert 'steps="auto"' in result
-        assert 'precision="bf16-mixed"' in result
+        assert 'precision="auto"' in result
         assert "seed=0" in result
         assert 'devices="auto"' in result
         assert 'accelerator="auto"' in result
@@ -211,7 +211,7 @@ def test_rendered_template_runs_training_with_defaults(
         model="dinov3/vitt16-notpretrained-ltdetr",
         model_args={"scheduler_name": "linear"},
         steps=2,
-        precision="bf16-mixed",
+        precision="auto",
         seed=0,
         devices=1,
         accelerator="auto",

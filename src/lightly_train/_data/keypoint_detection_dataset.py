@@ -122,9 +122,10 @@ class YOLOKeypointDetectionDataArgs(TaskDataArgs):
     kpt_names: dict[int, list[str]] | None = None
     """Optional keypoint names per class ID."""
     kpt_oks_sigmas: list[float] | None = Field(default=None, strict=False)
-    """Optional per-keypoint tolerance for the OKS metric.
+    """Optional per-keypoint tolerance for the OKS metric and loss.
 
-    Larger is more forgiving. One positive value per keypoint.
+    Larger is more forgiving. One positive value per keypoint. Defaults to the COCO
+    values for 17 keypoints and to ``1 / num_keypoints`` otherwise.
     """
     ignore_classes: set[int] | None = Field(default=None, strict=False)
     skip_if_label_file_missing: bool = False
@@ -143,6 +144,18 @@ class YOLOKeypointDetectionDataArgs(TaskDataArgs):
         keypoint_helpers.validate_kpt_names(self.kpt_names, num_keypoints)
         keypoint_helpers.validate_kpt_oks_sigmas(self.kpt_oks_sigmas, num_keypoints)
         return self
+
+    @property
+    def num_keypoints(self) -> int:
+        """Returns the number of keypoints per instance."""
+        return self.kpt_shape[0]
+
+    @property
+    def oks_sigmas(self) -> list[float]:
+        """Returns the OKS tolerance per keypoint."""
+        return keypoint_helpers.resolve_oks_sigmas(
+            self.kpt_oks_sigmas, num_keypoints=self.num_keypoints
+        )
 
     def resolve_data_paths(self, base_dir: Path) -> None:
         self.path = data_helpers.resolve_path(self.path, base_dir=base_dir)
@@ -338,6 +351,25 @@ class COCOKeypointDetectionDataArgs(TaskDataArgs):
     ignore_classes: set[int] | None = Field(default=None, strict=False)
     skip_if_annotations_missing: bool = False
     include_crowd: bool = False
+    flip_idx: list[int] | None = None
+    """Optional keypoint mapping for horizontal flips.
+
+    ``flip_idx[i]`` is the index keypoint ``i`` takes after a flip. Horizontal flips are
+    disabled when this is omitted.
+    """
+    kpt_oks_sigmas: list[float] | None = Field(default=None, strict=False)
+    """Optional per-keypoint tolerance for the OKS metric and loss.
+
+    Larger is more forgiving. One positive value per keypoint. Defaults to the COCO
+    values for 17 keypoints and to ``1 / num_keypoints`` otherwise.
+    """
+
+    @property
+    def oks_sigmas(self) -> list[float]:
+        """Returns the OKS tolerance per keypoint."""
+        return keypoint_helpers.resolve_oks_sigmas(
+            self.kpt_oks_sigmas, num_keypoints=self.num_keypoints
+        )
 
     def resolve_data_paths(self, base_dir: Path) -> None:
         self.train.annotations = data_helpers.resolve_path(
@@ -375,10 +407,14 @@ class COCOKeypointDetectionDataArgs(TaskDataArgs):
     @functools.cached_property
     def num_keypoints(self) -> int:
         """Returns the number of keypoints in the included categories."""
-        return keypoint_helpers.get_coco_num_keypoints(
+        num_keypoints = keypoint_helpers.get_coco_num_keypoints(
             categories=self._categories,
             included_class_ids=self.included_classes.keys(),
         )
+        # Not validated earlier because the annotation path can be unresolved.
+        keypoint_helpers.validate_flip_idx(self.flip_idx, num_keypoints)
+        keypoint_helpers.validate_kpt_oks_sigmas(self.kpt_oks_sigmas, num_keypoints)
+        return num_keypoints
 
     def train_data_mmap_hash(self) -> str:
         return self._data_mmap_hash(split=self.train)

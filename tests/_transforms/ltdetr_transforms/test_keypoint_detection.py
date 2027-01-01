@@ -167,67 +167,46 @@ class TestLTDETRKeypointDetectionTransform:
         assert output["keypoint_visibility"].tolist() == [expected_visibility]
 
     @pytest.mark.parametrize(
-        "kwargs",
-        [
-            {
-                "random_flip": LTDETRKeypointDetectionRandomFlipArgs(
-                    horizontal_prob=1.0, vertical_prob=0.0
-                )
-            },
-            {
-                "random_flip": LTDETRKeypointDetectionRandomFlipArgs(
-                    horizontal_prob=0.0, vertical_prob=1.0
-                )
-            },
-            {"random_rotate_90": RandomRotate90Args(prob=1.0)},
-            {"random_rotate": RandomRotationArgs(prob=1.0, degrees=45)},
-        ],
+        "horizontal_prob, vertical_prob, random_rotate_90",
+        [(1.0, 0.0, None), (0.0, 1.0, None), (0.0, 0.0, RandomRotate90Args(prob=1.0))],
     )
-    def test___call____keypoints_stay_on_bbox_corners(
-        self, kwargs: dict[str, Any]
+    def test___call____keypoints_stay_on_pixels(
+        self,
+        horizontal_prob: float,
+        vertical_prob: float,
+        random_rotate_90: RandomRotate90Args | None,
     ) -> None:
-        transform = LTDETRKeypointDetectionTrainTransform(
-            _train_args(**kwargs, flip_idx=[0, 1, 2, 3], image_size=(640, 640))
-        )
-        corners = np.array([[0.4, 0.3], [0.6, 0.3], [0.6, 0.6], [0.4, 0.6]])
-        for _ in range(10):
-            output = transform(
-                {
-                    # Small image to make offsets of one pixel visible after the resize.
-                    "image": np.zeros((64, 64, 3), dtype=np.uint8),
-                    "bboxes": np.array([[0.5, 0.45, 0.2, 0.3]]),
-                    "class_labels": np.array([0]),
-                    "keypoints": corners[None],
-                    "keypoint_visibility": np.full((1, 4), 2),
-                    "areas": np.array([0.06]),
-                }
-            )
-            keypoints = output["keypoints"][0]
-            center, size = output["bboxes"][0, :2], output["bboxes"][0, 2:]
-            np.testing.assert_allclose(
-                keypoints.min(axis=0), center - size / 2, atol=1e-4
-            )
-            np.testing.assert_allclose(
-                keypoints.max(axis=0), center + size / 2, atol=1e-4
-            )
-
-    def test___call____flip_keeps_keypoints_on_border(self) -> None:
+        size = 64
+        # First, last, and an inner pixel. COCO keypoints are pixel indices.
+        pixels = np.array([[0, 0], [size - 1, size - 1], [20, 30]])
+        image = np.zeros((size, size, 3), dtype=np.uint8)
+        for channel, (x, y) in enumerate(pixels):
+            image[y, x, channel] = 255
         transform = LTDETRKeypointDetectionTrainTransform(
             _train_args(
                 random_flip=LTDETRKeypointDetectionRandomFlipArgs(
-                    horizontal_prob=1.0, vertical_prob=1.0
+                    horizontal_prob=horizontal_prob, vertical_prob=vertical_prob
                 ),
+                random_rotate_90=random_rotate_90,
                 flip_idx=[0, 1, 2],
+                image_size=(size, size),
             )
         )
-        transform_input = _input()
-        transform_input["image"] = np.zeros((64, 64, 3), dtype=np.uint8)
-        transform_input["keypoints"] = np.array([[[1.0, 1.0], [0.0, 0.0], [0.5, 0.5]]])
-        output = transform(transform_input)
-        np.testing.assert_allclose(
-            output["keypoints"], [[[0.0, 0.0], [1.0, 1.0], [0.5, 0.5]]], atol=1e-6
+        output = transform(
+            {
+                "image": image,
+                "bboxes": np.array([[0.5, 0.5, 1.0, 1.0]]),
+                "class_labels": np.array([0]),
+                "keypoints": pixels[None] / size,
+                "keypoint_visibility": np.array([[2, 2, 2]]),
+                "areas": np.array([0.5]),
+            }
         )
-        assert output["keypoint_visibility"].tolist() == [[2, 1, 2]]
+        for channel, keypoint in enumerate(output["keypoints"][0] * size):
+            y, x = np.unravel_index(
+                output["image"][..., channel].argmax(), (size, size)
+            )
+            np.testing.assert_allclose(keypoint, [x, y], atol=1e-4)
 
     def test___call____no_instances(self) -> None:
         transform = LTDETRKeypointDetectionTrainTransform(

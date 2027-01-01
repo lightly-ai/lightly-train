@@ -24,6 +24,7 @@ _INFERENCE_TYPE_PATTERNS: dict[str, str] = {
     "DepthEstimation": "depth_estimation",
     "SemanticSegmentation": "semantic_segmentation",
     "InstanceSegmentation": "instance_segmentation",
+    "KeypointDetection": "keypoint_detection",
     "PanopticSegmentation": "panoptic_segmentation",
 }
 

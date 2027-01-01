@@ -19,7 +19,6 @@ from albumentations import (
     RandomRotate90,
     Resize,
     Rotate,
-    ToFloat,
     VerticalFlip,
 )
 from torch import Tensor
@@ -226,8 +225,8 @@ def build_ltdetr_sample_transform_parts(
         "random_rotate_90": None,
         "random_rotate": None,
         "resize": None,
-        "to_float": ToFloat(max_value=255.0),
-        "normalize": None,
+        # Without normalization, images are only scaled to [0, 1].
+        "normalize": Normalize(mean=0.0, std=1.0),
     }
 
     if transform_args.channel_drop is not None:
@@ -288,7 +287,6 @@ def build_ltdetr_sample_transform_parts(
         parts["normalize"] = Normalize(
             mean=no_auto(transform_args.normalize).mean,
             std=no_auto(transform_args.normalize).std,
-            max_pixel_value=1.0,
         )
     return parts
 
@@ -311,7 +309,6 @@ def ordered_ltdetr_sample_transforms(
         ("random_rotate_90", True),
         ("random_rotate", True),
         ("resize", True),
-        ("to_float", True),
         ("normalize", True),
     ):
         transform = parts[key]

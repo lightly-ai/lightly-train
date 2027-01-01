@@ -22,13 +22,14 @@ from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 
 import lightly_train
-from lightly_train._commands import common_helpers, train_task
+from lightly_train._commands import common_helpers, train_task, train_task_helpers
 from lightly_train._commands.train_task import (
     ImageClassificationMulticlassTrainTaskConfig,
     ImageClassificationMultiheadMulticlassTrainTaskConfig,
     ImageClassificationMultiheadMultilabelTrainTaskConfig,
     ImageClassificationMultilabelTrainTaskConfig,
     InstanceSegmentationTrainTaskConfig,
+    KeypointDetectionTrainTaskConfig,
     ObjectDetectionTrainTaskConfig,
     PanopticSegmentationTrainTaskConfig,
     SemanticSegmentationMultiheadTrainTaskConfig,
@@ -47,6 +48,9 @@ from lightly_train._data.instance_segmentation_dataset import (
     COCOInstanceSegmentationDataArgs,
     YOLOInstanceSegmentationDataArgs,
 )
+from lightly_train._data.keypoint_detection_dataset import (
+    COCOKeypointDetectionDataArgs,
+)
 from lightly_train._data.mask_panoptic_segmentation_dataset import (
     MaskPanopticSegmentationDataArgs,
 )
@@ -57,6 +61,9 @@ from lightly_train._data.yolo_object_detection_dataset import (
     YOLOObjectDetectionDataArgs,
 )
 from lightly_train._metrics.task_metric import TORCHMETRICS_GEQ_1_5
+from lightly_train._task_models.ltdetr_keypoint_detection.task_model import (
+    LTDETRKeypointDetection,
+)
 from lightly_train._task_models.ltdetr_object_detection.train_model import (
     LTDETRObjectDetectionTrain,
 )
@@ -112,6 +119,43 @@ def test_train_image_classification__multiclass(tmp_path: Path) -> None:
     assert (image_examples_dir / "train_labels_0.jpg").exists()
     assert (image_examples_dir / "val_labels_0.jpg").exists()
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+def test_train_image_classification__auto_precision_cpu(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The default precision must be full precision on CPU."""
+    get_precision = mocker.spy(train_task_helpers, "get_precision")
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    helpers.create_multiclass_image_classification_dataset(
+        tmp_path=data,
+        class_names=["class_0", "class_1"],
+        num_files_per_class=2,
+    )
+
+    lightly_train.train_image_classification(
+        out=out,
+        model="dinov3/vitt16-notpretrained",
+        data={
+            "train": data / "train",
+            "val": data / "val",
+            "classes": {0: "class_0", 1: "class_1"},
+        },
+        steps=1,
+        batch_size=2,
+        num_workers=0,
+        devices=1,
+        accelerator="cpu",
+    )
+
+    get_precision.assert_called_once_with(
+        precision="auto", accelerator="cpu", devices=1
+    )
+    args, resolved_args = (out / "train.log").read_text().split("Resolved Args:")
+    assert '"precision": "auto"' in args
+    assert "Selected precision '32-true' based on the hardware." in args
+    assert '"precision": "32-true"' in resolved_args
 
 
 def test_train_image_classification__multilabel(tmp_path: Path) -> None:
@@ -376,6 +420,95 @@ def test_train_instance_segmentation(
     assert (image_examples_dir / "train_labels_0.jpg").exists()
     assert (image_examples_dir / "val_labels_0.jpg").exists()
     assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+@pytest.mark.parametrize("data_format", ["yolo", "coco"])
+def test_train_keypoint_detection(tmp_path: Path, data_format: str) -> None:
+    out = tmp_path / "out"
+    data = tmp_path / "data"
+    data_args: dict[str, Any]
+    if data_format == "yolo":
+        # One image without a label file and one with an empty label file.
+        helpers.create_yolo_keypoint_detection_dataset(
+            data,
+            split_first=True,
+            num_files=4,
+            missing_label_indices=[2],
+            empty_label_indices=[3],
+        )
+        data_args = {
+            "path": data,
+            "train": Path("train", "images"),
+            "val": Path("val", "images"),
+            "names": {0: "class_0", 1: "class_1"},
+            "kpt_shape": (3, 3),
+            "flip_idx": [0, 2, 1],
+        }
+    else:
+        helpers.create_coco_keypoint_detection_dataset(data, num_files=4)
+        data_args = {
+            "format": "coco",
+            "train": {"annotations": str(data / "train.json"), "images": "train"},
+            "val": {"annotations": str(data / "val.json"), "images": "val"},
+        }
+
+    lightly_train.train_keypoint_detection(
+        out=out,
+        data=data_args,
+        model="_ltdetrv2-pose-test",
+        accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+        devices=1,
+        batch_size=2,
+        num_workers=0,
+        steps=2,
+        metric_args={"train": True, "classwise": True},
+    )
+    assert (out / "train.log").exists()
+
+    model = lightly_train.load_model(model=out / "exported_models" / "exported_last.pt")
+    assert isinstance(model, LTDETRKeypointDetection)
+    results = model.predict(torch.randn(3, 100, 200), threshold=0.0)
+    assert results["keypoints"].shape == (results["labels"].shape[0], 3, 2)
+    assert results["scores"].ndim == 1
+
+    image_examples_dir = out / "image_examples"
+    assert (image_examples_dir / "train_labels_0.jpg").exists()
+    assert (image_examples_dir / "val_labels_0.jpg").exists()
+    assert (image_examples_dir / "val_predictions_0.jpg").exists()
+
+
+def test_train_keypoint_detection__checkpoint_with_other_classes_and_keypoints(
+    tmp_path: Path,
+) -> None:
+    checkpoint: Path | None = None
+    for num_keypoints, num_classes in [(3, 1), (4, 2)]:
+        out = tmp_path / f"out_{num_keypoints}"
+        data = tmp_path / f"data_{num_keypoints}"
+        helpers.create_coco_keypoint_detection_dataset(
+            data, num_keypoints=num_keypoints, num_classes=num_classes
+        )
+        lightly_train.train_keypoint_detection(
+            out=out,
+            data={
+                "format": "coco",
+                "train": {"annotations": str(data / "train.json"), "images": "train"},
+                "val": {"annotations": str(data / "val.json"), "images": "val"},
+            },
+            model="_ltdetrv2-pose-test",
+            checkpoint=checkpoint,
+            accelerator="auto" if not sys.platform.startswith("darwin") else "cpu",
+            devices=1,
+            batch_size=2,
+            num_workers=0,
+            steps=1,
+        )
+        checkpoint = out / "checkpoints" / "last.ckpt"
+        model = lightly_train.load_model(
+            model=out / "exported_models" / "exported_last.pt"
+        )
+        assert isinstance(model, LTDETRKeypointDetection)
+        results = model.predict(torch.randn(3, 100, 200), threshold=0.0)
+        assert results["keypoints"].shape[1:] == (num_keypoints, 2)
 
 
 def test_train_panoptic_segmentation(
@@ -998,17 +1131,26 @@ def test_train_semantic_segmentation_multihead__integration__runs_with_multiple_
             "instance_segmentation",
             COCOInstanceSegmentationDataArgs,
         ),
+        (
+            KeypointDetectionTrainTaskConfig,
+            "keypoint_detection",
+            COCOKeypointDetectionDataArgs,
+        ),
     ],
 )
 def test_create_train_task_config__data_is_coco_yaml(
     tmp_path: Path,
     path_type: type,
     config_cls: type[
-        ObjectDetectionTrainTaskConfig | InstanceSegmentationTrainTaskConfig
+        ObjectDetectionTrainTaskConfig
+        | InstanceSegmentationTrainTaskConfig
+        | KeypointDetectionTrainTaskConfig
     ],
     task: str,
     expected_data_args_cls: type[
-        COCOObjectDetectionDataArgs | COCOInstanceSegmentationDataArgs
+        COCOObjectDetectionDataArgs
+        | COCOInstanceSegmentationDataArgs
+        | COCOKeypointDetectionDataArgs
     ],
 ) -> None:
     data_yaml = tmp_path / "data.yaml"
@@ -1056,7 +1198,9 @@ def test_create_train_task_config__data_yaml_defaults_to_yolo(
     tmp_path: Path,
     path_type: type,
     config_cls: type[
-        ObjectDetectionTrainTaskConfig | InstanceSegmentationTrainTaskConfig
+        ObjectDetectionTrainTaskConfig
+        | InstanceSegmentationTrainTaskConfig
+        | KeypointDetectionTrainTaskConfig
     ],
     task: str,
     expected_data_args_cls: type[
