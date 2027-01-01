@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Sized
 
@@ -251,7 +252,7 @@ def get_trainer(
 
     if trainer_kwargs["sync_batchnorm"]:
         plugins = trainer_kwargs.get("plugins") or []
-        plugins = list(plugins) if isinstance(plugins, (list, tuple)) else [plugins]
+        plugins = list(plugins) if isinstance(plugins, Iterable) else [plugins]
         if not any(isinstance(plugin, LayerSync) for plugin in plugins):
             plugins.append(ActivationSyncBatchNorm())
         trainer_kwargs["plugins"] = plugins

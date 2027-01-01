@@ -210,10 +210,18 @@ def test_get_trainer(tmp_path: Path) -> None:
     assert trainer.accumulate_grad_batches == 1
 
 
-@pytest.mark.parametrize("plugins", [None, [LightningEnvironment()]])
+@pytest.mark.parametrize(
+    "plugins",
+    [
+        None,
+        LightningEnvironment(),
+        [LightningEnvironment()],
+        {LightningEnvironment()},
+    ],
+)
 @pytest.mark.parametrize("sync_batchnorm", [True, False])
 def test_get_trainer__sync_batchnorm(
-    tmp_path: Path, sync_batchnorm: bool, plugins: list[Any] | None
+    tmp_path: Path, sync_batchnorm: bool, plugins: Any
 ) -> None:
     trainer = train_helpers.get_trainer(
         out=tmp_path,
