@@ -266,6 +266,18 @@ class TestNaNCaptureReplay:
         assert torch.equal(cap.model.lin.weight.detach().cpu(), saved_weight)
         assert torch.equal(cap.model.lin.bias.detach().cpu(), saved_bias)
 
+    def test_load_keeps_rng_state_on_cpu(self, tmp_path: Path) -> None:
+        capture_dir = _save_capture(
+            _ReplayToyModel(), [{"x": torch.randn(2, 4)}], tmp_path
+        )
+
+        # "meta" stands in for any non-CPU device, so the test needs no GPU.
+        cap = load_nan_capture(capture_dir, device="meta")
+
+        assert next(cap.model.parameters()).device.type == "meta"
+        assert cap.rng_state["torch"].device.type == "cpu"
+        torch.set_rng_state(cap.rng_state["torch"])
+
     def test_replay_runs_forward_backward_without_nan(self, tmp_path: Path) -> None:
         original = _ReplayToyModel()
         batches = [{"x": torch.randn(2, 4)}, {"x": torch.randn(2, 4)}]
