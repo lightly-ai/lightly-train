@@ -84,6 +84,35 @@ class TestRFDETRPackage:
         model = RFDETRPackage.get_model(model_name=model_name)
         assert isinstance(model, RFDETR)
 
+    @pytest.mark.parametrize(
+        "model_name, expected_cls_name, expected_config_cls_name",
+        [
+            ("rf-detr-seg-preview", "RFDETRSegPreview", "RFDETRSegPreviewConfig"),
+            ("rf-detr-seg-nano", "RFDETRSegNano", "RFDETRSegNanoConfig"),
+            ("rf-detr-seg-small", "RFDETRSegSmall", "RFDETRSegSmallConfig"),
+            ("rf-detr-seg-medium", "RFDETRSegMedium", "RFDETRSegMediumConfig"),
+            ("rf-detr-seg-large", "RFDETRSegLarge", "RFDETRSegLargeConfig"),
+            ("rf-detr-seg-xlarge", "RFDETRSegXLarge", "RFDETRSegXLargeConfig"),
+            ("rf-detr-seg-xxlarge", "RFDETRSeg2XLarge", "RFDETRSeg2XLargeConfig"),
+        ],
+    )
+    def test_get_model__seg_variants(
+        self, model_name: str, expected_cls_name: str, expected_config_cls_name: str
+    ) -> None:
+        from rfdetr import config as rfdetr_config
+        from rfdetr.detr import RFDETR
+
+        # Disable weight loading so that the test does not download a checkpoint.
+        model = RFDETRPackage.get_model(model_name=model_name, load_weights=False)
+        assert isinstance(model, RFDETR)
+        assert type(model).__name__ == expected_cls_name
+        config_cls = getattr(rfdetr_config, expected_config_cls_name)
+        assert isinstance(model.model_config, config_cls)
+        assert model.model_config.segmentation_head
+        # The selected model class loads its matching segmentation checkpoint by
+        # default.
+        assert config_cls().pretrain_weights == f"{model_name}.pt"
+
     def test_get_model_wrapper(self, model: RFDETRBase) -> None:
         fe = RFDETRPackage.get_model_wrapper(model=model)
         assert isinstance(fe, RFDETRModelWrapper)

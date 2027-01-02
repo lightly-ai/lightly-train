@@ -86,7 +86,13 @@ class RFDETRPackage(MultiScaleFeaturePackage):
                 RFDETRLarge,
                 RFDETRMedium,
                 RFDETRNano,
+                RFDETRSeg2XLarge,
+                RFDETRSegLarge,
+                RFDETRSegMedium,
+                RFDETRSegNano,
                 RFDETRSegPreview,
+                RFDETRSegSmall,
+                RFDETRSegXLarge,
                 RFDETRSmall,
             )
 
@@ -114,32 +120,36 @@ class RFDETRPackage(MultiScaleFeaturePackage):
                 f"Model name '{model_name}' is not supported. "
                 f"Supported model names are: {model_names}"
             )
-        model_rfdetr: RFDETR
-        if "base" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRBase(**args)  # type: ignore[no-untyped-call]
-        elif "nano" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRNano(**args)  # type: ignore[no-untyped-call]
-        elif "small" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRSmall(**args)  # type: ignore[no-untyped-call]
-        elif "medium" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRMedium(**args)  # type: ignore[no-untyped-call]
-        elif "seg-preview" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRSegPreview(**args)  # type: ignore[no-untyped-call]
-        elif "large" in model_name:
-            # Type ignore as typing **args correctly is too complex
-            model_rfdetr = RFDETRLarge(**args)  # type: ignore[no-untyped-call]
-        else:
+        # Map every model name to the matching RF-DETR constructor so that the
+        # segmentation variants are dispatched to their own model classes and load
+        # their matching checkpoints. The size names of the segmentation variants
+        # overlap with the detection model names, so matching by substring would
+        # select the detection model instead.
+        model_name_to_cls: dict[str, type[RFDETR]] = {
+            "rf-detr-base": RFDETRBase,
+            "rf-detr-base-o365": RFDETRBase,
+            "rf-detr-base-2": RFDETRBase,
+            "rf-detr-large": RFDETRLarge,
+            "rf-detr-large-2026": RFDETRLarge,
+            "rf-detr-nano": RFDETRNano,
+            "rf-detr-small": RFDETRSmall,
+            "rf-detr-medium": RFDETRMedium,
+            "rf-detr-seg-preview": RFDETRSegPreview,
+            "rf-detr-seg-nano": RFDETRSegNano,
+            "rf-detr-seg-small": RFDETRSegSmall,
+            "rf-detr-seg-medium": RFDETRSegMedium,
+            "rf-detr-seg-large": RFDETRSegLarge,
+            "rf-detr-seg-xlarge": RFDETRSegXLarge,
+            "rf-detr-seg-xxlarge": RFDETRSeg2XLarge,
+        }
+        model_cls = model_name_to_cls.get(model_name)
+        if model_cls is None:
             raise ValueError(
                 f"Model name '{model_name}' is not supported. "
                 f"Supported model names are: {cls.list_model_names()}"
             )
-
-        return model_rfdetr
+        # Type ignore as typing **args correctly is too complex
+        return model_cls(**args)  # type: ignore[no-untyped-call]
 
     @classmethod
     def get_model_wrapper(cls, model: RFDETR) -> RFDETRModelWrapper:
