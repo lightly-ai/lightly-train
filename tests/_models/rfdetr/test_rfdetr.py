@@ -27,6 +27,22 @@ def model() -> RFDETRBase:
     return RFDETRBase()  # type: ignore[no-untyped-call]
 
 
+@pytest.fixture(scope="module")
+def multiscale_model() -> RFDETRBase:
+    # Loading RF-DETR is slow, so the multi-scale tests share a single model.
+    from rfdetr.detr import RFDETRBase
+
+    return RFDETRBase()  # type: ignore[no-untyped-call]
+
+
+@pytest.fixture(scope="module")
+def multiscale_wrapper(
+    multiscale_model: RFDETRBase,
+) -> RFDETRModelWrapper:
+    # Eval mode disables stochastic layers so that forward passes are deterministic.
+    return RFDETRModelWrapper(model=multiscale_model).eval()
+
+
 class TestRFDETRModelWrapper:
     def test_init(self, model: RFDETRBase) -> None:
         wrapped_model = RFDETRModelWrapper(model=model)
@@ -86,3 +102,95 @@ class TestRFDETRModelWrapper:
         wrapped_model = RFDETRModelWrapper(model=model)
         wrapped_model.to("meta")
         wrapped_model.forward_features(torch.rand(1, 3, 224, 224, device="meta"))
+
+
+class TestRFDETRModelWrapperMultiscale:
+    def test_multiscale_feature_dims(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        assert multiscale_wrapper.multiscale_feature_dims() == [384] * 12
+
+    def test_patch_size(self, multiscale_wrapper: RFDETRModelWrapper) -> None:
+        assert multiscale_wrapper.patch_size() == 14
+
+    def test_forward_multiscale_features(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        device = multiscale_wrapper.get_model().model.device
+        x = torch.rand(1, 3, 224, 224, device=device)
+        features = multiscale_wrapper.forward_multiscale_features(
+            x, layer_indices=[0, 5, 11]
+        )
+        shapes = [feature["features"].shape for feature in features]
+        assert shapes == [(1, 384, 16, 16)] * 3
+
+    def test_forward_multiscale_features__order_and_duplicates(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        # Features are returned in the same order as the requested indices and indices
+        # can be requested more than once. All layers have the same shape, so compare
+        # the feature values against single-layer calls to verify the order.
+        device = multiscale_wrapper.get_model().model.device
+        x = torch.rand(1, 3, 224, 224, device=device)
+        single = {
+            index: multiscale_wrapper.forward_multiscale_features(
+                x, layer_indices=[index]
+            )[0]["features"]
+            for index in [0, 5, 11]
+        }
+        features = multiscale_wrapper.forward_multiscale_features(
+            x, layer_indices=[11, 0, 11]
+        )
+        assert torch.equal(features[0]["features"], single[11])
+        assert torch.equal(features[1]["features"], single[0])
+        assert torch.equal(features[2]["features"], single[11])
+
+    def test_forward_multiscale_features__no_indices(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        device = multiscale_wrapper.get_model().model.device
+        x = torch.rand(1, 3, 224, 224, device=device)
+        assert multiscale_wrapper.forward_multiscale_features(x, layer_indices=[]) == []
+
+    @pytest.mark.parametrize("layer_index", [-1, 12])
+    def test_forward_multiscale_features__invalid_index(
+        self, multiscale_wrapper: RFDETRModelWrapper, layer_index: int
+    ) -> None:
+        device = multiscale_wrapper.get_model().model.device
+        x = torch.rand(1, 3, 224, 224, device=device)
+        with pytest.raises(
+            ValueError,
+            match=f"Layer index {layer_index} is out of range, it must be in ",
+        ):
+            multiscale_wrapper.forward_multiscale_features(
+                x, layer_indices=[layer_index]
+            )
+
+    def test_forward_multiscale_features__invalid_input_size(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        device = multiscale_wrapper.get_model().model.device
+        x = torch.rand(1, 3, 200, 200, device=device)
+        with pytest.raises(
+            ValueError,
+            match=r"Input spatial dimensions must be divisible by patch_size \* num_windows",
+        ):
+            multiscale_wrapper.forward_multiscale_features(x, layer_indices=[0])
+
+    def test_forward_multiscale_features__matches_forward_features(
+        self, multiscale_wrapper: RFDETRModelWrapper
+    ) -> None:
+        # forward_features returns the feature map of the last configured DINOv2
+        # stage. Stage N is the output after N transformer blocks, which corresponds
+        # to layer index N - 1.
+        model = multiscale_wrapper.get_model()
+        last_stage = model.model_config.out_feature_indexes[-1]
+        assert last_stage - 1 < len(multiscale_wrapper.multiscale_feature_dims())
+        device = model.model.device
+        x = torch.rand(1, 3, 224, 224, device=device)
+        last = multiscale_wrapper.forward_multiscale_features(
+            x, layer_indices=[last_stage - 1]
+        )[0]
+        assert torch.equal(
+            last["features"], multiscale_wrapper.forward_features(x)["features"]
+        )

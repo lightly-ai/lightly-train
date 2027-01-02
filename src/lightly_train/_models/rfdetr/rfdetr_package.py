@@ -23,7 +23,7 @@ except ImportError:
 
 from lightly_train._models import log_usage_example
 from lightly_train._models.model_wrapper import ModelWrapper
-from lightly_train._models.package import Package
+from lightly_train._models.package import MultiScaleFeaturePackage
 from lightly_train._models.rfdetr.rfdetr import RFDETRModelWrapper
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def _get_model_registry() -> dict[str, str]:
     return registry
 
 
-class RFDETRPackage(Package):
+class RFDETRPackage(MultiScaleFeaturePackage):
     name = "rfdetr"
 
     @classmethod

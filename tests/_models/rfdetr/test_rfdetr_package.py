@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 import torch
 
+from lightly_train._models.package import MultiScaleFeaturePackage
 from lightly_train._models.rfdetr.rfdetr import RFDETRModelWrapper
 from lightly_train._models.rfdetr.rfdetr_package import RFDETRPackage
 
@@ -32,6 +33,11 @@ def model() -> RFDETRBase:
 
 
 class TestRFDETRPackage:
+    def test__multiscale_feature_package(self) -> None:
+        # RF-DETR supports multi-scale features, which makes the package available
+        # for tasks that require them.
+        assert issubclass(RFDETRPackage, MultiScaleFeaturePackage)
+
     @pytest.mark.parametrize(
         "model_name, supported",
         [
