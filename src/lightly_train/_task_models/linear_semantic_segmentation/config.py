@@ -322,5 +322,66 @@ class LinearSegConfigRegistry(ConfigsNamespace):
     class EdgeCrafterECViTSPlus(LinearSemanticSegmentationConfig):
         backbone_name: str = "edgecrafter/ecvitsplus"
 
+    # --- RF-DETR variants ---
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-base-linear")
+    class RFDETRBase(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-base"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-base-o365-linear")
+    class RFDETRBaseO365(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-base-o365"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-base-2-linear")
+    class RFDETRBase2(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-base-2"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-large-linear")
+    class RFDETRLarge(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-large"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-large-2026-linear")
+    class RFDETRLarge2026(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-large-2026"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-nano-linear")
+    class RFDETRNano(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-nano"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-small-linear")
+    class RFDETRSmall(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-small"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-medium-linear")
+    class RFDETRMedium(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-medium"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-preview-linear")
+    class RFDETRSegPreview(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-preview"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-nano-linear")
+    class RFDETRSegNano(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-nano"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-small-linear")
+    class RFDETRSegSmall(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-small"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-medium-linear")
+    class RFDETRSegMedium(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-medium"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-large-linear")
+    class RFDETRSegLarge(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-large"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-xlarge-linear")
+    class RFDETRSegXLarge(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-xlarge"
+
+    @LINEAR_SEG_MODEL_REGISTRY.register("rfdetr/rf-detr-seg-xxlarge-linear")
+    class RFDETRSeg2XLarge(LinearSemanticSegmentationConfig):
+        backbone_name: str = "rfdetr/rf-detr-seg-xxlarge"
+
     class Fallback(LinearSemanticSegmentationConfig):
         pass  # backbone_name stays "", parsed from model_name at runtime
